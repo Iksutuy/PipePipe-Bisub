@@ -1,0 +1,25 @@
+From 6ea886649a92fdb848d49a62e3692d32aa69513b Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 06:07:12 +0000
+Subject: [PATCH] 0074: Fix subtitle prompt string concatenation
+
+---
+ .../main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java  | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
+index 04eb920..98db881 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
+@@ -1639,7 +1639,7 @@ public final class SubtitleTranslator {
+                 + "6. Every r must be a real translation in " + cfg.targetLanguage
+                 + "; never leave r empty or copy the source line unchanged "
+                 + "(proper names, numbers, URLs, code and lines already in "
+-                + cfg.targetLanguage may stay as-is).\n"
++                + cfg.targetLanguage + " may stay as-is).\n"
+                 + "Reply with ONLY a JSON object of the exact form "
+                 + "{\"t\":[{\"i\":1,\"r\":\"...\"},{\"i\":2,\"r\":\"...\"},...]} "
+                 + "containing exactly " + count + " items. Do not add any other text.";
+-- 
+2.47.3
+
