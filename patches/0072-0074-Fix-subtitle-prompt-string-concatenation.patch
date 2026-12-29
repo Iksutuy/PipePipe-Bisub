@@ -1,14 +1,14 @@
-From 6ea886649a92fdb848d49a62e3692d32aa69513b Mon Sep 17 00:00:00 2001
+From b35e0887d65ad0f7a8f1f7e9340c12a5be29cf12 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 06:07:12 +0000
-Subject: [PATCH] 0074: Fix subtitle prompt string concatenation
+Subject: [PATCH 72/73] 0074: Fix subtitle prompt string concatenation
 
 ---
  .../main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java  | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 04eb920..98db881 100644
+index 04eb92029..98db8811c 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -1639,7 +1639,7 @@ public final class SubtitleTranslator {

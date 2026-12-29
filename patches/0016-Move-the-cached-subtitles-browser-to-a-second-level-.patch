@@ -1,7 +1,7 @@
-From b209110957776bf6e64fcd31936596e736865556 Mon Sep 17 00:00:00 2001
+From 99beb502a41cccb28ecd49c659927468cd4e3b58 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 19:21:44 +0800
-Subject: [PATCH 16/61] Move the cached subtitles browser to a second-level
+Subject: [PATCH 16/73] Move the cached subtitles browser to a second-level
  page with thumbnails and export
 
 The cache browser used to be a plain two-line list inside a dialog.
@@ -35,7 +35,7 @@ translation details.
 
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java
 new file mode 100644
-index 0000000..b411e85
+index 000000000..b411e85dd
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java
 @@ -0,0 +1,435 @@
@@ -475,7 +475,7 @@ index 0000000..b411e85
 +    }
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 82aa9f8..fdbacc5 100644
+index 82aa9f828..fdbacc596 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -7,7 +7,6 @@ import android.content.DialogInterface;
@@ -748,7 +748,7 @@ index 82aa9f8..fdbacc5 100644
       * radio buttons in {@code dialog_bisub_style.xml}.
 diff --git a/app/src/main/res/layout/fragment_bisub_cache.xml b/app/src/main/res/layout/fragment_bisub_cache.xml
 new file mode 100644
-index 0000000..d8d6ca4
+index 000000000..d8d6ca445
 --- /dev/null
 +++ b/app/src/main/res/layout/fragment_bisub_cache.xml
 @@ -0,0 +1,18 @@
@@ -772,7 +772,7 @@ index 0000000..d8d6ca4
 +</FrameLayout>
 diff --git a/app/src/main/res/layout/item_bisub_cache.xml b/app/src/main/res/layout/item_bisub_cache.xml
 new file mode 100644
-index 0000000..225686a
+index 000000000..225686aac
 --- /dev/null
 +++ b/app/src/main/res/layout/item_bisub_cache.xml
 @@ -0,0 +1,43 @@
@@ -820,10 +820,10 @@ index 0000000..225686a
 +    </LinearLayout>
 +</LinearLayout>
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 34d824e..aaf624f 100644
+index 6d117e5e6..39eb1848b 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1388,11 +1388,15 @@
+@@ -1409,11 +1409,15 @@
      <string name="bisub_button_desc">使用翻译模型生成双语字幕</string>
      <string name="bisub_toast_failed">字幕翻译失败，请检查网络后重试</string>
      <string name="bisub_cached_list_title">已缓存字幕</string>
@@ -841,10 +841,10 @@ index 34d824e..aaf624f 100644
      <string name="bisub_cached_delete_message">双语字幕文件将被删除，下次需要时会重新翻译。</string>
      <string name="bisub_cached_deleted">已删除</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index e0ad8a5..363c63e 100644
+index 3205d2145..5cd8e7dee 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1401,11 +1401,15 @@ Only add repositories you trust.</string>
+@@ -1419,11 +1419,15 @@ Only add repositories you trust.</string>
      <string name="bisub_button_desc">Generate bilingual subtitles with a translation model</string>
      <string name="bisub_toast_failed">Subtitle translation failed. Check your connection and try again.</string>
      <string name="bisub_cached_list_title">Cached subtitles</string>
@@ -862,7 +862,7 @@ index e0ad8a5..363c63e 100644
      <string name="bisub_cached_delete_message">The bilingual subtitle file will be removed and translated again the next time you request it.</string>
      <string name="bisub_cached_deleted">Deleted</string>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index f3bec8e..bdf4d79 100644
+index f3bec8e1d..bdf4d793f 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -99,6 +99,7 @@
@@ -873,3 +873,6 @@ index f3bec8e..bdf4d79 100644
          android:summary="@string/bisub_cached_list_summary"
          android:title="@string/bisub_cached_list_title"
          app:iconSpaceReserved="false"
+-- 
+2.47.3
+

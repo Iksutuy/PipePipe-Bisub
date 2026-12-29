@@ -1,7 +1,7 @@
-From bff7631a15d3e8329dbff263aa37e596dc742075 Mon Sep 17 00:00:00 2001
+From fb37bd5e7d8ff1fc30ad49c3743219cc747fad29 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 02:21:21 +0000
-Subject: [PATCH 62/63] 0062: Support embedded SRT subtitles (BiliBili) in the
+Subject: [PATCH 61/73] 0062: Support embedded SRT subtitles (BiliBili) in the
  bisub translation pipeline
 
 ---
@@ -12,7 +12,7 @@ Subject: [PATCH 62/63] 0062: Support embedded SRT subtitles (BiliBili) in the
  create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 4d4d5c5..38c57ba 100644
+index a36c1ae7c..f367dd11e 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -326,23 +326,27 @@ public final class BisubManager {
@@ -63,7 +63,7 @@ index 4d4d5c5..38c57ba 100644
          if (cues.isEmpty()) {
              Log.i(TAG, "Subtitle track could not be parsed into any cues (format="
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java b/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java
-index a079ca4..4881d87 100644
+index a079ca45b..4881d8731 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java
 @@ -17,12 +17,12 @@ import java.util.Map;
@@ -127,7 +127,7 @@ index a079ca4..4881d87 100644
              // Skip blank lines and metadata blocks (NOTE, STYLE, REGION)
 diff --git a/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java b/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
 new file mode 100644
-index 0000000..83c5ea5
+index 000000000..83c5ea5af
 --- /dev/null
 +++ b/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
 @@ -0,0 +1,88 @@

@@ -1,7 +1,7 @@
-From ab57047274a3ca69bf7fb356ee3b89cc4872fc92 Mon Sep 17 00:00:00 2001
+From 6596925873c048bf2e1151d0c29c361b99c31099 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 17:59:04 +0800
-Subject: [PATCH 44/61] Render the word popup senses through setText, not
+Subject: [PATCH 44/73] Render the word popup senses through setText, not
  dynamic rows
 
 The reconnaissance log ended the guesswork: the first sense row
@@ -32,7 +32,7 @@ the fill log reports the text lengths it set.
  2 files changed, 119 insertions(+), 109 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
-index 6f05b42..b3cbe03 100644
+index 6f05b42bd..b3cbe03a7 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 @@ -26,6 +26,8 @@ import org.schabi.newpipe.R;
@@ -327,7 +327,7 @@ index 6f05b42..b3cbe03 100644
       * Plays the pronunciation of the popup word, streaming the Youdao
       * audio clip; when no clip exists, the word itself is spoken.
 diff --git a/app/src/main/res/layout/dialog_bisub_word.xml b/app/src/main/res/layout/dialog_bisub_word.xml
-index d5632aa..6765e71 100644
+index d5632aae3..6765e711d 100644
 --- a/app/src/main/res/layout/dialog_bisub_word.xml
 +++ b/app/src/main/res/layout/dialog_bisub_word.xml
 @@ -9,10 +9,11 @@
@@ -375,3 +375,6 @@ index d5632aa..6765e71 100644
  
      <Button
          android:id="@+id/bisub_word_book_button"
+-- 
+2.47.3
+

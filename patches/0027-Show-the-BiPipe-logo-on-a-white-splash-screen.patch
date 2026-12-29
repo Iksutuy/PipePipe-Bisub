@@ -1,7 +1,7 @@
-From eb323a9591ea7430143d3019115b643e95c1f286 Mon Sep 17 00:00:00 2001
+From 3261fa95bdf8e3798a81a5e0cd1a901bef4ae1d4 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 07:57:40 +0800
-Subject: [PATCH 27/61] Show the BiPipe logo on a white splash screen
+Subject: [PATCH 27/73] Show the BiPipe logo on a white splash screen
 
 The opening theme's window background still drew the legacy
 PipePipe vector logo over the theme color, so cold starts kept
@@ -17,7 +17,7 @@ matches the adaptive icon presentation on Android 12+.
  4 files changed, 8 insertions(+), 8 deletions(-)
 
 diff --git a/app/src/main/res/drawable-night-v23/splash_background.xml b/app/src/main/res/drawable-night-v23/splash_background.xml
-index 893fd59..facead2 100644
+index 893fd598e..facead2a7 100644
 --- a/app/src/main/res/drawable-night-v23/splash_background.xml
 +++ b/app/src/main/res/drawable-night-v23/splash_background.xml
 @@ -2,11 +2,11 @@
@@ -36,7 +36,7 @@ index 893fd59..facead2 100644
  </layer-list>
 \ No newline at end of file
 diff --git a/app/src/main/res/drawable-night/splash_background.xml b/app/src/main/res/drawable-night/splash_background.xml
-index d519853..0088279 100644
+index d5198536f..0088279a8 100644
 --- a/app/src/main/res/drawable-night/splash_background.xml
 +++ b/app/src/main/res/drawable-night/splash_background.xml
 @@ -2,11 +2,11 @@
@@ -55,7 +55,7 @@ index d519853..0088279 100644
  </layer-list>
 \ No newline at end of file
 diff --git a/app/src/main/res/drawable-v23/splash_background.xml b/app/src/main/res/drawable-v23/splash_background.xml
-index 893fd59..facead2 100644
+index 893fd598e..facead2a7 100644
 --- a/app/src/main/res/drawable-v23/splash_background.xml
 +++ b/app/src/main/res/drawable-v23/splash_background.xml
 @@ -2,11 +2,11 @@
@@ -74,7 +74,7 @@ index 893fd59..facead2 100644
  </layer-list>
 \ No newline at end of file
 diff --git a/app/src/main/res/drawable/splash_background.xml b/app/src/main/res/drawable/splash_background.xml
-index a6d4997..0088279 100644
+index a6d4997e6..0088279a8 100644
 --- a/app/src/main/res/drawable/splash_background.xml
 +++ b/app/src/main/res/drawable/splash_background.xml
 @@ -2,11 +2,11 @@
@@ -92,3 +92,6 @@ index a6d4997..0088279 100644
      </item>
  </layer-list>
 \ No newline at end of file
+-- 
+2.47.3
+

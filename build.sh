@@ -8,14 +8,17 @@
 #   ./build.sh dev main --keep-source         # keep the cloned source directory
 #
 # Requirements: git, JDK 25, Android SDK (ANDROID_HOME or local.properties).
+# Note: the local machine in this environment only has JDK 21 and no Android
+# SDK configured, so CI is the compile/test gate; fallbacks below match the
+# current v5.7.1 patch stack (client 994c63dd / extractor 3f0e7424).
 #
 # NOTE: PipePipeClient's settings.gradle has includeBuild('../PipePipeExtractor'),
 # so both repos are cloned side by side under src/ with their original names.
 
 set -euo pipefail
 
-CLIENT_URL="https://codeberg.org/NullPointerException/PipePipeClient.git"
-EXTRACTOR_URL="https://codeberg.org/NullPointerException/PipePipeExtractor.git"
+CLIENT_URL="https://github.com/InfinityLoop1308/PipePipeClient.git"
+EXTRACTOR_URL="https://github.com/InfinityLoop1308/PipePipeExtractor.git"
 # The CI writes the upstream SHAs it last built into .upstream-state. Use them
 # as the local default so a manual build reproduces CI instead of silently
 # staying on an old baseline. The env overrides are handy for testing a
@@ -27,9 +30,9 @@ state_value() {
     sed -n "s/^$1=//p" "$UPSTREAM_STATE" | head -n1 | tr -d '\r'
 }
 DEFAULT_CLIENT_REF="${BISUB_CLIENT_REF:-$(state_value client)}"
-DEFAULT_CLIENT_REF="${DEFAULT_CLIENT_REF:-889b111ebf2f13d2c7b1160ec0d8ee7f0b312ef1}"
+DEFAULT_CLIENT_REF="${DEFAULT_CLIENT_REF:-994c63ddd3596e713557ba0db6caec796c705f24}"
 DEFAULT_EXTRACTOR_REF="${BISUB_EXTRACTOR_REF:-$(state_value extractor)}"
-DEFAULT_EXTRACTOR_REF="${DEFAULT_EXTRACTOR_REF:-60fbf00ea3e4bad4570b1788195008f73d46d0e6}"
+DEFAULT_EXTRACTOR_REF="${DEFAULT_EXTRACTOR_REF:-3f0e7424adbfa2656668c7055dcbfe7aa81f1b27}"
 
 CLIENT_REF="${1:-$DEFAULT_CLIENT_REF}"
 EXTRACTOR_REF="${2:-$DEFAULT_EXTRACTOR_REF}"

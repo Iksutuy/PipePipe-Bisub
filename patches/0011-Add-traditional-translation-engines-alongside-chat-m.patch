@@ -1,7 +1,7 @@
-From d38d732422a25fd1e077299fea071a13f69bcd72 Mon Sep 17 00:00:00 2001
+From e29c9dac7b164227d8f694aa48ab1e9b2abb6bf2 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 16:03:32 +0800
-Subject: [PATCH 11/61] Add traditional translation engines alongside chat
+Subject: [PATCH 11/73] Add traditional translation engines alongside chat
  models
 
 Following the engine setup of established open-source subtitle
@@ -31,7 +31,7 @@ sidecar records it and the settings adapt their hints per engine.
  7 files changed, 868 insertions(+), 44 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 3ff1f6f..c08c354 100644
+index 3ff1f6f1b..c08c35495 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -298,7 +298,7 @@ public final class BisubManager {
@@ -111,7 +111,7 @@ index 3ff1f6f..c08c354 100644
          writeMetaQuietly(target, translatedCount, cues.size());
          atomicWriteCache(target.doneFile, "");
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index 7f33b51..d237045 100644
+index 7f33b5118..d2370454e 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -67,11 +67,27 @@ public final class BisubPrefs {
@@ -146,7 +146,7 @@ index 7f33b51..d237045 100644
  
          private static boolean isNullOrBlank(@Nullable final String s) {
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index e2de5a0..c70ce0a 100644
+index e2de5a07d..c70ce0a27 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -12,12 +12,16 @@ import org.schabi.newpipe.bisub.BisubPrefs.Config;
@@ -976,7 +976,7 @@ index e2de5a0..c70ce0a 100644
          return translated;
      }
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 2f86d99..89a6def 100644
+index 2f86d9966..89a6def76 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -73,6 +73,13 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
@@ -1154,10 +1154,10 @@ index 2f86d99..89a6def 100644
       * Reads one cached subtitle file on a background thread and opens the
       * viewer with its full text.
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 7b3bab0..4b0ccbb 100644
+index 143bb77c1..61420ea37 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1322,13 +1322,19 @@
+@@ -1343,13 +1343,19 @@
      <string name="bisub_provider_moonshot">Moonshot（Kimi）</string>
      <string name="bisub_provider_zhipu">智谱（GLM）</string>
      <string name="bisub_provider_openrouter">OpenRouter</string>
@@ -1178,10 +1178,10 @@ index 7b3bab0..4b0ccbb 100644
      <string name="bisub_target_lang_summary">字幕要翻译成的语言，如 Simplified Chinese</string>
      <string name="bisub_source_lang_title">源字幕语言</string>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index d0505f4..950909a 100644
+index d6f03dc66..48cbbc3e0 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1959,6 +1959,10 @@
+@@ -1947,6 +1947,10 @@
          <item>moonshot</item>
          <item>zhipu</item>
          <item>openrouter</item>
@@ -1192,7 +1192,7 @@ index d0505f4..950909a 100644
      </string-array>
      <string-array name="bisub_provider_descriptions">
          <item>@string/bisub_provider_custom</item>
-@@ -1967,5 +1971,9 @@
+@@ -1955,5 +1959,9 @@
          <item>@string/bisub_provider_moonshot</item>
          <item>@string/bisub_provider_zhipu</item>
          <item>@string/bisub_provider_openrouter</item>
@@ -1203,10 +1203,10 @@ index d0505f4..950909a 100644
      </string-array>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 17d0d9e..390aff5 100644
+index ed0a707cd..691b79945 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1335,13 +1335,19 @@ Only add repositories you trust.</string>
+@@ -1353,13 +1353,19 @@ Only add repositories you trust.</string>
      <string name="bisub_provider_moonshot">Moonshot (Kimi)</string>
      <string name="bisub_provider_zhipu">Zhipu (GLM)</string>
      <string name="bisub_provider_openrouter">OpenRouter</string>
@@ -1226,3 +1226,6 @@ index 17d0d9e..390aff5 100644
      <string name="bisub_target_lang_title">Target language</string>
      <string name="bisub_target_lang_summary">Language to translate subtitles into, e.g. Simplified Chinese</string>
      <string name="bisub_source_lang_title">Source subtitle language</string>
+-- 
+2.47.3
+

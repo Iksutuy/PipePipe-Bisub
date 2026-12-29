@@ -1,8 +1,8 @@
-From a2d37d269b1b059825bcd903a5996180c8a6e4e2 Mon Sep 17 00:00:00 2001
+From dca427df386e7804005955dcd25e54c32c5dd74f Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 06:02:08 +0000
-Subject: [PATCH] 0073: Prefer original audio, resume/repair subtitles and
- harden LLM JSON parsing
+Subject: [PATCH 71/73] 0073: Prefer original audio, resume/repair subtitles
+ and harden LLM JSON parsing
 
 ---
  .../schabi/newpipe/bisub/BisubManager.java    | 330 ++++++++++++++++--
@@ -13,7 +13,7 @@ Subject: [PATCH] 0073: Prefer original audio, resume/repair subtitles and
  create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 7e3afc5..ee05344 100644
+index 7e3afc581..ee0534415 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -130,6 +130,11 @@ public final class BisubManager {
@@ -459,7 +459,7 @@ index 7e3afc5..ee05344 100644
          }
          return null;
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 8bedecb..04eb920 100644
+index 8bedecbee..04eb92029 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -11,7 +11,9 @@ import org.json.JSONObject;
@@ -756,7 +756,7 @@ index 8bedecb..04eb920 100644
       * so that the settings screen can verify the provider configuration.
 diff --git a/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java b/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
 new file mode 100644
-index 0000000..810b1fd
+index 000000000..810b1fde5
 --- /dev/null
 +++ b/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
 @@ -0,0 +1,47 @@
@@ -808,7 +808,7 @@ index 0000000..810b1fd
 +    }
 +}
 diff --git a/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java b/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
-index 83c5ea5..3d40dad 100644
+index 83c5ea5af..3d40dad76 100644
 --- a/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
 +++ b/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
 @@ -1,6 +1,7 @@

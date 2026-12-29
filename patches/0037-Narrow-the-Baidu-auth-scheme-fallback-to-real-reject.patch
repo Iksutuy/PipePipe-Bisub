@@ -1,7 +1,7 @@
-From ecea9c3f5440e91306939c8b25f68d19fcfff3ba Mon Sep 17 00:00:00 2001
+From 4fce5aa07f73d7420b29825ad67bf0f261779af7 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 22:13:19 +0800
-Subject: [PATCH 37/61] Narrow the Baidu auth-scheme fallback to real
+Subject: [PATCH 37/73] Narrow the Baidu auth-scheme fallback to real
  rejections
 
 The automatic scheme detection caught any TranslationConfigException
@@ -21,7 +21,7 @@ meaning.
  1 file changed, 8 insertions(+), 2 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index ee78df5..dea2f13 100644
+index ee78df54a..dea2f1344 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -792,10 +792,16 @@ public final class SubtitleTranslator {
@@ -43,3 +43,6 @@ index ee78df5..dea2f13 100644
                  BAIDU_BEARER_AUTH.put(appId, false);
                  BisubLog.w("baidu bearer auth was rejected (" + e.getMessage()
                          + "), switching to the sign scheme");
+-- 
+2.47.3
+

@@ -1,0 +1,125 @@
+From 4c1faee57db95161d716722984c6d2d14e2dd78a Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 07:34:04 +0000
+Subject: [PATCH 3/4] 0003: Restore BiliBili SponsorBlock via bsb.prts.cc
+ mirror
+
+---
+ .../services/bilibili/BilibiliService.java    |  4 +-
+ .../SponsorBlockExtractorHelper.java          | 42 ++++++++++++++++---
+ 2 files changed, 40 insertions(+), 6 deletions(-)
+
+diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/services/bilibili/BilibiliService.java b/extractor/src/main/java/org/schabi/newpipe/extractor/services/bilibili/BilibiliService.java
+index 5b4e9d16..f7bcf2fd 100644
+--- a/extractor/src/main/java/org/schabi/newpipe/extractor/services/bilibili/BilibiliService.java
++++ b/extractor/src/main/java/org/schabi/newpipe/extractor/services/bilibili/BilibiliService.java
+@@ -419,7 +419,9 @@ public class BilibiliService extends StreamingService {
+     }
+ 
+     public BilibiliService(int id) {
+-        super(id, "BiliBili", Arrays.asList(VIDEO, COMMENTS, BULLET_COMMENTS));
++        // ByPipe: BiliBili SponsorBlock is served by the community mirror
++        // bsb.prts.cc; the official API no longer covers BiliBili.
++        super(id, "BiliBili", Arrays.asList(VIDEO, COMMENTS, BULLET_COMMENTS, SPONSORBLOCK));
+         watchDataCache = new WatchDataCache();
+     }
+ 
+diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/sponsorblock/SponsorBlockExtractorHelper.java b/extractor/src/main/java/org/schabi/newpipe/extractor/sponsorblock/SponsorBlockExtractorHelper.java
+index 07ce9670..2f8ee85a 100644
+--- a/extractor/src/main/java/org/schabi/newpipe/extractor/sponsorblock/SponsorBlockExtractorHelper.java
++++ b/extractor/src/main/java/org/schabi/newpipe/extractor/sponsorblock/SponsorBlockExtractorHelper.java
+@@ -19,6 +19,10 @@ import java.io.IOException;
+ import java.io.UnsupportedEncodingException;
+ import java.security.NoSuchAlgorithmException;
+ import java.util.ArrayList;
++import java.util.Collections;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
+ 
+ public final class SponsorBlockExtractorHelper {
+ 
+@@ -85,15 +89,20 @@ public final class SponsorBlockExtractorHelper {
+         }
+ 
+         final String apiUrl = getApiUrl(extractor.getServiceId());
++        // BiliBili mirrors reject unknown query parameters, while
++        // sponsor.ajay.app (YouTube) requires the userAgent one.
++        final boolean biliBiliServer = isBiliBiliSponsorServer(apiUrl);
+         final String url = apiUrl + "skipSegments/" + videoIdHash.substring(0, 4)
+                 + "?categories=" + categoryParams
+                 + "&actionTypes=" + actionParams
+-                + "&userAgent=Mozilla/5.0";
++                + (biliBiliServer ? "" : "&userAgent=Mozilla/5.0");
+ 
+         JsonArray responseArray = null;
+ 
+         try {
+-            final String responseBody = NewPipe.getDownloader().get(url).responseBody();
++            final String responseBody = NewPipe.getDownloader()
++                    .get(url, biliBiliServer ? biliBiliSponsorHeaders() : null)
++                    .responseBody();
+ 
+             responseArray = JsonParser.array().from(responseBody);
+         } catch (AntiBotException | IOException | JsonParserException e) {
+@@ -168,15 +177,17 @@ public final class SponsorBlockExtractorHelper {
+                 ? startInSeconds
+                 : segment.endTime / 1000.0;
+ 
++        final boolean biliBiliServer = isBiliBiliSponsorServer(apiUrl);
+         final String url = apiUrl + "skipSegments?"
+                 + "videoID=" + videoId
+                 + "&startTime=" + startInSeconds
+                 + "&endTime=" + endInSeconds
+                 + "&category=" + segment.category.getApiName()
+                 + "&userID=" + userId
+-                + "&userAgent=PipePipe/1.1.0"
++                + (biliBiliServer ? "" : "&userAgent=PipePipe/1.1.0")
+                 + "&actionType=" + actionType;
+-        return NewPipe.getDownloader().post(url, null, new byte[0]);
++        return NewPipe.getDownloader().post(url,
++                biliBiliServer ? biliBiliSponsorHeaders() : null, new byte[0]);
+     }
+ 
+     public static Response submitSponsorBlockSegmentVote(final String uuid,
+@@ -189,7 +200,9 @@ public final class SponsorBlockExtractorHelper {
+                 + "&userID=" + userId
+                 + "&type=" + vote;
+ 
+-        return NewPipe.getDownloader().post(url, null, new byte[0]);
++        return NewPipe.getDownloader().post(url,
++                isBiliBiliSponsorServer(apiUrl) ? biliBiliSponsorHeaders() : null,
++                new byte[0]);
+     }
+ 
+     public static String getApiUrl(StreamInfo streamInfo) {
+@@ -199,7 +212,26 @@ public final class SponsorBlockExtractorHelper {
+     public static String getApiUrl(int serviceId) {
+         if (serviceId == ServiceList.YouTube.getServiceId()) {
+             return "https://sponsor.ajay.app/api/";
++        } else if (serviceId == ServiceList.BiliBili.getServiceId()) {
++            // bsbsb.top is gone; the community mirror serves the same
++            // SponsorBlock API for BiliBili videos.
++            return "https://bsb.prts.cc/api/";
+         }
+         throw new IllegalArgumentException("SponsorBlock is not supported for service " + serviceId);
+     }
++
++    private static boolean isBiliBiliSponsorServer(final String apiUrl) {
++        return apiUrl.contains("bsb.prts.cc") || apiUrl.contains("bsbsb.top");
++    }
++
++    /**
++     * BiliBili mirrors expect the Origin header instead of a userAgent query
++     * parameter (the old BilibiliService.getSponsorBlockHeaders() helper was
++     * removed upstream when BiliBili support was dropped).
++     */
++    private static Map<String, List<String>> biliBiliSponsorHeaders() {
++        final Map<String, List<String>> headers = new LinkedHashMap<>();
++        headers.put("Origin", Collections.singletonList("PipePipe"));
++        return headers;
++    }
+ }
+-- 
+2.47.3
+

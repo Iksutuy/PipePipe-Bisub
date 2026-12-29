@@ -1,7 +1,7 @@
-From ddfb25a05e5b97b7b0224722879796f43ca1a615 Mon Sep 17 00:00:00 2001
+From d4102c3bc2dad453d5bad5eb639e2a968f538775 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 16:56:06 +0800
-Subject: [PATCH 12/61] Add a bisub debug log with in-app viewer and failure
+Subject: [PATCH 12/73] Add a bisub debug log with in-app viewer and failure
  dumps
 
 Every pipeline stage now records into a 2000-entry in-memory ring
@@ -27,7 +27,7 @@ activity.
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubLog.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubLog.java
 new file mode 100644
-index 0000000..3ac3bbc
+index 000000000..3ac3bbc1b
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubLog.java
 @@ -0,0 +1,232 @@
@@ -264,7 +264,7 @@ index 0000000..3ac3bbc
 +    }
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index c08c354..8cfe948 100644
+index c08c35495..8cfe948f9 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -276,6 +276,9 @@ public final class BisubManager {
@@ -413,7 +413,7 @@ index c08c354..8cfe948 100644
              return translated;
          }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index c70ce0a..b735c32 100644
+index c70ce0a27..b735c32f8 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -223,25 +223,38 @@ public final class SubtitleTranslator {
@@ -606,7 +606,7 @@ index c70ce0a..b735c32 100644
              }
              if (attempt < 3) {
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 89a6def..064e309 100644
+index 89a6def76..064e3097d 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -1,5 +1,7 @@
@@ -704,10 +704,10 @@ index 89a6def..064e309 100644
       * Loads the cache entries on a background thread and shows the list
       * dialog on the UI thread.
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 4b0ccbb..1eaad29 100644
+index 61420ea37..e40c6209a 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1388,4 +1388,12 @@
+@@ -1409,4 +1409,12 @@
      <string name="bisub_cached_delete_message">双语字幕文件将被删除，下次需要时会重新翻译。</string>
      <string name="bisub_cached_deleted">已删除</string>
      <string name="bisub_cached_delete_failed">删除失败</string>
@@ -721,10 +721,10 @@ index 4b0ccbb..1eaad29 100644
 +    <string name="bisub_debug_log_cleared">调试日志已清空</string>
  </resources>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 950909a..735fec4 100644
+index 48cbbc3e0..b1f1fc0df 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1944,6 +1944,7 @@
+@@ -1932,6 +1932,7 @@
      <string name="bisub_test_connection_key">bisub_test_connection</string>
      <string name="bisub_caption_style_key">bisub_caption_style</string>
      <string name="bisub_cached_list_key">bisub_cached_list</string>
@@ -733,10 +733,10 @@ index 950909a..735fec4 100644
      <string name="bisub_style_text_color_key">bisub_style_text_color</string>
      <string name="bisub_style_background_key">bisub_style_background</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 390aff5..1b16144 100644
+index 691b79945..e87d918ff 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1402,4 +1402,12 @@ Only add repositories you trust.</string>
+@@ -1420,4 +1420,12 @@ Only add repositories you trust.</string>
      <string name="bisub_cached_delete_message">The bilingual subtitle file will be removed and translated again the next time you request it.</string>
      <string name="bisub_cached_deleted">Deleted</string>
      <string name="bisub_cached_delete_failed">Could not delete the file</string>
@@ -750,7 +750,7 @@ index 390aff5..1b16144 100644
 +    <string name="bisub_debug_log_cleared">Debug log cleared</string>
  </resources>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index 8959366..f3bec8e 100644
+index 8959366ca..f3bec8e1d 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -103,4 +103,16 @@
@@ -771,3 +771,6 @@ index 8959366..f3bec8e 100644
 +    </PreferenceCategory>
  </PreferenceScreen>
 \ No newline at end of file
+-- 
+2.47.3
+

@@ -1,0 +1,32 @@
+From 1ccc48a12b9a362092c1ece5250dd0f629ec8aa9 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 03:36:48 +0000
+Subject: [PATCH 68/73] 0069: Fix checked exception handling in text translator
+ retry
+
+---
+ .../org/schabi/newpipe/bisub/BisubTextTranslator.java     | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
+index 8f1b5c893..750a49905 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
+@@ -124,7 +124,13 @@ public final class BisubTextTranslator {
+                 }
+             }
+         }
+-        throw last == null ? new IOException("Translation failed") : last;
++        if (last instanceof IOException) {
++            throw (IOException) last;
++        }
++        if (last instanceof JSONException) {
++            throw (JSONException) last;
++        }
++        throw new IOException("Translation failed", last);
+     }
+ 
+     private static String translateChunked(@NonNull final String text,
+-- 
+2.47.3
+

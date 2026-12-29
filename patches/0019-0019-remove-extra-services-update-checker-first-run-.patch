@@ -1,7 +1,7 @@
-From aff3a9289ecf56a2d4a037881d3e4a852d563b5f Mon Sep 17 00:00:00 2001
+From 944587895d3e9587218f1962b4d2d19bc1a6c0d5 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 20:41:44 +0800
-Subject: [PATCH 19/61] 0019: remove extra services, update checker, first-run
+Subject: [PATCH 19/73] 0019: remove extra services, update checker, first-run
  announcements; classic danmaku default
 
 - Compile-time removal of SoundCloud, media.ccc.de, PeerTube (incl.
@@ -20,9 +20,7 @@ Subject: [PATCH 19/61] 0019: remove extra services, update checker, first-run
 ---
  .../java/org/schabi/newpipe/MainActivity.java |  86 +-----
  .../org/schabi/newpipe/NewVersionWorker.kt    | 271 ------------------
- .../org/schabi/newpipe/RouterActivity.java    |   4 +-
- .../schabi/newpipe/error/ErrorPanelHelper.kt  |   4 +-
- .../detail/tabs/DetailTabsController.kt       |   2 +-
+ .../fragments/detail/VideoDetailFragment.java |   2 +-
  .../player/BulletCommentsController.kt        |   2 +-
  .../settings/MainSettingsFragment.java        |   7 -
  .../newpipe/settings/NewPipeSettings.java     |   2 +-
@@ -33,14 +31,14 @@ Subject: [PATCH 19/61] 0019: remove extra services, update checker, first-run
  app/src/main/res/xml/appearance_settings.xml  |   5 +-
  app/src/main/res/xml/main_settings.xml        |   7 -
  app/src/main/res/xml/update_settings.xml      |  29 --
- 15 files changed, 19 insertions(+), 516 deletions(-)
+ 13 files changed, 16 insertions(+), 511 deletions(-)
  delete mode 100644 app/src/main/java/org/schabi/newpipe/NewVersionWorker.kt
  delete mode 100644 app/src/main/java/org/schabi/newpipe/settings/UpdateSettingsFragment.java
  delete mode 100644 app/src/main/java/org/schabi/newpipe/util/AnnouncementParser.java
  delete mode 100644 app/src/main/res/xml/update_settings.xml
 
 diff --git a/app/src/main/java/org/schabi/newpipe/MainActivity.java b/app/src/main/java/org/schabi/newpipe/MainActivity.java
-index fa32472..54d0cbd 100644
+index 0f9091624..3c444c3c4 100644
 --- a/app/src/main/java/org/schabi/newpipe/MainActivity.java
 +++ b/app/src/main/java/org/schabi/newpipe/MainActivity.java
 @@ -20,10 +20,8 @@
@@ -54,7 +52,7 @@ index fa32472..54d0cbd 100644
  import android.app.Dialog;
  import android.content.*;
  import android.content.pm.PackageManager;
-@@ -80,13 +78,14 @@ import org.schabi.newpipe.player.helper.PlayerHolder;
+@@ -78,13 +76,14 @@ import org.schabi.newpipe.player.helper.PlayerHolder;
  import org.schabi.newpipe.player.playqueue.PlayQueue;
  import org.schabi.newpipe.util.selection.SelectionToolbar;
  import org.schabi.newpipe.util.*;
@@ -70,7 +68,7 @@ index fa32472..54d0cbd 100644
  import java.util.ArrayList;
  import java.util.Arrays;
  import java.util.List;
-@@ -186,85 +185,16 @@ public class MainActivity extends AppCompatActivity {
+@@ -184,85 +183,16 @@ public class MainActivity extends AppCompatActivity {
          final App app = App.getApp();
          final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(app);
  
@@ -106,7 +104,7 @@ index fa32472..54d0cbd 100644
 -            dialog1.setOnDismissListener(new DialogInterface.OnDismissListener() {
 -                @Override
 -                public void onDismiss(DialogInterface dialog) {
--                    if((storedVersionCode / 100 < 1112 && currentTime - lastShowDonationTime > 12 * 24 * 60 * 60 * 1000)
+-                    if((storedVersionCode / 100 < 1114 && currentTime - lastShowDonationTime > 12 * 24 * 60 * 60 * 1000)
 -                            || currentTime - lastShowDonationTime > 30L * 24 * 60 * 60 * 1000) {
 -                        prefs.edit().putLong("last_show_donation_time", currentTime).apply();
 -                        dialog2.show();
@@ -164,7 +162,7 @@ index fa32472..54d0cbd 100644
      private void setupDrawer() throws ExtractionException {
 diff --git a/app/src/main/java/org/schabi/newpipe/NewVersionWorker.kt b/app/src/main/java/org/schabi/newpipe/NewVersionWorker.kt
 deleted file mode 100644
-index 77cbe07..0000000
+index 77cbe07c9..000000000
 --- a/app/src/main/java/org/schabi/newpipe/NewVersionWorker.kt
 +++ /dev/null
 @@ -1,271 +0,0 @@
@@ -439,58 +437,21 @@ index 77cbe07..0000000
 -        else -> v1.betaVersion.compareTo(v2.betaVersion) // 比较beta版本号
 -    }
 -}
-diff --git a/app/src/main/java/org/schabi/newpipe/RouterActivity.java b/app/src/main/java/org/schabi/newpipe/RouterActivity.java
-index 0d2b8c5..a70740a 100644
---- a/app/src/main/java/org/schabi/newpipe/RouterActivity.java
-+++ b/app/src/main/java/org/schabi/newpipe/RouterActivity.java
-@@ -220,9 +220,7 @@ public class RouterActivity extends AppCompatActivity {
-             Toast.makeText(context, R.string.paid_content_new, Toast.LENGTH_LONG).show();
-         } else if (throwable instanceof PrivateContentException) {
-             Toast.makeText(context, R.string.private_content_new, Toast.LENGTH_LONG).show();
--        } else if (throwable instanceof SoundCloudGoPlusContentException) {
--            Toast.makeText(context, R.string.soundcloud_go_plus_content_new,
--                    Toast.LENGTH_LONG).show();
-+
-         } else if (throwable instanceof YoutubeMusicPremiumContentException) {
-             Toast.makeText(context, R.string.youtube_music_premium_content_new,
-                     Toast.LENGTH_LONG).show();
-diff --git a/app/src/main/java/org/schabi/newpipe/error/ErrorPanelHelper.kt b/app/src/main/java/org/schabi/newpipe/error/ErrorPanelHelper.kt
-index aa19ac0..38144fc 100644
---- a/app/src/main/java/org/schabi/newpipe/error/ErrorPanelHelper.kt
-+++ b/app/src/main/java/org/schabi/newpipe/error/ErrorPanelHelper.kt
-@@ -26,7 +26,7 @@ import org.schabi.newpipe.extractor.exceptions.NeedLoginException
- import org.schabi.newpipe.extractor.exceptions.PaidContentException
- import org.schabi.newpipe.extractor.exceptions.PrivateContentException
- import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
--import org.schabi.newpipe.extractor.exceptions.SoundCloudGoPlusContentException
-+
- import org.schabi.newpipe.extractor.exceptions.WebViewUnavailableException
- import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
- import org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty
-@@ -252,7 +252,7 @@ class ErrorPanelHelper(
-                 is GeographicRestrictionException -> R.string.georestricted_content
-                 is PaidContentException -> R.string.paid_content_new
-                 is PrivateContentException -> R.string.private_content_new
--                is SoundCloudGoPlusContentException -> R.string.soundcloud_go_plus_content_new
-+
-                 is YoutubeMusicPremiumContentException -> R.string.youtube_music_premium_content_new
-                 is WebViewUnavailableException -> R.string.webview_unavailable_youtube_hint
-                 is ContentNotAvailableException -> R.string.content_not_available
-diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/tabs/DetailTabsController.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/tabs/DetailTabsController.kt
-index 8ff77b4..738e9fe 100644
---- a/app/src/main/java/org/schabi/newpipe/fragments/detail/tabs/DetailTabsController.kt
-+++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/tabs/DetailTabsController.kt
-@@ -549,7 +549,7 @@ class DetailTabsController(
-         if (!prefs.getBoolean(context.getString(R.string.sponsor_block_enable_key), true)) {
-             enabled.remove(DetailTab.SPONSOR_BLOCK.prefValue)
-         }
--        if (!prefs.getBoolean(context.getString(R.string.bullet_comments_chat_mode_key), true)) {
-+        if (!prefs.getBoolean(context.getString(R.string.bullet_comments_chat_mode_key), false)) {
-             enabled.remove(DetailTab.CHAT.prefValue)
-         }
-         return enabled
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+index 061648e20..917fc4d5b 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+@@ -1286,7 +1286,7 @@ public final class VideoDetailFragment
+                 PreferenceManager.getDefaultSharedPreferences(requireContext());
+         // the video tabs option only controls whether the tab is added, fullscreen chat is unaffected
+         return getVideoTabs(prefs).contains(VIDEO_TAB_CHAT)
+-                && prefs.getBoolean(getString(R.string.bullet_comments_chat_mode_key), true);
++                && prefs.getBoolean(getString(R.string.bullet_comments_chat_mode_key), false);
+     }
+ 
+     /** Ignores page changes caused by tab rebuilds until the pager has laid out again. */
 diff --git a/app/src/main/java/org/schabi/newpipe/player/BulletCommentsController.kt b/app/src/main/java/org/schabi/newpipe/player/BulletCommentsController.kt
-index 7e09f6f..50ba6db 100644
+index 7e09f6fa0..50ba6dba4 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/BulletCommentsController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/BulletCommentsController.kt
 @@ -56,7 +56,7 @@ class BulletCommentsController(private val player: Player) {
@@ -503,7 +464,7 @@ index 7e09f6f..50ba6db 100644
  
      /**
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/MainSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/MainSettingsFragment.java
-index 3df7dc0..28190d3 100644
+index 3df7dc05c..28190d37f 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/MainSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/MainSettingsFragment.java
 @@ -22,13 +22,6 @@ public class MainSettingsFragment extends BasePreferenceFragment {
@@ -521,7 +482,7 @@ index 3df7dc0..28190d3 100644
          // Hide debug preferences in RELEASE build variant
          if (!DEBUG) {
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/NewPipeSettings.java b/app/src/main/java/org/schabi/newpipe/settings/NewPipeSettings.java
-index 282d54e..739b2cf 100644
+index 282d54e8f..739b2cf28 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/NewPipeSettings.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/NewPipeSettings.java
 @@ -79,7 +79,7 @@ public final class NewPipeSettings {
@@ -534,7 +495,7 @@ index 282d54e..739b2cf 100644
          PreferenceManager.setDefaultValues(context, R.xml.sponsor_block_category_settings, true);
          PreferenceManager.setDefaultValues(context, R.xml.sponsor_block_settings, true);
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java b/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
-index 6bf0df4..55a10e2 100644
+index 6bf0df448..55a10e214 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
 @@ -38,7 +38,7 @@ public final class SettingsResourceRegistry {
@@ -548,7 +509,7 @@ index 6bf0df4..55a10e2 100644
          add(GestureSettingsFragment.class, R.xml.gesture_settings);
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/UpdateSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/UpdateSettingsFragment.java
 deleted file mode 100644
-index 619f65e..0000000
+index 619f65e81..000000000
 --- a/app/src/main/java/org/schabi/newpipe/settings/UpdateSettingsFragment.java
 +++ /dev/null
 @@ -1,39 +0,0 @@
@@ -593,7 +554,7 @@ index 619f65e..0000000
 -}
 diff --git a/app/src/main/java/org/schabi/newpipe/util/AnnouncementParser.java b/app/src/main/java/org/schabi/newpipe/util/AnnouncementParser.java
 deleted file mode 100644
-index b15f7a0..0000000
+index b15f7a047..000000000
 --- a/app/src/main/java/org/schabi/newpipe/util/AnnouncementParser.java
 +++ /dev/null
 @@ -1,69 +0,0 @@
@@ -667,10 +628,10 @@ index b15f7a0..0000000
 -    }
 -}
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 8b34202..7139162 100644
+index eee458dae..5ecebf7d5 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -478,12 +478,6 @@
+@@ -460,12 +460,6 @@
          <item>@string/always_ask_open_action_key</item>
      </string-array>
  
@@ -684,7 +645,7 @@ index 8b34202..7139162 100644
      <!-- SponsorBlock -->
      <string name="sponsor_block_home_page_key" translatable="false">sponsor_block_home_page</string>
 diff --git a/app/src/main/res/xml/appearance_settings.xml b/app/src/main/res/xml/appearance_settings.xml
-index 0a52aac..06b2fa1 100644
+index 0a52aac2d..06b2fa18c 100644
 --- a/app/src/main/res/xml/appearance_settings.xml
 +++ b/app/src/main/res/xml/appearance_settings.xml
 @@ -115,8 +115,11 @@
@@ -701,7 +662,7 @@ index 0a52aac..06b2fa1 100644
          android:summary="@string/bullet_comments_chat_mode_summary"
          android:title="@string/bullet_comments_chat_mode_title"
 diff --git a/app/src/main/res/xml/main_settings.xml b/app/src/main/res/xml/main_settings.xml
-index 38e6059..a13ae45 100644
+index 38e60599a..a13ae45e4 100644
 --- a/app/src/main/res/xml/main_settings.xml
 +++ b/app/src/main/res/xml/main_settings.xml
 @@ -58,13 +58,6 @@
@@ -720,7 +681,7 @@ index 38e6059..a13ae45 100644
              android:icon="@drawable/ic_content_save"
 diff --git a/app/src/main/res/xml/update_settings.xml b/app/src/main/res/xml/update_settings.xml
 deleted file mode 100644
-index c150ece..0000000
+index c150eceac..000000000
 --- a/app/src/main/res/xml/update_settings.xml
 +++ /dev/null
 @@ -1,29 +0,0 @@
@@ -753,3 +714,6 @@ index c150ece..0000000
 -        app:iconSpaceReserved="false" />
 -
 -</PreferenceScreen>
+-- 
+2.47.3
+

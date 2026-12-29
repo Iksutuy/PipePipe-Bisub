@@ -1,7 +1,7 @@
-From 1a9fd56c50506adc6c09039db8086b7833f1aa26 Mon Sep 17 00:00:00 2001
+From 9e26e2a3fd820f5d218c98d1ddfaddee1bea969f Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 12:58:44 +0800
-Subject: [PATCH 38/61] Give the sleep timer button visible feedback
+Subject: [PATCH 38/73] Give the sleep timer button visible feedback
 
 Tapping the alarm icon in the fullscreen player's second control row
 started the sleep timer silently: the only reaction was the icon
@@ -16,7 +16,7 @@ toast mentions the long-press to cancel.
  4 files changed, 17 insertions(+)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/player/PlayerClickController.kt b/app/src/main/java/org/schabi/newpipe/player/PlayerClickController.kt
-index 0afeb97..4e8dcf4 100644
+index 8580d5b53..59ca0b977 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/PlayerClickController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/PlayerClickController.kt
 @@ -5,6 +5,7 @@ import android.content.Intent
@@ -27,7 +27,7 @@ index 0afeb97..4e8dcf4 100644
  import androidx.appcompat.app.AppCompatActivity
  import org.schabi.newpipe.cast.CastDialogs
  import androidx.appcompat.content.res.AppCompatResources
-@@ -246,6 +247,11 @@ class PlayerClickController(private val player: Player) :
+@@ -241,6 +242,11 @@ class PlayerClickController(private val player: Player) :
          player.binding.sleepTimer.setImageDrawable(
              AppCompatResources.getDrawable(player.context, R.drawable.ic_timer)
          )
@@ -39,7 +39,7 @@ index 0afeb97..4e8dcf4 100644
      }
  
      private fun onSleepTimerLongClicked() {
-@@ -257,5 +263,10 @@ class PlayerClickController(private val player: Player) :
+@@ -252,5 +258,10 @@ class PlayerClickController(private val player: Player) :
          player.binding.sleepTimer.setImageDrawable(
              AppCompatResources.getDrawable(player.context, R.drawable.ic_timer_off)
          )
@@ -51,10 +51,10 @@ index 0afeb97..4e8dcf4 100644
      }
  }
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 2d704e2..72f6518 100644
+index 19faabadd..c4f0eba30 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -792,6 +792,8 @@
+@@ -788,6 +788,8 @@
  <string name="dialog_message_enable_update_checker">您要启用更新检查器吗？您可以在设置中禁用它。</string>
  <string name="error_priority_notice">优先级：GitHub/CodeBerg 上的问题 &gt; 标题清晰、内容礼貌且包含错误报告的邮件 &gt; 仅包含错误报告的邮件。\n仅包含错误报告的邮件将不会收到回复。</string>
  <string name="sleep_timer_length_title">睡眠定时器</string>
@@ -64,10 +64,10 @@ index 2d704e2..72f6518 100644
  <string name="error_match_notification_text">点击以检查</string>
  <string name="oldest_first">最早优先</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index d39fde6..651eea9 100644
+index 3c1e0d6f1..a070b616e 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -780,6 +780,8 @@
+@@ -774,6 +774,8 @@
   <string name="app_description_new">基於 PipePipe 構建的自由 Android 影片應用程式，專注雙語字幕體驗。</string>
  <string name="error_priority_notice">優先順序：GitHub/CodeBerg 上的問題 &gt; 標題清晰、內容禮貌且包含錯誤報告的郵件 &gt; 僅包含錯誤報告的郵件。\n僅包含錯誤報告的郵件將不會收到回覆。</string>
  <string name="sleep_timer_length_title">睡眠計時器</string>
@@ -77,10 +77,10 @@ index d39fde6..651eea9 100644
  <string name="error_match_notification_text">輕觸以檢視</string>
  <string name="oldest_first">最舊優先</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 29ecbf9..4e0c766 100644
+index ba513de32..ab918f245 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -913,6 +913,8 @@
+@@ -910,6 +910,8 @@
  <string name="previous">Previous</string>
  <string name="error_priority_notice">Priority: Issues on GitHub/CodeBerg &gt; Emails with clear title, polite content and bug report &gt; Bug report only emails. \nBug report only emails will not receive replies.</string>
  <string name="sleep_timer_length_title">Sleep Timer</string>
@@ -89,3 +89,6 @@ index 29ecbf9..4e0c766 100644
  <string name="error_match_notification_title">Found a match for the error you encountered</string>
  <string name="error_match_notification_text">Click to check</string>
  <string name="oldest_first">Oldest first</string>
+-- 
+2.47.3
+

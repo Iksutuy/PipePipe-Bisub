@@ -1,14 +1,14 @@
-From d877aff87803953cd3358f2fe65703a738b65b41 Mon Sep 17 00:00:00 2001
+From 65a5fea89d40603e7397909293a6d60f17e79fca Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 03:31:50 +0000
-Subject: [PATCH] 0067: Retry and chunk long text translations
+Subject: [PATCH 66/73] 0067: Retry and chunk long text translations
 
 ---
  .../newpipe/bisub/BisubTextTranslator.java    | 101 ++++++++++++++++--
  1 file changed, 94 insertions(+), 7 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
-index 06c0e11..8f1b5c8 100644
+index 06c0e11fa..8f1b5c893 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
 @@ -6,10 +6,13 @@ import android.os.Looper;

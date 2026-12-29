@@ -1,7 +1,7 @@
-From 8f628faac2f832b9dd74313063a897a1528cb083 Mon Sep 17 00:00:00 2001
+From 51c31fa9105fbab2a56b7f126111cc8c7ddb5c85 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 13:30:37 +0800
-Subject: [PATCH 33/61] Add the Baidu and Niutrans translation engines
+Subject: [PATCH 33/73] Add the Baidu and Niutrans translation engines
 
 Two more traditional machine translation providers join the engine
 list, following their public API documentation:
@@ -35,7 +35,7 @@ display names in the profile picker and settings summaries.
  6 files changed, 450 insertions(+), 14 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index 11f811a..6422d36 100644
+index 11f811aee..6422d3601 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -69,7 +69,8 @@ public final class BisubPrefs {
@@ -121,7 +121,7 @@ index 11f811a..6422d36 100644
      }
  
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index b735c32..4d9ce50 100644
+index b735c32f8..4d9ce504b 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -21,6 +21,7 @@ import java.util.Locale;
@@ -555,7 +555,7 @@ index b735c32..4d9ce50 100644
      }
  
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 68f8189..7d1d224 100644
+index 68f8189a4..7d1d2244c 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -78,6 +78,8 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
@@ -626,10 +626,10 @@ index 68f8189..7d1d224 100644
      }
  
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index ee83c53..de391e8 100644
+index e46ac3fbc..cb04a07af 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1326,12 +1326,15 @@
+@@ -1347,12 +1347,15 @@
      <string name="bisub_provider_microsoft">微软翻译（免费）</string>
      <string name="bisub_provider_deepl">DeepL</string>
      <string name="bisub_provider_libre">LibreTranslate（自建）</string>
@@ -646,10 +646,10 @@ index ee83c53..de391e8 100644
      <string name="bisub_model_summary">模型名称，如 deepseek-chat</string>
  
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 1801b03..05801d9 100644
+index 6c8343e66..424311db7 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -2007,6 +2007,8 @@
+@@ -1995,6 +1995,8 @@
          <item>microsoft</item>
          <item>deepl</item>
          <item>libre</item>
@@ -658,7 +658,7 @@ index 1801b03..05801d9 100644
      </string-array>
      <string-array name="bisub_provider_descriptions">
          <item>@string/bisub_provider_custom</item>
-@@ -2019,5 +2021,7 @@
+@@ -2007,5 +2009,7 @@
          <item>@string/bisub_provider_microsoft</item>
          <item>@string/bisub_provider_deepl</item>
          <item>@string/bisub_provider_libre</item>
@@ -667,10 +667,10 @@ index 1801b03..05801d9 100644
      </string-array>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 687a153..c807452 100644
+index c097c1cbd..8883d8099 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1339,11 +1339,14 @@ Only add repositories you trust.</string>
+@@ -1357,11 +1357,14 @@ Only add repositories you trust.</string>
      <string name="bisub_provider_microsoft">Microsoft Translator (free)</string>
      <string name="bisub_provider_deepl">DeepL</string>
      <string name="bisub_provider_libre">LibreTranslate (self-hosted)</string>
@@ -685,3 +685,6 @@ index 687a153..c807452 100644
      <string name="bisub_model_title">Model</string>
      <string name="bisub_model_summary">Model name, e.g. deepseek-chat</string>
  
+-- 
+2.47.3
+

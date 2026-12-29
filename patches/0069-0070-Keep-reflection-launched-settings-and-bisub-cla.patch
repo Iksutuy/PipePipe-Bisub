@@ -1,15 +1,15 @@
-From 9e20cff8d939030081af09fec1a79a98893850ea Mon Sep 17 00:00:00 2001
+From 6bcefb721aefe6fe5296c7d05b8741d75046d9e6 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 05:00:08 +0000
-Subject: [PATCH] 0070: Keep reflection-launched settings and bisub classes in
- release builds
+Subject: [PATCH 69/73] 0070: Keep reflection-launched settings and bisub
+ classes in release builds
 
 ---
  app/proguard-rules.pro | 7 +++++++
  1 file changed, 7 insertions(+)
 
 diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
-index af47050..173b422 100644
+index af4705020..173b42268 100644
 --- a/app/proguard-rules.pro
 +++ b/app/proguard-rules.pro
 @@ -43,6 +43,13 @@

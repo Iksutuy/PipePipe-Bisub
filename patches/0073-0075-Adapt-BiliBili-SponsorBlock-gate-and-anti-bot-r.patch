@@ -1,0 +1,78 @@
+From d63fb02147362abdccb5c1f31081e45eb8349c7e Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 07:47:35 +0000
+Subject: [PATCH 73/73] 0075: Adapt BiliBili SponsorBlock gate and anti-bot
+ recovery to 5.7.1
+
+---
+ .../org/schabi/newpipe/bisub/BisubManager.java    | 13 ++++++++++---
+ .../fragments/detail/VideoDetailFragment.java     | 15 +++++++++++++--
+ 2 files changed, 23 insertions(+), 5 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
+index ee0534415..a7c82a252 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
+@@ -15,7 +15,9 @@ import androidx.preference.PreferenceManager;
+ import org.json.JSONException;
+ import org.json.JSONObject;
+ import org.schabi.newpipe.DownloaderImpl;
+-import org.schabi.newpipe.error.AntiBotHints;
++import org.schabi.newpipe.error.ErrorAction;
++import org.schabi.newpipe.error.ErrorPresentation;
++import org.schabi.newpipe.error.ErrorResolver;
+ import android.content.SharedPreferences;
+ 
+ import org.schabi.newpipe.R;
+@@ -1835,8 +1837,13 @@ public final class BisubManager {
+             // Launch the screen that resolves the anti-bot challenge so the user
+             // can solve it. Once solved, the cookies are stored in DownloaderImpl
+             // and the next subtitle download attempt will succeed.
+-            final Intent intent = AntiBotHints.actionIntent(context, e);
+-            if (intent != null) {
++            // v5.7.1 replaced AntiBotHints.actionIntent with the unified
++            // ErrorResolver/ErrorAction.Recovery presentation (ReCaptcha verify
++            // screen or account login); reuse that flow for subtitle downloads.
++            final ErrorPresentation presentation = ErrorResolver.resolve(e, null, null);
++            final ErrorAction.Recovery recovery = presentation.getRecovery();
++            if (recovery != null) {
++                final Intent intent = recovery.intent(context);
+                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                 try {
+                     context.startActivity(intent);
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+index 59f9e588f..681ef6401 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+@@ -62,6 +62,7 @@ import org.schabi.newpipe.error.ReCaptchaActivity;
+ import org.schabi.newpipe.error.UserAction;
+ import org.schabi.newpipe.extractor.InfoItem;
+ import org.schabi.newpipe.extractor.NewPipe;
++import org.schabi.newpipe.extractor.ServiceList;
+ import org.schabi.newpipe.extractor.StreamingService;
+ import org.schabi.newpipe.extractor.exceptions.ExtractionException;
+ import org.schabi.newpipe.extractor.sponsorblock.SponsorBlockAction;
+@@ -1242,8 +1243,18 @@ public final class VideoDetailFragment
+ 
+         if (shouldShowSponsorBlock()) {
+             final boolean isLiveStream = info.getStreamType() == StreamType.LIVE_STREAM;
+-            if (isLiveStream) {
+-                // exclude for live streams
++            // BISUB-BEGIN: keep the SponsorBlock tab for BiliBili first-part
++            // videos only, matching the pre-5.7 Kotlin detail behaviour.
++            // shouldShowSponsorBlock() stays capability-only because initTabs()
++            // calls it before handleResult() has set currentInfo/updated tabs;
++            // this is where `info` is in scope and the tab can be removed.
++            final boolean hideBiliBiliSponsorBlock =
++                    info.getServiceId() == ServiceList.BiliBili.getServiceId()
++                            && !org.schabi.newpipe.extractor.services.bilibili.utils
++                            .isFirstP(info.getId());
++            // BISUB-END
++            if (isLiveStream || hideBiliBiliSponsorBlock) {
++                // exclude for live streams and non-first BiliBili parts
+                 int index = pageAdapter.getItemPositionByTitle(SPONSOR_BLOCK_TAB_TAG);
+                 if(index != -1){
+                     pageAdapter.removeItem(index);
+-- 
+2.47.3
+

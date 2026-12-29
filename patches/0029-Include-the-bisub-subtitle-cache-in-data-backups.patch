@@ -1,7 +1,7 @@
-From 7030368558308d18b680c46dd6c540da0cd326de Mon Sep 17 00:00:00 2001
+From 1d0234e1c3ea0215d9e4883e47cb4109035f9006 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 10:11:11 +0800
-Subject: [PATCH 29/61] Include the bisub subtitle cache in data backups
+Subject: [PATCH 29/73] Include the bisub subtitle cache in data backups
 
 The backup zip carried the database and every SharedPreferences
 entry, which already covers all bisub settings and provider
@@ -24,7 +24,7 @@ unchanged.
  3 files changed, 73 insertions(+)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BackupSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BackupSettingsFragment.java
-index 8bd644a..5104065 100644
+index 8bd644aa4..5104065d8 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BackupSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BackupSettingsFragment.java
 @@ -393,6 +393,11 @@ public class BackupSettingsFragment extends BasePreferenceFragment {
@@ -40,7 +40,7 @@ index 8bd644a..5104065 100644
              if (manager.extractSettings(file)) {
                  final AlertDialog.Builder alert = new AlertDialog.Builder(requireContext());
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
-index bc21bf1..d8b7727 100644
+index bc21bf1ba..d8b77276c 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 +++ b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 @@ -9,18 +9,27 @@ import org.schabi.newpipe.streams.io.SharpInputStream
@@ -150,7 +150,7 @@ index bc21bf1..d8b7727 100644
          try {
              if (fileLocator.settingsJson.exists()) {
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/NewPipeFileLocator.kt b/app/src/main/java/org/schabi/newpipe/settings/NewPipeFileLocator.kt
-index b042af3..a959540 100644
+index b042af300..a959540d4 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/NewPipeFileLocator.kt
 +++ b/app/src/main/java/org/schabi/newpipe/settings/NewPipeFileLocator.kt
 @@ -20,4 +20,6 @@ class NewPipeFileLocator(private val homeDir: File) {
@@ -160,3 +160,6 @@ index b042af3..a959540 100644
 +
 +    val bisubDir by lazy { File(homeDir, "/files/bisub") }
  }
+-- 
+2.47.3
+

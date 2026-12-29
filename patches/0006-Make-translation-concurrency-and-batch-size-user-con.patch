@@ -1,7 +1,7 @@
-From 381fc9589b8f470f085fe7bb137cbbbb3355ebeb Mon Sep 17 00:00:00 2001
+From 83c9868b34559e67fe16228614ee40462c570c4b Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 11:36:08 +0800
-Subject: [PATCH 06/61] Make translation concurrency and batch size
+Subject: [PATCH 06/73] Make translation concurrency and batch size
  user-configurable
 
 Some providers reject high concurrency, and single huge requests suit
@@ -32,7 +32,7 @@ newBuilder().
  7 files changed, 115 insertions(+), 27 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 5484101..ee99605 100644
+index 5484101f4..ee99605cb 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -83,16 +83,7 @@ public final class BisubManager {
@@ -107,7 +107,7 @@ index 5484101..ee99605 100644
          // Results are merged strictly in submission order, even though the
          // batches finish in a random order: the cache file is always a
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index 08dc462..a7353e6 100644
+index 08dc46222..a7353e695 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -21,6 +21,17 @@ public final class BisubPrefs {
@@ -198,7 +198,7 @@ index 08dc462..a7353e6 100644
      }
  }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index e06cd4d..af2a3c9 100644
+index e06cd4d80..af2a3c992 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -51,6 +51,13 @@ public final class SubtitleTranslator {
@@ -237,10 +237,10 @@ index e06cd4d..af2a3c9 100644
              if (!response.isSuccessful()) {
                  throw new IOException("Translation API returned HTTP " + response.code()
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index d12eb37..1f6de0c 100644
+index e9db9af48..3244c2088 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1321,6 +1321,10 @@
+@@ -1342,6 +1342,10 @@
      <string name="bisub_target_lang_summary">字幕要翻译成的语言，如 Simplified Chinese</string>
      <string name="bisub_source_lang_title">源字幕语言</string>
      <string name="bisub_source_lang_summary">要翻译的字幕轨语言代码，如 en。留空则使用第一条可用字幕轨</string>
@@ -252,10 +252,10 @@ index d12eb37..1f6de0c 100644
      <string name="bisub_status_incomplete">配置不完整：缺少 %1$s</string>
      <string name="bisub_missing_base_url">API 地址</string>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 16d7ee6..aedabed 100644
+index c3e513704..174c8cc9d 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1936,6 +1936,8 @@
+@@ -1924,6 +1924,8 @@
      <string name="bisub_model_key">bisub_model</string>
      <string name="bisub_target_lang_key">bisub_target_lang</string>
      <string name="bisub_source_lang_key">bisub_source_lang</string>
@@ -265,10 +265,10 @@ index 16d7ee6..aedabed 100644
      <string name="bisub_caption_style_key">bisub_caption_style</string>
      <string name="bisub_style_base_scale_key">bisub_style_base_scale</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 8d45c99..3b2ae3d 100644
+index 7e224709f..c6e224427 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1335,6 +1335,10 @@ Only add repositories you trust.</string>
+@@ -1353,6 +1353,10 @@ Only add repositories you trust.</string>
      <string name="bisub_target_lang_summary">Language to translate subtitles into, e.g. Simplified Chinese</string>
      <string name="bisub_source_lang_title">Source subtitle language</string>
      <string name="bisub_source_lang_summary">ISO code of the subtitle track to translate, e.g. en. Leave empty to use the first available track</string>
@@ -280,7 +280,7 @@ index 8d45c99..3b2ae3d 100644
      <string name="bisub_status_incomplete">Incomplete configuration: missing %1$s</string>
      <string name="bisub_missing_base_url">API base URL</string>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index 3056828..f026289 100644
+index 305682886..f026289d7 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -59,6 +59,24 @@
@@ -308,3 +308,6 @@ index 3056828..f026289 100644
      <Preference
          android:key="@string/bisub_test_connection_key"
          android:summary="@string/bisub_test_connection_summary"
+-- 
+2.47.3
+

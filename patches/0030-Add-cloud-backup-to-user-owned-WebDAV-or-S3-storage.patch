@@ -1,7 +1,7 @@
-From 4fb2d157b7d51ad9bf4895841f86940e4a7bbad3 Mon Sep 17 00:00:00 2001
+From b58acfe8551a50cf0a099bc385678745f029339c Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 10:57:46 +0800
-Subject: [PATCH 30/61] Add cloud backup to user-owned WebDAV or S3 storage
+Subject: [PATCH 30/73] Add cloud backup to user-owned WebDAV or S3 storage
 
 Baking on the research of remotely-save (the popular Obsidian sync
 plugin) and its backend abstraction, whose free self-hosted core
@@ -59,7 +59,7 @@ through the same core.
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
 new file mode 100644
-index 0000000..56407f6
+index 000000000..56407f6d4
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
 @@ -0,0 +1,195 @@
@@ -261,7 +261,7 @@ index 0000000..56407f6
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
 new file mode 100644
-index 0000000..50ba6b5
+index 000000000..50ba6b56e
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
 @@ -0,0 +1,190 @@
@@ -458,7 +458,7 @@ index 0000000..50ba6b5
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupWorker.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupWorker.java
 new file mode 100644
-index 0000000..071f66f
+index 000000000..071f66fc7
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupWorker.java
 @@ -0,0 +1,38 @@
@@ -503,7 +503,7 @@ index 0000000..071f66f
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/RemoteBackend.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/RemoteBackend.java
 new file mode 100644
-index 0000000..3a071e3
+index 000000000..3a071e35a
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/RemoteBackend.java
 @@ -0,0 +1,82 @@
@@ -592,7 +592,7 @@ index 0000000..3a071e3
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/RemoteFile.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/RemoteFile.java
 new file mode 100644
-index 0000000..907603c
+index 000000000..907603c56
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/RemoteFile.java
 @@ -0,0 +1,21 @@
@@ -620,7 +620,7 @@ index 0000000..907603c
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/S3Backend.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/S3Backend.java
 new file mode 100644
-index 0000000..ddb64ff
+index 000000000..ddb64ff45
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/S3Backend.java
 @@ -0,0 +1,365 @@
@@ -992,7 +992,7 @@ index 0000000..ddb64ff
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/WebDavBackend.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/WebDavBackend.java
 new file mode 100644
-index 0000000..abd55ba
+index 000000000..abd55ba90
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/WebDavBackend.java
 @@ -0,0 +1,287 @@
@@ -1286,7 +1286,7 @@ index 0000000..abd55ba
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java b/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java
 new file mode 100644
-index 0000000..c2c0656
+index 000000000..c2c065651
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java
 @@ -0,0 +1,331 @@
@@ -1623,7 +1623,7 @@ index 0000000..c2c0656
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
-index d8b7727..d7cac7c 100644
+index d8b77276c..d7cac7c68 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 +++ b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 @@ -39,14 +39,26 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
@@ -1800,7 +1800,7 @@ index d8b7727..d7cac7c 100644
              }
          }
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java b/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
-index 55a10e2..b63875b 100644
+index 55a10e214..b63875bdd 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
 @@ -44,6 +44,7 @@ public final class SettingsResourceRegistry {
@@ -1812,10 +1812,10 @@ index 55a10e2..b63875b 100644
          add(ExoPlayerSettingsFragment.class, R.xml.exoplayer_settings);
          add(SponsorBlockSettingsFragment.class, R.xml.sponsor_block_settings);
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 040c52e..3c3bf7b 100644
+index a03f49c5c..f4ff501d7 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1420,4 +1420,54 @@
+@@ -1441,4 +1441,54 @@
      <string name="bisub_debug_log_clear">清空</string>
      <string name="bisub_debug_log_copied">调试日志已复制到剪贴板</string>
      <string name="bisub_debug_log_cleared">调试日志已清空</string>
@@ -1871,13 +1871,13 @@ index 040c52e..3c3bf7b 100644
 +    <string name="bisub_cloud_backup_failed">云备份失败：%s</string>
  </resources>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index 76ff672..f911c40 100644
+index 7c13d6fe0..3e5e5ff3f 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -1252,4 +1252,55 @@
- <string name="anti_bot_captcha_hint">%1$s 想要驗證您不是機器人。</string>
- <string name="anti_bot_captcha_action">驗證</string>
- <string name="anti_bot_unknown_service">此服務</string>
+@@ -1272,4 +1272,55 @@
+ <string name="player_surface_failure">視訊輸出畫面已無法使用。</string>
+ <string name="player_renderer_failure">無法解碼或轉譯媒體。</string>
+ <string name="player_live_window_failure">無法跟上直播串流。</string>
 +
 +
 +    <string name="bisub_cloud_backup_title">雲端備份</string>
@@ -1932,10 +1932,10 @@ index 76ff672..f911c40 100644
  </resources>
 \ No newline at end of file
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 6f50363..1801b03 100644
+index 39828fe34..6c8343e66 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1948,6 +1948,54 @@
+@@ -1936,6 +1936,54 @@
      <string name="bisub_style_original_alpha_key">bisub_style_original_alpha</string>
      <string name="bisub_style_translation_alpha_key">bisub_style_translation_alpha</string>
  
@@ -1991,10 +1991,10 @@ index 6f50363..1801b03 100644
          <item>custom</item>
          <item>openai</item>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 0e71fc9..075674a 100644
+index 7c6eab899..6a0f9a125 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1433,4 +1433,54 @@ Only add repositories you trust.</string>
+@@ -1451,4 +1451,54 @@ Only add repositories you trust.</string>
      <string name="bisub_debug_log_clear">Clear</string>
      <string name="bisub_debug_log_copied">Debug log copied to the clipboard</string>
      <string name="bisub_debug_log_cleared">Debug log cleared</string>
@@ -2050,7 +2050,7 @@ index 0e71fc9..075674a 100644
 +    <string name="bisub_cloud_backup_failed">Cloud backup failed: %s</string>
  </resources>
 diff --git a/app/src/main/res/xml/backup_settings.xml b/app/src/main/res/xml/backup_settings.xml
-index ec36805..9c25362 100644
+index ec3680532..9c25362f4 100644
 --- a/app/src/main/res/xml/backup_settings.xml
 +++ b/app/src/main/res/xml/backup_settings.xml
 @@ -42,6 +42,16 @@
@@ -2072,7 +2072,7 @@ index ec36805..9c25362 100644
              android:title="@string/tab_subscriptions"
 diff --git a/app/src/main/res/xml/cloud_backup_settings.xml b/app/src/main/res/xml/cloud_backup_settings.xml
 new file mode 100644
-index 0000000..8deb827
+index 000000000..8deb82741
 --- /dev/null
 +++ b/app/src/main/res/xml/cloud_backup_settings.xml
 @@ -0,0 +1,154 @@
@@ -2231,3 +2231,6 @@ index 0000000..8deb827
 +    </PreferenceCategory>
 +</PreferenceScreen>
 \ No newline at end of file
+-- 
+2.47.3
+

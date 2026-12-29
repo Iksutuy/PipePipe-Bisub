@@ -1,7 +1,7 @@
-From 3805fcfc0b63abb52ad701440076a036c3da688b Mon Sep 17 00:00:00 2001
+From 83726e81b52b1c015174ff05ced266960c27d90a Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 13:33:10 +0800
-Subject: [PATCH 46/61] Sync the word book into Maimemo's cloud notepad
+Subject: [PATCH 46/73] Sync the word book into Maimemo's cloud notepad
 
 The word book now pushes into the Maimemo open API: entering the
 token in the learning center verifies it and creates (or finds) the
@@ -46,7 +46,7 @@ export and cloud backup without any backup-side change.
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
 new file mode 100644
-index 0000000..06dbd40
+index 000000000..06dbd40d4
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
 @@ -0,0 +1,336 @@
@@ -388,7 +388,7 @@ index 0000000..06dbd40
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
-index cb436cc..49d9a54 100644
+index cb436ccb6..49d9a54ad 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 @@ -178,6 +178,46 @@ public final class WordBook {
@@ -484,7 +484,7 @@ index cb436cc..49d9a54 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java b/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java
-index 3cfb026..a7816f0 100644
+index 3cfb02632..a7816f0b1 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java
 @@ -1,18 +1,31 @@
@@ -582,7 +582,7 @@ index 3cfb026..a7816f0 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
-index a85b521..c6f41fd 100644
+index a85b521f4..c6f41fd3a 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 @@ -3,9 +3,13 @@ package org.schabi.newpipe.settings;
@@ -785,7 +785,7 @@ index a85b521..c6f41fd 100644
                      WordDialogHelper.show(view.getContext(), card.word));
              itemView.setOnLongClickListener(view -> {
 diff --git a/app/src/main/res/layout/fragment_word_book.xml b/app/src/main/res/layout/fragment_word_book.xml
-index fb27391..0e8b1e3 100644
+index fb273919a..0e8b1e357 100644
 --- a/app/src/main/res/layout/fragment_word_book.xml
 +++ b/app/src/main/res/layout/fragment_word_book.xml
 @@ -1,18 +1,38 @@
@@ -843,7 +843,7 @@ index fb27391..0e8b1e3 100644
 +</LinearLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/layout/item_word_book.xml b/app/src/main/res/layout/item_word_book.xml
-index f2017fc..50eb6f4 100644
+index f2017fc77..50eb6f49b 100644
 --- a/app/src/main/res/layout/item_word_book.xml
 +++ b/app/src/main/res/layout/item_word_book.xml
 @@ -61,4 +61,12 @@
@@ -861,10 +861,10 @@ index f2017fc..50eb6f4 100644
  </LinearLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 6e57077..4e842ec 100644
+index 70dfa6d20..7d3524e81 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1429,6 +1429,19 @@
+@@ -1450,6 +1450,19 @@
      <string name="bisub_cached_view">查看全文</string>
      <string name="bisub_word_book_summary">阅读时收藏的单词</string>
      <string name="bisub_word_book_title">生词本</string>
@@ -885,10 +885,10 @@ index 6e57077..4e842ec 100644
      <string name="bisub_word_book_uncached">首次打开时加载释义</string>
      <string name="bisub_word_book_remove_title">移除单词</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index 573af81..a35b524 100644
+index 65be62f86..4ecf456ee 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -1334,6 +1334,19 @@
+@@ -1354,6 +1354,19 @@
      <string name="bisub_word_book_summary">閱讀時收藏的單字</string>
      <string name="bisub_word_book_title">生詞本</string>
      <string name="bisub_reader_open">雙語閱讀</string>
@@ -909,10 +909,10 @@ index 573af81..a35b524 100644
      <string name="bisub_word_book_uncached">首次開啟時載入釋義</string>
      <string name="bisub_word_book_remove_title">移除單字</string>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 72d862a..8ac5794 100644
+index 8c0cab4e5..5d8104fe3 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1973,6 +1973,7 @@
+@@ -1961,6 +1961,7 @@
      <string name="bisub_cache_auto_clean_threshold_key">bisub_cache_auto_clean_threshold</string>
      <string name="bisub_reader_shelf_key">bisub_reader_shelf_entry</string>
      <string name="bisub_word_book_key">bisub_word_book_entry</string>
@@ -921,10 +921,10 @@ index 72d862a..8ac5794 100644
      <string-array name="bisub_cache_threshold_entries">
          <item>@string/bisub_cache_threshold_10</item>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index ad71361..fb952e0 100644
+index f68042a69..32353b907 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1443,6 +1443,19 @@ Only add repositories you trust.</string>
+@@ -1461,6 +1461,19 @@ Only add repositories you trust.</string>
      <string name="bisub_word_book_summary">The words you saved while reading</string>
      <string name="bisub_word_book_title">Word book</string>
      <string name="bisub_reader_open">Read bilingually</string>
@@ -945,7 +945,7 @@ index ad71361..fb952e0 100644
      <string name="bisub_word_book_uncached">Definition loads on first open</string>
      <string name="bisub_word_book_remove_title">Remove word</string>
 diff --git a/app/src/main/res/xml/learning_center_settings.xml b/app/src/main/res/xml/learning_center_settings.xml
-index 0d84a69..317c334 100644
+index 0d84a69d6..317c3342e 100644
 --- a/app/src/main/res/xml/learning_center_settings.xml
 +++ b/app/src/main/res/xml/learning_center_settings.xml
 @@ -18,4 +18,17 @@
@@ -967,3 +967,6 @@ index 0d84a69..317c334 100644
 +    </PreferenceCategory>
  </PreferenceScreen>
 \ No newline at end of file
+-- 
+2.47.3
+

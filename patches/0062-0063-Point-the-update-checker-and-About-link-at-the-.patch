@@ -1,7 +1,7 @@
-From 6d9d3aacd6570fd220e9fb5e9c1e01e10beb73af Mon Sep 17 00:00:00 2001
+From 0d096620de867cca3362c219447046629f2fd0ba Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 02:21:28 +0000
-Subject: [PATCH 63/63] 0063: Point the update checker and About link at the
+Subject: [PATCH 62/73] 0063: Point the update checker and About link at the
  repository that built the APK
 
 ---
@@ -11,13 +11,13 @@ Subject: [PATCH 63/63] 0063: Point the update checker and About link at the
  3 files changed, 45 insertions(+), 9 deletions(-)
 
 diff --git a/app/build.gradle b/app/build.gradle
-index 573f460..2a81ccc 100644
+index b148745a1..eecf55cc7 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -12,6 +12,13 @@ def signingKeyAlias = System.getenv("KEY_ALIAS")
  def signingKeyPassword = System.getenv("KEY_PASSWORD")
- def baseVersionCode = 1113
- def appVersionName = "5.6.2"
+ def baseVersionCode = 1115
+ def appVersionName = "5.7.1"
 +// GitHub owner/repo whose releases the in-app update checker queries. CI
 +// passes github.repository; local builds can override with
 +// -PbisubUpdateRepo=owner/repo. Keeping it out of the Java source lets a fork
@@ -37,7 +37,7 @@ index 573f460..2a81ccc 100644
          testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
          vectorDrawables.useSupportLibrary = true
 diff --git a/app/src/main/java/org/schabi/newpipe/about/AboutActivity.kt b/app/src/main/java/org/schabi/newpipe/about/AboutActivity.kt
-index cb6823a..17c1341 100644
+index cb6823a6f..17c134159 100644
 --- a/app/src/main/java/org/schabi/newpipe/about/AboutActivity.kt
 +++ b/app/src/main/java/org/schabi/newpipe/about/AboutActivity.kt
 @@ -70,7 +70,13 @@ class AboutActivity : AppCompatActivity() {
@@ -56,7 +56,7 @@ index cb6823a..17c1341 100644
                  aboutNewpipeLink.openLink(R.string.newpipe_project_url)
                  aboutCheckUpdateButton.setOnClickListener {
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
-index 6b8edd9..16d641e 100644
+index 6b8edd983..16d641efa 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 @@ -6,6 +6,8 @@ import android.app.ProgressDialog;

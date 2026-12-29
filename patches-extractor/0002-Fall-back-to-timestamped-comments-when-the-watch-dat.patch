@@ -1,7 +1,7 @@
-From 35c1080d3caec1821ab928897b61895bdcf1a561 Mon Sep 17 00:00:00 2001
+From 27e839eca68e0b44496d0d06c42c6077376f3eef Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 13:14:13 +0800
-Subject: [PATCH 4/4] Fall back to timestamped comments when the watch data
+Subject: [PATCH 2/4] Fall back to timestamped comments when the watch data
  cache misses
 
 The watch data cache is filled while the stream of a video is being
@@ -22,7 +22,7 @@ autoplay.
  1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
-index 8b52560..c5836a8 100644
+index 8b525605..c5836a82 100644
 --- a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
 +++ b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
 @@ -98,7 +98,17 @@ public class YoutubeBulletCommentsExtractor extends BulletCommentsExtractor {
@@ -44,3 +44,6 @@ index 8b52560..c5836a8 100644
          }
      }
  
+-- 
+2.47.3
+
