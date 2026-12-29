@@ -99,7 +99,7 @@ CI 流程（`.github/workflows/build.yml`）：
 - 版本号：`<上游真实版本>-bisub<构建号>`（如 `5.6.2-bisub265`）；`baseVersionCode = 100000 + 构建号`，APK versionCode = `100 × base + ABI offset`，保证 fork 新构建也高于历史 `1110+run` 版本且低于 Android 2.1B 上限。Release tag 仍为 `bisub-<构建号>`（应用内更新检查器依赖该格式）。
 - 失败时记录 `status=failed` + 补丁指纹，不会每 2 小时重复构建/刷 issue；同一个 `patch-broken` issue 只追加最新失败评论。修好补丁推送后，push/PR 触发验证构建，下一次定时运行（或 `publish_release=true` 手动触发）会重新发布并关闭 issue。
 
-上游基线：PipePipe v5.6.2（client dev `889b111eb` + extractor main `3f0e7424`）；补丁栈与上游升级流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+上游基线：PipePipe v5.6.2（client dev `889b111eb` + extractor v5.6.2 `60fbf00e`）；补丁栈与上游升级流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 本地构建
 

@@ -1,5 +1,6 @@
 # BiPipe 功能提案短名单（2026-12）
 
+- 2026-12-29 后续实施状态：提案 1（BiliBili 内嵌 SRT）已落为 patch 0062，提案 2 的核心部分（更新检查跟随构建仓库、versionCode/版本号修正、About 链接）已落为 patch 0063 与 CI 加固；提案 3/4/5 未实施，保留作为后续候选。
 - 工作树：`/root/Projects/.worktrees/pipepipe-features`（分支 `docs/features-2026-12`）
 - 审计基线：`PipePipeClient b91f008fb`（v5.5.0）+ `PipePipeExtractor 1a09d20e` + 61 个 client patch + 4 个 extractor patch 的真实源码树
 - 当前上游：client `889b111eb`（v5.6.2 之后 dev，96 commits）、extractor `3f0e7424`（v5.7.1，64 commits）

@@ -44,7 +44,7 @@ on:
         required: false
         default: ''
       extractor_ref:
-        description: 'PipePipeExtractor branch/tag/commit; leave empty for current upstream main head'
+        description: 'PipePipeExtractor branch/tag/commit; leave empty for the pinned compatible extractor'
         required: false
         default: ''
       publish_release:
@@ -67,8 +67,10 @@ permissions:
   contents: read
 
 jobs:
-  # Lightweight probe: resolves the upstream dev/main heads and compares them
-  # with the .upstream-state file (written back by publishable runs). A
+  # Lightweight probe: resolves the upstream client dev head (the extractor is
+  # pinned to the release paired with it) and compares the SHAs and patch
+  # fingerprint with the .upstream-state file (written back by publishable
+  # runs). A
   # scheduled run only proceeds to the build when upstream OR the patch/workflow
   # fingerprint actually moved; manual dispatches and push/PR validation builds
   # skip the change check (validation must run even when upstream is unchanged).
@@ -116,13 +118,18 @@ jobs:
         id: probe
         env:
           CLIENT_URL: https://codeberg.org/NullPointerException/PipePipeClient.git
-          EXTRACTOR_URL: https://codeberg.org/NullPointerException/PipePipeExtractor.git
+          # Keep the extractor on the version paired with the client. The
+          # extractor main head can be ahead of the client dev head (v5.7.x
+          # removed exception classes that client v5.6.2 still references), so
+          # blindly pairing both heads does not compile. Update this pin when
+          # the client patch stack is rebased to a newer extractor release.
+          EXTRACTOR_REF: 60fbf00ea3e4bad4570b1788195008f73d46d0e6
         run: |
           # GitHub's default run shell is `bash -e -o pipefail`. A failed
           # ls-remote must not abort before the empty-SHA fallback below, so
           # every network/grep pipeline ends in `|| true` and is validated.
           CLIENT_SHA=$(timeout 30 git ls-remote "$CLIENT_URL" refs/heads/dev 2>/dev/null | head -n1 | cut -f1 || true)
-          EXTRACTOR_SHA=$(timeout 30 git ls-remote "$EXTRACTOR_URL" refs/heads/main 2>/dev/null | head -n1 | cut -f1 || true)
+          EXTRACTOR_SHA="$EXTRACTOR_REF"
           # Fingerprint of everything that changes the built artifact. A patch
           # fix, workflow tweak or signing-key change must force a retry even
           # when upstream itself did not move (and a previous attempt failed).
@@ -157,8 +164,8 @@ jobs:
 
   build:
     needs: check-upstream
-    # Scheduled runs build only when the probe saw a move (upstream or patch
-    # tree). Push/PR are validation builds; manual dispatch always builds.
+    # Scheduled runs build only when the probe saw a move (client upstream or
+    # patch tree). Push/PR are validation builds; manual dispatch always builds.
     if: >-
       github.event_name == 'push' || github.event_name == 'pull_request'
       || github.event_name == 'workflow_dispatch'
