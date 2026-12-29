@@ -1,21 +1,21 @@
-From 22ddd17e30a9fede71480d36183ee676945b2a4f Mon Sep 17 00:00:00 2001
+From e3efddcbe0b05157c9deccf0724f4c53a26d55a6 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:39:04 +0000
 Subject: [PATCH 78/81] 0080: Add Android-free proofread logic and tests
 
 ---
- .../newpipe/bisub/BisubProofreadLogic.java    | 450 ++++++++++++++++++
- .../bisub/BisubProofreadLogicTest.java        | 286 +++++++++++
- 2 files changed, 736 insertions(+)
+ .../newpipe/bisub/BisubProofreadLogic.java    | 453 ++++++++++++++++++
+ .../bisub/BisubProofreadLogicTest.java        | 291 +++++++++++
+ 2 files changed, 744 insertions(+)
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
  create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
 new file mode 100644
-index 000000000..932204f72
+index 000000000..772501e02
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
-@@ -0,0 +1,450 @@
+@@ -0,0 +1,453 @@
 +package org.schabi.newpipe.bisub;
 +
 +import androidx.annotation.NonNull;
@@ -298,8 +298,11 @@ index 000000000..932204f72
 +        }
 +        for (final String token : lower.split("[\\s,/()\\[\\]]+")) {
 +            if (token.equals("zh") || token.startsWith("zh-")
++                    || token.startsWith("zh_")
 +                    || token.equals("cmn") || token.startsWith("cmn-")
-+                    || token.equals("yue") || token.startsWith("yue-")) {
++                    || token.startsWith("cmn_")
++                    || token.equals("yue") || token.startsWith("yue-")
++                    || token.startsWith("yue_")) {
 +                return true;
 +            }
 +        }
@@ -362,10 +365,10 @@ index 000000000..932204f72
 +     *         {@link #MAX_CJK_NOTE_CHARS} Han characters
 +     */
 +    public static boolean noteExceedsLimit(@Nullable final String text) {
-+        final String normalized = normalizeNoteText(text);
 +        if (text == null || text.isEmpty()) {
 +            return false;
 +        }
++        final String normalized = normalizeNoteText(text);
 +        int from = 0;
 +        while (from < normalized.length()) {
 +            final int zh = normalized.indexOf(NOTE_ZH, from);
@@ -468,10 +471,10 @@ index 000000000..932204f72
 +}
 diff --git a/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java b/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
 new file mode 100644
-index 000000000..337c19050
+index 000000000..04d901651
 --- /dev/null
 +++ b/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,291 @@
 +package org.schabi.newpipe.bisub;
 +
 +import static org.junit.Assert.assertEquals;
@@ -704,6 +707,8 @@ index 000000000..337c19050
 +        assertEquals(2, BisubProofreadLogic.countTranslatorNotes(
 +                "a（译注：甲） b (TN: x)"));
 +        assertEquals(5, BisubProofreadLogic.maxTranslatorNoteLength("x（译注：abcde）"));
++        assertFalse(BisubProofreadLogic.noteExceedsLimit(null));
++        assertFalse(BisubProofreadLogic.noteExceedsLimit("plain"));
 +        assertTrue(BisubProofreadLogic.noteExceedsLimit("x（译注：abc"));
 +    }
 +
@@ -713,8 +718,11 @@ index 000000000..337c19050
 +        assertTrue(BisubProofreadLogic.isChineseTarget("Traditional Chinese"));
 +        assertTrue(BisubProofreadLogic.isChineseTarget("zh"));
 +        assertTrue(BisubProofreadLogic.isChineseTarget("zh-CN"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("zh_CN"));
 +        assertTrue(BisubProofreadLogic.isChineseTarget("cmn"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("cmn-Hans"));
 +        assertTrue(BisubProofreadLogic.isChineseTarget("yue"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("yue_HK"));
 +        assertFalse(BisubProofreadLogic.isChineseTarget("Zhuang"));
 +        assertFalse(BisubProofreadLogic.isChineseTarget("English"));
 +        assertFalse(BisubProofreadLogic.isChineseTarget(null));

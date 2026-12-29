@@ -1,19 +1,27 @@
-From edb2389abc1fc48259afc1ee331be9f6313c8441 Mon Sep 17 00:00:00 2001
+From 349f6297583e54fe384ad4d4dc61f4c697a0f142 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:39:04 +0000
 Subject: [PATCH 79/81] 0081: Add translator notes prompt and strict proofread
  request/parser
 
 ---
- .../newpipe/bisub/SubtitleTranslator.java     | 315 ++++++++++++++++--
- .../newpipe/bisub/SubtitleTranslatorTest.java | 132 ++++++++
- 2 files changed, 418 insertions(+), 29 deletions(-)
+ .../newpipe/bisub/SubtitleTranslator.java     | 328 ++++++++++++++++--
+ .../newpipe/bisub/SubtitleTranslatorTest.java | 136 ++++++++
+ 2 files changed, 435 insertions(+), 29 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 98db8811c..145223adb 100644
+index 98db8811c..345a1c15d 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-@@ -18,6 +18,7 @@ import java.util.ArrayList;
+@@ -8,6 +8,7 @@ import androidx.annotation.Nullable;
+ import org.json.JSONArray;
+ import org.json.JSONException;
+ import org.json.JSONObject;
++import org.json.JSONTokener;
+ import org.schabi.newpipe.bisub.BisubPrefs.Config;
+ 
+ import java.io.IOException;
+@@ -18,6 +19,7 @@ import java.util.ArrayList;
  import java.util.Arrays;
  import java.util.Collections;
  import java.util.HashMap;
@@ -21,7 +29,7 @@ index 98db8811c..145223adb 100644
  import java.util.List;
  import java.util.Locale;
  import java.util.Map;
-@@ -249,7 +250,7 @@ public final class SubtitleTranslator {
+@@ -249,7 +251,7 @@ public final class SubtitleTranslator {
          if (isTraditionalEngine(cfg.provider)) {
              return translateBatchTraditional(batch, cfg);
          }
@@ -30,7 +38,7 @@ index 98db8811c..145223adb 100644
      }
  
      /**
-@@ -299,13 +300,50 @@ public final class SubtitleTranslator {
+@@ -299,13 +301,50 @@ public final class SubtitleTranslator {
                                                           @NonNull final String systemPrompt)
              throws IOException, JSONException {
          final Map<String, String> result = new HashMap<>();
@@ -83,7 +91,7 @@ index 98db8811c..145223adb 100644
          final Request request = new Request.Builder()
                  .url(normalizeEndpoint(cfg.baseUrl))
                  .header("Authorization", "Bearer " + cfg.apiKey.trim())
-@@ -313,7 +351,7 @@ public final class SubtitleTranslator {
+@@ -313,7 +352,7 @@ public final class SubtitleTranslator {
                  .post(RequestBody.create(payload.toString(), JSON))
                  .build();
  
@@ -92,7 +100,7 @@ index 98db8811c..145223adb 100644
                  + cfg.targetLanguage + "' via " + cfg.baseUrl
                  + " (model " + cfg.model + ", read timeout " + readTimeoutSeconds + "s)");
          final long startedAt = System.currentTimeMillis();
-@@ -367,23 +405,30 @@ public final class SubtitleTranslator {
+@@ -367,23 +406,30 @@ public final class SubtitleTranslator {
                  throw new TranslationTruncatedException("Translation response was not "
                          + "completed (finish_reason=" + finishReason + ")");
              }
@@ -139,7 +147,7 @@ index 98db8811c..145223adb 100644
      }
  
      /**
-@@ -1613,11 +1658,15 @@ public final class SubtitleTranslator {
+@@ -1613,11 +1659,15 @@ public final class SubtitleTranslator {
      }
  
      @NonNull
@@ -160,7 +168,7 @@ index 98db8811c..145223adb 100644
                  + "Rules:\n"
                  + "1. Return exactly " + count + " items, one per input line, "
                  + "each echoing its input number i. Never merge, split, reorder, "
-@@ -1632,19 +1681,227 @@ public final class SubtitleTranslator {
+@@ -1632,19 +1682,239 @@ public final class SubtitleTranslator {
                  + "continuing fragment with a period.\n"
                  + "4. Keep every translation short enough for one on-screen "
                  + "subtitle line: prefer concise, colloquial, everyday phrasing "
@@ -176,7 +184,8 @@ index 98db8811c..145223adb 100644
                  + "; never leave r empty or copy the source line unchanged "
                  + "(proper names, numbers, URLs, code and lines already in "
 -                + cfg.targetLanguage + " may stay as-is).\n"
-+                + language + " may stay as-is).\n"
++                + language + " may stay as-is). A line's translation may carry "
++                + "the single translator's note allowed by rule 7 at the end.\n"
 +                + "7. Translator's notes: only when a line contains a genuinely "
 +                + "contested or sensitive term, a specialized or technical term, "
 +                + "a rare or unfamiliar word, a pun or wordplay, or a cultural "
@@ -324,12 +333,23 @@ index 98db8811c..145223adb 100644
 +            if (first < 0 || last <= first) {
 +                throw new JSONException("Malformed markdown fence");
 +            }
++            if (!cleaned.substring(last + 3).trim().isEmpty()) {
++                throw new JSONException("Trailing text after markdown fence");
++            }
 +            cleaned = cleaned.substring(first + 1, last).trim();
 +        }
 +        if (!cleaned.startsWith("{") || !cleaned.endsWith("}")) {
 +            throw new JSONException("Proofread response is not a JSON object");
 +        }
-+        final JSONObject parsed = new JSONObject(cleaned);
++        final JSONTokener tokener = new JSONTokener(cleaned);
++        final Object value = tokener.nextValue();
++        if (!(value instanceof JSONObject)) {
++            throw new JSONException("Proofread response is not a JSON object");
++        }
++        if (tokener.nextClean() != 0) {
++            throw new JSONException("Trailing content after JSON object");
++        }
++        final JSONObject parsed = (JSONObject) value;
 +        if (!parsed.has("t")) {
 +            throw new JSONException("Proofread response has no t array");
 +        }
@@ -393,7 +413,7 @@ index 98db8811c..145223adb 100644
      private static String buildGeneralPrompt(final int count,
                                               @NonNull final Config cfg) {
 diff --git a/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java b/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
-index 810b1fde5..591249e03 100644
+index 810b1fde5..3dbce9240 100644
 --- a/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
 +++ b/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
 @@ -2,10 +2,17 @@ package org.schabi.newpipe.bisub;
@@ -414,7 +434,7 @@ index 810b1fde5..591249e03 100644
  /**
   * Pure helper tests for the LLM transport policy: Retry-After parsing and
   * context-limit detection, both used to decide between waiting and splitting.
-@@ -44,4 +51,129 @@ public final class SubtitleTranslatorTest {
+@@ -44,4 +51,133 @@ public final class SubtitleTranslatorTest {
                  "{\"error\":{\"message\":\"Incorrect API key provided\"}}"));
          assertFalse(SubtitleTranslator.isContextLimitError(null));
      }
@@ -441,6 +461,7 @@ index 810b1fde5..591249e03 100644
 +        assertTrue(zh.contains("do not repeat a note"));
 +        assertTrue(zh.contains("never take sides"));
 +        assertTrue(zh.contains("Do not add notes for ordinary words"));
++        assertTrue(zh.contains("may carry the single translator's note allowed by rule 7"));
 +        assertTrue(zh.contains("{\"t\":[{\"i\":1"));
 +        assertFalse(zh.contains("Keep names, numbers, URLs and technical terms unchanged"));
 +
@@ -531,6 +552,9 @@ index 810b1fde5..591249e03 100644
 +                "{\"t\":[{\"i\":1,\"r\":\"你好\"}]}",
 +                "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"\"}]}",
 +                "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}]} trailing",
++                "{\"t\":[]}{\"x\":1}",
++                "```json\n{\"t\":[]}\n```\ntrailing",
++                "```json\n{\"t\":[]}\n```{\"x\":1}",
 +                // 0-based reply without i=0: index 1 echoes line 2's source.
 +                "{\"t\":[{\"i\":1,\"src\":\"World\",\"r\":\"世界\"}]}",
 +                // Index 2 but src is line 1's source.
