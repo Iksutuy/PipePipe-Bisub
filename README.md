@@ -2,7 +2,7 @@
 
 基于 [PipePipe](https://github.com/InfinityLoop1308/PipePipe)（NewPipe 分支）的 Android 客户端，叠加双语字幕翻译、点词查词、生词本、云备份等语言学习功能。
 
-不 fork 上游、不长期维护整个项目——只维护 **72 个 client patch + 5 个 extractor patch**，通过 CI 自动应用到上游源码并构建 APK。
+不 fork 上游、不长期维护整个项目——只维护 **73 个 client patch + 6 个 extractor patch**，通过 CI 自动应用到上游源码并构建 APK。
 
 ## 功能
 
@@ -14,8 +14,10 @@
 - 多翻译 profile 随时切换，已缓存的翻译在字幕菜单直接选
 - 翻译引擎：OpenAI / DeepSeek / Moonshot (Kimi) / 智谱 GLM / OpenRouter / 百度 / 小牛 / Google / Microsoft / DeepL / LibreTranslate / 自定义
 - BiliBili 内嵌 SRT 字幕轨（需登录且视频有 CC/AI 字幕）走同一条翻译、缓存与播放器轨流程
-- 源字幕语言留空（或填 `auto`）时优先匹配视频音轨语言，匹配不到再回退第一条可用字幕轨
-- 大模型回复被输出长度截断时自动二分拆批重试，避免整批失败
+- 源字幕语言留空（或填 `auto`）时优先匹配视频**原音轨**语言（识别 `original`/自动配音标记），避免英语视频误选西语配音轨；再回退手动字幕轨/第一条可用轨
+- 大模型回复被输出长度截断时自动二分拆批重试；429/5xx 遵守 `Retry-After` 退避；上下文超限自动拆批
+- 翻译完整性：缺失行自动小批修复；未全部翻译不会标记完成，可断点续译（保留部分缓存）；旧版遗留的不完整缓存会自动识别并重新补齐
+- 更稳的提示词与 JSON 解析：禁止空译文/原样复制；兼容数组、`translation`/`text` 等常见变体与缺失编号
 
 ### 标题 / 简介 / 评论翻译
 - 详情页标题旁、简介区各有一键翻译按钮，使用当前激活的翻译 profile，再点一次切回原文
@@ -94,8 +96,8 @@
 ## 架构
 
 ```
-patches/              72 个 client patch（0001-0072）
-patches-extractor/    5 个 extractor patch（0001-0005）
+patches/              73 个 client patch（0001-0073）
+patches-extractor/    6 个 extractor patch（0001-0006）
 debug.keystore        固定 debug 签名（本地 debug 构建使用）
 .github/workflows/    CI 构建工作流
 .upstream-state       上游 SHA 记录

@@ -403,7 +403,7 @@ jobs:
         working-directory: src/PipePipeClient
         run: |
           ./gradlew testDebugUnitTest --stacktrace -DskipFormatKtlint \
-            --tests "org.schabi.newpipe.bisub.VttParserTest"
+            --tests "org.schabi.newpipe.bisub.*"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7

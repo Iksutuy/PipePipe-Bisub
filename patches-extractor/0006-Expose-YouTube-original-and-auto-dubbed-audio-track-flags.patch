@@ -1,0 +1,225 @@
+From d49b32af9e741acd68639f3ab28e5bd85811ccc3 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 05:58:11 +0000
+Subject: [PATCH] 0006: Expose YouTube original/auto-dubbed audio track flags
+
+---
+ .../services/youtube/extractors/ItagInfo.java | 15 +++++
+ .../extractors/YoutubeStreamExtractor.java    | 56 ++++++++++++++++++-
+ .../newpipe/extractor/stream/AudioStream.java | 42 +++++++++++++-
+ 3 files changed, 110 insertions(+), 3 deletions(-)
+
+diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/ItagInfo.java b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/ItagInfo.java
+index 77fd1a6..6d78a6e 100644
+--- a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/ItagInfo.java
++++ b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/ItagInfo.java
+@@ -34,6 +34,8 @@ final class ItagInfo implements Serializable {
+     private String audioTrackName;
+     @Nullable
+     private String audioLocale;
++    private boolean autoDubbed;
++    private boolean originalAudio;
+ 
+     /**
+      * Creates a new {@code ItagInfo} instance.
+@@ -125,6 +127,19 @@ final class ItagInfo implements Serializable {
+         this.audioLocale = audioLocale;
+     }
+ 
++    void setAudioTrackFlags(final boolean autoDubbed, final boolean originalAudio) {
++        this.autoDubbed = autoDubbed;
++        this.originalAudio = originalAudio;
++    }
++
++    boolean isAutoDubbed() {
++        return autoDubbed;
++    }
++
++    boolean isOriginalAudio() {
++        return originalAudio;
++    }
++
+     @Nullable
+     String getAudioTrackId() {
+         return audioTrackId;
+diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeStreamExtractor.java b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeStreamExtractor.java
+index d5547df..ee21f2b 100644
+--- a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeStreamExtractor.java
++++ b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeStreamExtractor.java
+@@ -951,9 +951,14 @@ public class YoutubeStreamExtractor extends StreamExtractor {
+                     if (trackId != null && !trackId.isEmpty()) {
+                         final String displayName = format.getAudioTrackDisplayName();
+                         final String langPart = trackId.split("\\.")[0];
++                        final String xtags = format.getXtags();
++                        final String trackType = extractAudioTrackTypeFromXtags(xtags);
+                         builder.setAudioTrackId(trackId)
+                                 .setAudioTrackName(displayName != null ? displayName : langPart)
+-                                .setAudioLocale(langPart.split("-")[0]);
++                                .setAudioLocale(langPart.split("-")[0])
++                                .setOriginalAudio(format.isOriginalAudio()
++                                        || "original".equals(trackType))
++                                .setAutoDubbed("dubbed-auto".equals(trackType));
+                         streamId = id + "-" + trackId;
+                     }
+                     final String audioStreamId = streamId;
+@@ -1025,6 +1030,12 @@ public class YoutubeStreamExtractor extends StreamExtractor {
+                         final String language = id.split("\\.")[0];
+                         info.setAudioTrackInfo(id, track.getString("displayName", language),
+                                 language.split("-")[0]);
++                        final String xtags = format.getString("xtags");
++                        final String trackType = extractAudioTrackTypeFromXtags(xtags);
++                        info.setAudioTrackFlags(
++                                track.getBoolean("isAutoDubbed", false)
++                                        || "dubbed-auto".equals(trackType),
++                                "original".equals(trackType));
+                     }
+                     itags.add(info);
+                 }
+@@ -1818,6 +1829,49 @@ public class YoutubeStreamExtractor extends StreamExtractor {
+         }
+     }
+ 
++    /**
++     * Extracts the YouTube {@code acont} audio track type (original, dubbed,
++     * dubbed-auto, descriptive, secondary) from a base64url {@code xtags}
++     * protobuf. The protobuf is tiny; decoding to UTF-8 and looking for the
++     * {@code acont} key is enough and avoids a generated proto dependency.
++     */
++    @Nullable
++    private static String extractAudioTrackTypeFromXtags(@Nullable final String xtags) {
++        if (xtags == null || xtags.isEmpty()) {
++            return null;
++        }
++        byte[] decoded;
++        try {
++            decoded = Base64.getUrlDecoder().decode(xtags);
++        } catch (final IllegalArgumentException first) {
++            try {
++                decoded = Base64.getDecoder().decode(xtags);
++            } catch (final IllegalArgumentException second) {
++                return null;
++            }
++        }
++        final String text = new String(decoded, StandardCharsets.UTF_8);
++        if (!text.contains("acont")) {
++            return null;
++        }
++        if (text.contains("original")) {
++            return "original";
++        }
++        if (text.contains("dubbed-auto")) {
++            return "dubbed-auto";
++        }
++        if (text.contains("dubbed")) {
++            return "dubbed";
++        }
++        if (text.contains("descriptive")) {
++            return "descriptive";
++        }
++        if (text.contains("secondary")) {
++            return "secondary";
++        }
++        return null;
++    }
++
+     @Nullable
+     private static String extractHlsXtagsValue(@Nonnull final String url,
+                                                  @Nonnull final String key) {
+diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/stream/AudioStream.java b/extractor/src/main/java/org/schabi/newpipe/extractor/stream/AudioStream.java
+index cea07e3..39ba56f 100644
+--- a/extractor/src/main/java/org/schabi/newpipe/extractor/stream/AudioStream.java
++++ b/extractor/src/main/java/org/schabi/newpipe/extractor/stream/AudioStream.java
+@@ -37,6 +37,8 @@ public final class AudioStream extends Stream {
+     private String audioTrackId;
+     private String audioTrackName;
+     private String audioLocale;
++    private boolean autoDubbed;
++    private boolean originalAudio;
+ 
+     // Fields for DASH
+     private int itag = ITAG_NOT_AVAILABLE_OR_NOT_APPLICABLE;
+@@ -75,6 +77,8 @@ public final class AudioStream extends Stream {
+         private String audioTrackId;
+         private String audioTrackName;
+         private String audioLocale;
++        private boolean autoDubbed;
++        private boolean originalAudio;
+         private long availableAt = AVAILABLE_AT_UNKNOWN;
+         @Nullable
+         private Serializable deliveryMethodInfo;
+@@ -265,6 +269,22 @@ public final class AudioStream extends Stream {
+             return this;
+         }
+ 
++        /**
++         * Marks whether this is an automatically dubbed audio track.
++         */
++        public Builder setAutoDubbed(final boolean autoDubbed) {
++            this.autoDubbed = autoDubbed;
++            return this;
++        }
++
++        /**
++         * Marks whether this is the original audio track of the video.
++         */
++        public Builder setOriginalAudio(final boolean originalAudio) {
++            this.originalAudio = originalAudio;
++            return this;
++        }
++
+         public Builder setAvailableAt(final long availableAt) {
+             this.availableAt = availableAt;
+             return this;
+@@ -320,8 +340,8 @@ public final class AudioStream extends Stream {
+ 
+             final AudioStream stream = new AudioStream(id, content, isUrl, mediaFormat, deliveryMethod, averageBitrate, codec,
+                     bitrate, initStart, initEnd, indexStart, indexEnd, manifestUrl, itagItem,
+-                    quality, audioTrackId, audioTrackName, audioLocale, availableAt,
+-                    deliveryMethodInfo);
++                    quality, audioTrackId, audioTrackName, audioLocale, autoDubbed,
++                    originalAudio, availableAt, deliveryMethodInfo);
+             stream.setRequestHeaders(requestHeaders);
+             stream.setCacheable(cacheable);
+             return stream;
+@@ -364,6 +384,8 @@ public final class AudioStream extends Stream {
+                         @Nullable final String audioTrackId,
+                         @Nullable final String audioTrackName,
+                         @Nullable final String audioLocale,
++                        final boolean autoDubbed,
++                        final boolean originalAudio,
+                         final long availableAt,
+                         @Nullable final Serializable deliveryMethodInfo) {
+         super(id, content, isUrl, format, deliveryMethod, manifestUrl, availableAt,
+@@ -398,6 +420,8 @@ public final class AudioStream extends Stream {
+         this.audioTrackId = audioTrackId;
+         this.audioTrackName = audioTrackName;
+         this.audioLocale = audioLocale;
++        this.autoDubbed = autoDubbed;
++        this.originalAudio = originalAudio;
+     }
+ 
+     /**
+@@ -506,6 +530,20 @@ public final class AudioStream extends Stream {
+     }
+ 
+     @Nullable
++    /**
++     * @return whether this track is an automatically dubbed track
++     */
++    public boolean isAutoDubbed() {
++        return autoDubbed;
++    }
++
++    /**
++     * @return whether this is the original audio track of the video
++     */
++    public boolean isOriginalAudio() {
++        return originalAudio;
++    }
++
+     public String getAudioTrackId() {
+         return audioTrackId;
+     }
+-- 
+2.47.3
+

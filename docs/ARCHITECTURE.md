@@ -3,11 +3,11 @@
 > 生成日期：2026-12-29｜分支：`docs/architecture-2026-12`
 > 代码依据：完整应用 61 个 client patch 的 v5.5.0 基线树、应用 4 个 extractor patch 的 `1a09d20e` 基线树，并核对 `README.md`、`docs/AUDIT-2026-11-04.md`、`.github/workflows/build.yml`、`build.sh`。文中的行号仅用于在 v5.5.0 基线树中定位；重放补丁后可能偏移。
 >
-> 2026-12-29 后续更新：补丁栈已修复并 rebase 到上游 client `889b111e`（v5.6.2）与配套的 extractor `60fbf00e`（v5.6.2；extractor main 的 v5.7.x 与当前 client 不兼容），并新增 client patch 0062（BiliBili 内嵌 SRT）、0063（更新检查跟随构建仓库）、0064（按音轨自动选择源字幕）、0065（标题/简介/评论翻译与 LLM 拆批）、0066（ByPipe 品牌与包名）、0067（长文本重试/分段）、0068（翻译 UI 渲染与状态修复）、0069（文本翻译异常类型修复）、0070（release R8 保留设置/业务类）、0071（LLM/免费文本翻译互备与优先设置）、0072（恢复旋转时重建 Activity 修复全屏），以及 extractor patch 0005（BiliBili SponsorBlock 镜像 `bsb.prts.cc`）。本文的架构结论与文件/类索引仍然适用，行号请以最新补丁树为准。
+> 2026-12-29 后续更新：补丁栈已修复并 rebase 到上游 client `889b111e`（v5.6.2）与配套的 extractor `60fbf00e`（v5.6.2；extractor main 的 v5.7.x 与当前 client 不兼容），并新增 client patch 0062（BiliBili 内嵌 SRT）、0063（更新检查跟随构建仓库）、0064（按音轨自动选择源字幕）、0065（标题/简介/评论翻译与 LLM 拆批）、0066（ByPipe 品牌与包名）、0067（长文本重试/分段）、0068（翻译 UI 渲染与状态修复）、0069（文本翻译异常类型修复）、0070（release R8 保留设置/业务类）、0071（LLM/免费文本翻译互备与优先设置）、0072（恢复旋转时重建 Activity 修复全屏）、0073（原音轨优先选源字幕、断点续译/缺失行修复、严格完成判定与 LLM 解析/限流加固），以及 extractor patch 0005（BiliBili SponsorBlock 镜像 `bsb.prts.cc`）、0006（YouTube 原音轨/自动配音标记）。本文的架构结论与文件/类索引仍然适用，行号请以最新补丁树为准。
 
 ## 0. 一页速览
 
-- 仓库是 **patch 工程**，不是 fork：`patches/` 72 个 client patch（0001–0072）+ `patches-extractor/` 5 个 extractor patch（0001–0005）。CI 与本地 `build.sh` 在构建期 clone 上游、`git am` 应用补丁，再构建 APK。
+- 仓库是 **patch 工程**，不是 fork：`patches/` 73 个 client patch（0001–0073）+ `patches-extractor/` 6 个 extractor patch（0001–0006）。CI 与本地 `build.sh` 在构建期 clone 上游、`git am` 应用补丁，再构建 APK。
 - **补丁开发基线**是 PipePipe v5.5.0（client `b91f008fb4d25b470c4383dcf42e31ee7696d272`，extractor `1a09d20e68dbd0892995bc58ffa539049a656690`）。但**定时 CI 跟踪上游 `dev`/`main` 头**；`.upstream-state` 当前记录的是最后一次 CI 尝试的 `client=889b111ebf2f13d2c7b1160ec0d8ee7f0b312ef1`、`extractor=3f0e7424adbfa2656668c7055dcbfe7aa81f1b27`，不是补丁栈基线。
 - **应用标识**：`applicationId "com.bypipe.app"`（ByPipe；debug 变体加 `.debug`；源码 namespace 仍为 `org.schabi.newpipe`）。新增业务代码的主包是 `org.schabi.newpipe.bisub`，但设置/阅读/生词本/备份等 Fragment 位于 `org.schabi.newpipe.settings`；`org.schabi.newpipe.bisub` 不是 applicationId。
 - **没有新增 Activity**：双语功能全部通过设置 Fragment、`AlertDialog`、自定义 `View` 与播放器 controller 接入。唯一新增 Android 组件是 `FileProvider`（`authority = "${applicationId}.bisub.provider"`）以及 `REQUEST_INSTALL_PACKAGES` 权限（更新安装用）。
@@ -21,7 +21,7 @@
 
 | 模块 | 代码入口与关键类 | 核对结果 |
 |---|---|---|
-| 双语字幕生成 | 详情页 `VideoDetailFragment`（按钮 `detail_controls_bisub`，布局 `fragment_video_detail.xml` / `layout-large-land/`）→ `BisubManager.attachButton / startTranslationWithProfile / startTranslation`；核心 `generateAndCache`；翻译器 `SubtitleTranslator`；解析/合成 `VttParser` | 先弹 provider profile 选择（`showBisubProfileDialog`），不是一键；支持 LLM 与 6 种传统 MT 引擎；源语言留空/auto 时优先按音轨语言匹配；LLM 截断时二分拆批 |
+| 双语字幕生成 | 详情页 `VideoDetailFragment`（按钮 `detail_controls_bisub`，布局 `fragment_video_detail.xml` / `layout-large-land/`）→ `BisubManager.attachButton / startTranslationWithProfile / startTranslation`；核心 `generateAndCache`；翻译器 `SubtitleTranslator`；解析/合成 `VttParser` | 先弹 provider profile 选择（`showBisubProfileDialog`），不是一键；支持 LLM 与 6 种传统 MT 引擎；源语言留空/auto 时优先匹配原音轨（`AudioStream.isOriginalAudio/isAutoDubbed`），再回退手动轨；LLM 截断/上下文超限二分拆批，429/5xx 读 `Retry-After`；缺失行小批修复，未全部完成不写 `.done`，旧不完整缓存自动降级为可续译 |
 | 标题/简介/评论翻译 | `detail_bisub_translate_title`（`DetailActions.translateTitle`，`DeArrowBinder.cancel` 防覆盖）；`detail_bisub_translate_description`（`DescriptionFragment.translateDescription`，HTML 去标签后翻译、`TextLinkifier` 渲染）；`itemContentTranslateButton`（`CommentsMiniInfoItemHolder`）；统一走 `BisubTextTranslator` → `SubtitleTranslator.translateTexts` | 使用当前激活 profile；按视频/评论绑定状态并防异步回填；长文本自动分段、最多 3 次重试；内存 LRU 200 条；评论可切回原文；LLM 与微软/谷歌免费翻译按 `bisub_text_priority` 互为首选/回退 |
 | Release 构建加固 | `app/proguard-rules.pro` 保留 `settings.**` 与 `bisub.**`（`BisubCacheFragment` 只被 `<Preference android:fragment>` 引用，R8 原会裁剪）；移除 `MainActivity` 的 `configChanges`，旋转时重建 Activity 以正确应用全屏尺寸与 `layout-large-land` | release 版已缓存字幕/其他 XML 设置 Fragment 不再 `ClassNotFoundException`；横屏全屏不再出现上半黑屏、视频居中裁切 |
 | SponsorBlock | extractor `SponsorBlockExtractorHelper.getApiUrl`：YouTube `sponsor.ajay.app`，BiliBili `bsb.prts.cc`；`isBiliBiliSponsorServer` 对 B 站镜像省略 `userAgent` 并带 Bilibili headers | `bsbsb.top` 已停服；`bsb.prts.cc` 是 B 站镜像，不接受 `userAgent` 参数 |
