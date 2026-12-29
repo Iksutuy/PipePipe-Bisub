@@ -1,0 +1,71 @@
+From c1ed577b1aac7f463fff0e726f63e51622cf7373 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 08:11:07 +0000
+Subject: [PATCH 76/76] 0078: Align repository URL and update-check/backup
+ comments with ByPipe
+
+---
+ .../org/schabi/newpipe/bisub/BisubUpdateChecker.java     | 9 +++++----
+ .../schabi/newpipe/bisub/backup/CloudBackupManager.java  | 4 ++--
+ app/src/main/res/values/donottranslate.xml               | 2 +-
+ 3 files changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
+index 6ee913fe1..b222460cf 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
+@@ -41,18 +41,19 @@ import okhttp3.Response;
+ /**
+  * Checks the releases of the repository compiled into
+  * {@link BuildConfig#BISUB_UPDATE_REPO} (the fork that built this APK) for a
+- * newer bisub build, compares the bisub run-number embedded in the release
+- * tag ({@code bisub-NN}) with the one baked into {@link BuildConfig#VERSION_NAME},
++ * newer ByPipe build, compares the build number embedded in the release
++ * tag ({@code bypipe-NN}, with legacy {@code bisub-NN} still accepted) with the
++ * one baked into {@link BuildConfig#VERSION_NAME},
+  * and if a newer release exists, shows a dialog with the release notes and a
+  * "Download &amp; install" button that fetches the APK into the app's external
+  * files directory and fires {@code ACTION_VIEW} with the package-archive MIME
+  * type.
+  *
+  * <p>The run-number comparison avoids any dependency on the upstream
+- * {@code baseVersionCode} — only the {@code bisubNN} suffix matters.</p>
++ * {@code baseVersionCode} — only the {@code ByPipeN}/{@code bisubNN} suffix matters.</p>
+  *
+  * <p>Downloaded APKs are cached with a version-specific filename
+- * ({@code bisub-update-NN.apk}) so that a repeated "check for updates"
++ * ({@code bypipe-update-NN.apk}, legacy {@code bisub-update-NN.apk}) so that a repeated "check for updates"
+  * after a failed install reuses the existing file instead of
+  * re-downloading.</p>
+  */
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
+index de66f25c3..59cc05270 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
+@@ -62,8 +62,8 @@ public final class CloudBackupManager {
+     }
+ 
+     private ContentSettingsManager settingsManager() {
+-        // Context#getDataDir() needs API 24 but the app supports API 23; the
+-        // ContextCompat helper is the upstream-safe variant.
++        // ContextCompat#getDataDir keeps the call portable across the minSdk
++        // 24 baseline and newer Android releases.
+         return new ContentSettingsManager(
+                 new NewPipeFileLocator(ContextCompat.getDataDir(appContext)));
+     }
+diff --git a/app/src/main/res/values/donottranslate.xml b/app/src/main/res/values/donottranslate.xml
+index a4e2010ea..cb707a2ea 100644
+--- a/app/src/main/res/values/donottranslate.xml
++++ b/app/src/main/res/values/donottranslate.xml
+@@ -15,7 +15,7 @@
+     <string name="md5">MD5</string>
+     <string name="sha1">SHA-1</string>
+     <string name="recaptcha">reCAPTCHA</string>
+-    <string name="github_url">https://github.com/Destrudos6/PipePipe-Bisub</string>
++    <string name="github_url">https://github.com/Iksutuy/PipePipe-Bisub</string>
+     <string name="pipepipe_project_url">https://github.com/InfinityLoop1308/PipePipe</string>
+     <string name="newpipe_project_url">https://github.com/TeamNewPipe/NewPipe</string>
+     <string name="website_url">https://newpipe.net/</string>
+-- 
+2.47.3
+

@@ -1,7 +1,7 @@
-From c76e2e1177d4d4478742f301c99f94d35c57724d Mon Sep 17 00:00:00 2001
+From 68db394c642b2a7e4cc110b80109e045d0b86095 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 12:30:45 +0800
-Subject: [PATCH 55/61] 0055: Move check-update button from bisub settings to
+Subject: [PATCH 55/76] 0055: Move check-update button from bisub settings to
  About page
 
 The update checker is a maintenance action, not a subtitle setting,
@@ -17,7 +17,7 @@ add a Check for updates button to the About fragment instead.
  4 files changed, 21 insertions(+), 25 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/about/AboutActivity.kt b/app/src/main/java/org/schabi/newpipe/about/AboutActivity.kt
-index 11ffa62..cb6823a 100644
+index 11ffa626b..cb6823a6f 100644
 --- a/app/src/main/java/org/schabi/newpipe/about/AboutActivity.kt
 +++ b/app/src/main/java/org/schabi/newpipe/about/AboutActivity.kt
 @@ -13,6 +13,7 @@ import androidx.viewpager2.adapter.FragmentStateAdapter
@@ -39,7 +39,7 @@ index 11ffa62..cb6823a 100644
              }
          }
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 5f6356f..1ca4afd 100644
+index 5f6356f37..1ca4afdd3 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -31,7 +31,7 @@ import com.google.android.material.tabs.TabLayout;
@@ -81,7 +81,7 @@ index 5f6356f..1ca4afd 100644
       * clear and dismiss actions.
       */
 diff --git a/app/src/main/res/layout/fragment_about.xml b/app/src/main/res/layout/fragment_about.xml
-index 32e9da7..94a31ff 100644
+index 32e9da7a0..94a31ff43 100644
 --- a/app/src/main/res/layout/fragment_about.xml
 +++ b/app/src/main/res/layout/fragment_about.xml
 @@ -96,5 +96,20 @@
@@ -106,7 +106,7 @@ index 32e9da7..94a31ff 100644
      </LinearLayout>
  </androidx.core.widget.NestedScrollView>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index bea3a08..95ccfeb 100644
+index bea3a08f0..95ccfeb3d 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -171,15 +171,4 @@
@@ -126,3 +126,6 @@ index bea3a08..95ccfeb 100644
 -    </PreferenceCategory>
  </PreferenceScreen>
 \ No newline at end of file
+-- 
+2.47.3
+

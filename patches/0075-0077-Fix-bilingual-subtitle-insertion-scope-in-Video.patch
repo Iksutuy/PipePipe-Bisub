@@ -1,0 +1,36 @@
+From 78fb1989999f7793651032e153cfe39f6df279c8 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 08:00:29 +0000
+Subject: [PATCH 75/76] 0077: Fix bilingual subtitle insertion scope in
+ VideoPlaybackResolver
+
+---
+ .../schabi/newpipe/player/resolver/VideoPlaybackResolver.java | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
+index 5bb36f508..d92739776 100644
+--- a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
++++ b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
+@@ -171,9 +171,8 @@ public class VideoPlaybackResolver implements PlaybackResolver {
+                     mediaSources.add(textSource);
+                 }
+             }
+-        }
+ 
+-        // BISUB-BEGIN: insert the cached bilingual subtitles at the front
++            // BISUB-BEGIN: insert the cached bilingual subtitles at the front
+         // of the subtitle section (not behind all other languages), so
+         // they are always the first entries under "Off" in the player's
+         // subtitle selection menu. Every provider profile that has a
+@@ -197,6 +196,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
+             mediaSources.add(bilingualInsertIndex++, bilingualSource);
+         }
+         // BISUB-END
++        }
+ 
+         if (mediaSources.size() == 1) {
+             return mediaSources.get(0);
+-- 
+2.47.3
+

@@ -1,7 +1,7 @@
-From 06398ea5deb2cd9aa7737aeadf72bc541f593d10 Mon Sep 17 00:00:00 2001
+From a893417c04bbe4881459ca849d1f211bcd7ffa7b Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 14:34:02 +0800
-Subject: [PATCH 40/61] Fix the dictionary parse and add tap-to-lookup on the
+Subject: [PATCH 40/76] Fix the dictionary parse and add tap-to-lookup on the
  player subtitles
 
 Two related fixes for the word-lookup feature:
@@ -39,7 +39,7 @@ used by both the bilingual reader and the player.
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
-index 6107968..f1b31b1 100644
+index 610796822..f1b31b1a0 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 @@ -9,7 +9,9 @@ import android.text.Layout;
@@ -311,7 +311,7 @@ index 6107968..f1b31b1 100644
                          translationSize, translationAlpha);
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 new file mode 100644
-index 0000000..73047da
+index 000000000..73047da8c
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 @@ -0,0 +1,230 @@
@@ -547,7 +547,7 @@ index 0000000..73047da
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
-index 41d44e7..1c6a5e5 100644
+index 41d44e7d0..1c6a5e5fa 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
 @@ -214,14 +214,24 @@ public final class YoudaoDictionary {
@@ -581,7 +581,7 @@ index 41d44e7..1c6a5e5 100644
              return null;
          }
 diff --git a/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt b/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
-index c26fb83..8504592 100644
+index c26fb8362..850459250 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
 @@ -15,6 +15,7 @@ import androidx.core.view.WindowInsetsCompat
@@ -620,7 +620,7 @@ index c26fb83..8504592 100644
  
      /**
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java
-index 4847bfd..09ae9c0 100644
+index 4847bfda4..09ae9c0d2 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java
 @@ -2,9 +2,7 @@ package org.schabi.newpipe.settings;
@@ -886,3 +886,6 @@ index 4847bfd..09ae9c0 100644
      private final class BisubReaderAdapter
              extends RecyclerView.Adapter<BisubReaderHolder> {
          private final List<String[]> lines = new ArrayList<>();
+-- 
+2.47.3
+

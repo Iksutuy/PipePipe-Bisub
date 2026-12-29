@@ -1,7 +1,7 @@
-From 92698968a4907c1a05aab83bbc25af5601dede72 Mon Sep 17 00:00:00 2001
+From 3052db678d2b52b632923798c3074063dc3487d9 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 03:27:44 +0000
-Subject: [PATCH 66/66] 0066: Rebrand BiPipe to ByPipe and move to
+Subject: [PATCH 65/76] 0066: Rebrand BiPipe to ByPipe and move to
  com.bypipe.app
 
 ---
@@ -18,7 +18,7 @@ Subject: [PATCH 66/66] 0066: Rebrand BiPipe to ByPipe and move to
  10 files changed, 72 insertions(+), 62 deletions(-)
 
 diff --git a/app/build.gradle b/app/build.gradle
-index 2a81ccc..1e29ea6 100644
+index eecf55cc7..4af52f39f 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -27,7 +27,7 @@ android {
@@ -65,7 +65,7 @@ index 2a81ccc..1e29ea6 100644
  }
  
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
-index 16d641e..6ee913f 100644
+index 16d641efa..6ee913fe1 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 @@ -31,6 +31,7 @@ import java.io.FileInputStream;
@@ -191,7 +191,7 @@ index 16d641e..6ee913f 100644
          } catch (final Exception e) {
              BisubLog.e("APK download failed", e);
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
-index 56407f6..9beb076 100644
+index 56407f6d4..9beb07698 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
 @@ -23,7 +23,7 @@ public final class CloudBackupConfig {
@@ -204,7 +204,7 @@ index 56407f6..9beb076 100644
      public static final int DEFAULT_RETENTION = 5;
  
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
-index a474d41..de66f25 100644
+index a474d41f2..de66f25c3 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
 @@ -37,8 +37,8 @@ import java.util.concurrent.TimeUnit;
@@ -228,7 +228,7 @@ index a474d41..de66f25 100644
                  + ".zip";
      }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
-index 91c106c..f5f6977 100644
+index 91c106c70..f5f697753 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
 @@ -28,7 +28,7 @@ import okhttp3.Response;
@@ -297,7 +297,7 @@ index 91c106c..f5f6977 100644
          // Keep every real line; drop the placeholder lines of earlier
          // versions ("bi pipe" parsed into the two words "Bi" and "pipe").
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
-index 1ce2622..e3753b5 100644
+index 1ce2622ab..e3753b559 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 @@ -52,7 +52,7 @@ import java.util.Set;
@@ -319,10 +319,10 @@ index 1ce2622..e3753b5 100644
       * outcome.
       *
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 4a50ff2..6259d1b 100644
+index 72d406796..620f7b4a1 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -295,13 +295,13 @@
+@@ -294,13 +294,13 @@
  <string name="charset_most_special_characters">特殊字符</string>
  <string name="toast_no_player">未安装播放此文件的应用</string>
  <!-- About -->
@@ -339,7 +339,7 @@ index 4a50ff2..6259d1b 100644
  <!-- History -->
  <string name="title_activity_history">历史</string>
  <string name="action_history">历史</string>
-@@ -1441,8 +1441,8 @@
+@@ -1462,8 +1462,8 @@
      <string name="bisub_word_book_title">生词本</string>
      <string name="bisub_maimemo_token_title">墨墨开放 API Token</string>
      <string name="bisub_maimemo_token_summary">墨墨 App：我的 → 更多设置 → 实验功能 → 开放 API</string>
@@ -350,7 +350,7 @@ index 4a50ff2..6259d1b 100644
      <string name="bisub_maimemo_token_rejected">Token 验证失败：%s</string>
      <string name="bisub_maimemo_sync">同步到墨墨</string>
      <string name="bisub_maimemo_syncing">正在同步到墨墨…</string>
-@@ -1565,7 +1565,7 @@
+@@ -1586,7 +1586,7 @@
      <string name="bisub_update_category_title">更新</string>
      <string name="bisub_check_update_key">bisub_check_update</string>
      <string name="bisub_check_update_title">检查更新</string>
@@ -360,10 +360,10 @@ index 4a50ff2..6259d1b 100644
      <string name="bisub_update_up_to_date_title">已是最新版本</string>
      <string name="bisub_update_up_to_date_msg">您正在使用最新版本。</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index 5f03447..1d4c797 100644
+index dde0fcf15..b67d8b27e 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -120,9 +120,9 @@
+@@ -119,9 +119,9 @@
  <string name="charset_letters_and_digits">字母與數字</string>
  <string name="charset_most_special_characters">大部分的特殊字元</string>
  <string name="tab_about">關於</string>
@@ -375,7 +375,7 @@ index 5f03447..1d4c797 100644
  <string name="contribution_title">貢獻</string>
  <string name="title_activity_history">歷史紀錄</string>
  <string name="action_history">歷史紀錄</string>
-@@ -667,7 +667,7 @@
+@@ -663,7 +663,7 @@
  <string name="error_report_notification_title_new">PipePipe 遇到錯誤，點擊報告</string>
  <string name="error_report_open_issue_button_text_new">在 GitHub 上報告</string>
  <string name="msg_running_new">PipePipe 下載中</string>
@@ -384,7 +384,7 @@ index 5f03447..1d4c797 100644
  <string name="duplicate_in_playlist">已灰掉的播放清單已包含此項目。</string>
  <string name="playlist_add_stream_success_duplicate">重複新增 %d 次</string>
  <string name="youtube_visitor_data_title">YouTube 訪客數據</string>
-@@ -1336,8 +1336,8 @@
+@@ -1356,8 +1356,8 @@
      <string name="bisub_reader_open">雙語閱讀</string>
      <string name="bisub_maimemo_token_title">墨墨開放 API Token</string>
      <string name="bisub_maimemo_token_summary">墨墨 App：我的 → 更多設定 → 實驗功能 → 開放 API</string>
@@ -396,7 +396,7 @@ index 5f03447..1d4c797 100644
      <string name="bisub_maimemo_sync">同步到墨墨</string>
      <string name="bisub_maimemo_syncing">正在同步到墨墨…</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index fbb84b3..f61ce39 100644
+index 5a6530051..eb64ccb62 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -327,13 +327,13 @@
@@ -416,7 +416,7 @@ index fbb84b3..f61ce39 100644
  <!-- History -->
  <string name="title_activity_history">History</string>
  <string name="action_history">History</string>
-@@ -1455,8 +1455,8 @@ Only add repositories you trust.</string>
+@@ -1473,8 +1473,8 @@ Only add repositories you trust.</string>
      <string name="bisub_reader_open">Read bilingually</string>
      <string name="bisub_maimemo_token_title">Maimemo open API token</string>
      <string name="bisub_maimemo_token_summary">Maimemo app: Me → More settings → Experimental features → Open API</string>
@@ -427,7 +427,7 @@ index fbb84b3..f61ce39 100644
      <string name="bisub_maimemo_token_rejected">Token rejected: %s</string>
      <string name="bisub_maimemo_sync">Sync to Maimemo</string>
      <string name="bisub_maimemo_syncing">Syncing to Maimemo…</string>
-@@ -1578,7 +1578,7 @@ Only add repositories you trust.</string>
+@@ -1596,7 +1596,7 @@ Only add repositories you trust.</string>
      <string name="bisub_update_category_title">Updates</string>
      <string name="bisub_check_update_key">bisub_check_update</string>
      <string name="bisub_check_update_title">Check for updates</string>
@@ -437,7 +437,7 @@ index fbb84b3..f61ce39 100644
      <string name="bisub_update_up_to_date_title">Up to date</string>
      <string name="bisub_update_up_to_date_msg">You are running the latest version.</string>
 diff --git a/app/src/main/res/xml/cloud_backup_settings.xml b/app/src/main/res/xml/cloud_backup_settings.xml
-index 2d44130..c149995 100644
+index 2d4413099..c14999530 100644
 --- a/app/src/main/res/xml/cloud_backup_settings.xml
 +++ b/app/src/main/res/xml/cloud_backup_settings.xml
 @@ -89,7 +89,7 @@

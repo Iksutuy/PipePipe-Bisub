@@ -1,7 +1,7 @@
-From 5d2c4aaed66eae47073ff226db8816b114ed3ac5 Mon Sep 17 00:00:00 2001
+From fcd15ab9c97908885206b0a8afdae716f414edd6 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 12:35:45 +0800
-Subject: [PATCH 07/61] Size the subtitle background to the text (fit-content)
+Subject: [PATCH 07/76] Size the subtitle background to the text (fit-content)
  and slim the horizontal padding
 
 The background bar used to be a fixed-width container spanning nearly
@@ -26,7 +26,7 @@ It is now a fit-content block like an inline-block div around the text:
  3 files changed, 67 insertions(+), 52 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
-index ac09cda..dc995fe 100644
+index ac09cda42..dc995fed6 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 @@ -27,17 +27,18 @@ import java.util.List;
@@ -202,10 +202,10 @@ index ac09cda..dc995fe 100644
  
      private static float measureWidth(@NonNull final StaticLayout layout) {
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 1f6de0c..dc9f261 100644
+index 3244c2088..461441ec7 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1343,7 +1343,7 @@
+@@ -1364,7 +1364,7 @@
      <string name="bisub_style_base_size">字幕大小</string>
      <string name="bisub_style_text_color">文字颜色</string>
      <string name="bisub_style_background">背景</string>
@@ -215,10 +215,10 @@ index 1f6de0c..dc9f261 100644
      <string name="bisub_style_max_width">文字最大宽度</string>
      <string name="bisub_style_position">垂直位置</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 3b2ae3d..4ad7aa2 100644
+index c6e224427..1eda436d0 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1358,7 +1358,7 @@ Only add repositories you trust.</string>
+@@ -1376,7 +1376,7 @@ Only add repositories you trust.</string>
      <string name="bisub_style_base_size">Subtitle size</string>
      <string name="bisub_style_text_color">Text color</string>
      <string name="bisub_style_background">Background</string>
@@ -227,3 +227,6 @@ index 3b2ae3d..4ad7aa2 100644
      <string name="bisub_style_corner_radius">Corner radius</string>
      <string name="bisub_style_max_width">Maximum text width</string>
      <string name="bisub_style_position">Vertical position</string>
+-- 
+2.47.3
+

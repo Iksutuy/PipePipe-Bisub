@@ -1,29 +1,193 @@
-From 5d9c587b289a044a5a185274e2bef592fce68133 Mon Sep 17 00:00:00 2001
+From c1dbcbcc6e6c9b25b0c3cd4c1899ea716dd17963 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 03:26:50 +0000
-Subject: [PATCH 65/66] 0065: Translate titles, descriptions and comments;
+Subject: [PATCH 64/76] 0065: Translate titles, descriptions and comments;
  optimize LLM retries
 
 ---
+ .../newpipe/bisub/BisubDetailController.java  | 100 ++++++++++++++
  .../schabi/newpipe/bisub/BisubManager.java    |  61 ++++++++-
  .../newpipe/bisub/BisubTextTranslator.java    | 110 ++++++++++++++++
  .../newpipe/bisub/SubtitleTranslator.java     | 123 ++++++++++++++----
  .../fragments/detail/DescriptionFragment.java |  68 ++++++++++
- .../newpipe/fragments/detail/DetailActions.kt |  82 ++++++++++++
+ .../fragments/detail/VideoDetailFragment.java |   1 +
  .../holder/CommentsMiniInfoItemHolder.java    |  88 +++++++++++++
  .../main/res/drawable/ic_bisub_translate.xml  |  10 ++
+ .../fragment_video_detail.xml                 |  15 +++
  .../main/res/layout/fragment_description.xml  |  18 ++-
+ .../main/res/layout/fragment_video_detail.xml |  17 ++-
  .../main/res/layout/list_comments_item.xml    |  18 +++
  .../res/layout/list_comments_mini_item.xml    |  18 +++
- .../main/res/layout/video_detail_content.xml  |  17 ++-
  app/src/main/res/values-zh-rCN/strings.xml    |  10 ++
  app/src/main/res/values/strings.xml           |  10 ++
- 13 files changed, 602 insertions(+), 31 deletions(-)
+ 15 files changed, 636 insertions(+), 31 deletions(-)
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
  create mode 100644 app/src/main/res/drawable/ic_bisub_translate.xml
 
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+index 0e768cf50..3dcb5eb57 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+@@ -2,6 +2,7 @@ package org.schabi.newpipe.bisub;
+ 
+ import android.content.Context;
+ import android.view.View;
++import android.widget.ImageView;
+ import android.widget.TextView;
+ import android.widget.Toast;
+ 
+@@ -32,6 +33,10 @@ public final class BisubDetailController {
+     @NonNull
+     private final TextView button;
+     @NonNull
++    private final TextView titleView;
++    @NonNull
++    private final ImageView titleTranslateButton;
++    @NonNull
+     private final Supplier<Player> playerSupplier;
+     @NonNull
+     private final Supplier<StreamInfo> currentInfoSupplier;
+@@ -39,6 +44,17 @@ public final class BisubDetailController {
+     private StreamInfo currentInfo;
+     private boolean alive = true;
+ 
++    // BISUB-BEGIN: one-click title translation state. The original and the
++    // translation are cached per video so the button can toggle them without
++    // asking the model again (the translator itself also caches results).
++    @Nullable
++    private String titleVideoKey;
++    @Nullable
++    private String titleOriginal;
++    @Nullable
++    private String titleTranslated;
++    private boolean titleTranslationPending;
++
+     private final BisubManager.ButtonListener buttonListener =
+             new BisubManager.ButtonListener() {
+                 @Override
+@@ -116,11 +132,15 @@ public final class BisubDetailController {
+ 
+     public BisubDetailController(@NonNull final Context context,
+                                  @NonNull final TextView button,
++                                 @NonNull final TextView titleView,
++                                 @NonNull final ImageView titleTranslateButton,
+                                  @NonNull final Supplier<Player> playerSupplier,
+                                  @NonNull final Supplier<StreamInfo> currentInfoSupplier) {
+         this.context = context;
+         this.appContext = context.getApplicationContext();
+         this.button = button;
++        this.titleView = titleView;
++        this.titleTranslateButton = titleTranslateButton;
+         this.playerSupplier = playerSupplier;
+         this.currentInfoSupplier = currentInfoSupplier;
+         button.setOnClickListener(view -> {
+@@ -128,16 +148,91 @@ public final class BisubDetailController {
+                 showProfileDialog();
+             }
+         });
++        titleTranslateButton.setOnClickListener(view -> translateTitle());
+     }
+ 
+     /** Reflects the bilingual subtitle state for the loaded video. */
+     public void attach(@NonNull final StreamInfo info) {
+         currentInfo = info;
++        final String key = info.getServiceId() + ":" + info.getId();
++        if (!key.equals(titleVideoKey)) {
++            titleVideoKey = key;
++            titleOriginal = null;
++            titleTranslated = null;
++            titleTranslationPending = false;
++        }
++        titleTranslateButton.setEnabled(true);
++        titleTranslateButton.setContentDescription(
++                context.getString(R.string.bisub_title_translate_desc));
+         if (alive) {
+             BisubManager.getInstance(appContext).attachButton(info, buttonListener);
+         }
+     }
+ 
++    // BISUB-BEGIN: translate the title with the configured profile, then
++    // toggle between the original and the translation on further taps.
++    private void translateTitle() {
++        final StreamInfo info = currentInfo;
++        if (info == null || !alive || titleTranslationPending) {
++            return;
++        }
++        final String key = info.getServiceId() + ":" + info.getId();
++        if (!key.equals(titleVideoKey)) {
++            titleVideoKey = key;
++            titleOriginal = null;
++            titleTranslated = null;
++        }
++        if (titleTranslated != null) {
++            if (titleView.getText().toString().equals(titleTranslated)) {
++                if (titleOriginal != null) {
++                    titleView.setText(titleOriginal);
++                }
++                titleTranslateButton.setContentDescription(
++                        context.getString(R.string.bisub_title_translate_desc));
++            } else {
++                titleView.setText(titleTranslated);
++                titleTranslateButton.setContentDescription(
++                        context.getString(R.string.bisub_text_show_original));
++            }
++            return;
++        }
++        String original = titleView.getText().toString();
++        if (original.trim().isEmpty()) {
++            original = info.getName();
++        }
++        titleOriginal = original;
++        titleTranslationPending = true;
++        titleTranslateButton.setEnabled(false);
++        final String requestedKey = key;
++        final String requestedOriginal = original;
++        BisubTextTranslator.translate(appContext, requestedOriginal,
++                new BisubTextTranslator.Listener() {
++                    @Override
++                    public void onSuccess(@NonNull final String translation) {
++                        if (!alive || !requestedKey.equals(titleVideoKey)) {
++                            return;
++                        }
++                        titleTranslationPending = false;
++                        titleTranslateButton.setEnabled(true);
++                        titleTranslated = translation;
++                        titleView.setText(translation);
++                        titleTranslateButton.setContentDescription(
++                                context.getString(R.string.bisub_text_show_original));
++                    }
++
++                    @Override
++                    public void onError(@NonNull final String message) {
++                        if (!alive || !requestedKey.equals(titleVideoKey)) {
++                            return;
++                        }
++                        titleTranslationPending = false;
++                        titleTranslateButton.setEnabled(true);
++                        Toast.makeText(appContext, message, Toast.LENGTH_LONG).show();
++                    }
++                });
++    }
++    // BISUB-END
++
+     // BISUB-BEGIN: provider picker for the "Bilingual" detail control.
+     // The single-choice list marks profiles that already cached this
+     // video; picking one activates it and starts the translation, while
+@@ -214,7 +309,12 @@ public final class BisubDetailController {
+     public void release() {
+         alive = false;
+         currentInfo = null;
++        titleVideoKey = null;
++        titleOriginal = null;
++        titleTranslated = null;
++        titleTranslationPending = false;
+         button.setOnClickListener(null);
++        titleTranslateButton.setOnClickListener(null);
+         BisubManager.getInstance(appContext).detachButton(buttonListener);
+     }
+ }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 6a25968..7e3afc5 100644
+index 6a2596853..7e3afc581 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -123,6 +123,13 @@ public final class BisubManager {
@@ -116,7 +280,7 @@ index 6a25968..7e3afc5 100644
              }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
 new file mode 100644
-index 0000000..06c0e11
+index 000000000..06c0e11fa
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
 @@ -0,0 +1,110 @@
@@ -231,7 +395,7 @@ index 0000000..06c0e11
 +    }
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 128dc17..8bedecb 100644
+index 128dc17bc..8bedecbee 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -164,6 +164,20 @@ public final class SubtitleTranslator {
@@ -423,7 +587,7 @@ index 128dc17..8bedecb 100644
          if (t == null) {
              Log.w(TAG, "Translation response did not contain the expected \"t\" array");
 diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DescriptionFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/DescriptionFragment.java
-index 1c59221..c4141a8 100644
+index 1c59221df..c4141a813 100644
 --- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DescriptionFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DescriptionFragment.java
 @@ -4,9 +4,11 @@ import static android.text.TextUtils.isEmpty;
@@ -546,132 +710,20 @@ index 1c59221..c4141a8 100644
      }
  
      private void enableDescriptionSelection() {
-diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-index e9d993b..b743d9d 100644
---- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-+++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-@@ -14,6 +14,7 @@ import org.schabi.newpipe.MainActivity
- import org.schabi.newpipe.R
- import org.schabi.newpipe.bisub.BisubManager
- import org.schabi.newpipe.bisub.BisubPrefs
-+import org.schabi.newpipe.bisub.BisubTextTranslator
- import org.schabi.newpipe.database.stream.model.StreamEntity
- import org.schabi.newpipe.databinding.FragmentVideoDetailBinding
- import org.schabi.newpipe.download.DownloadDialog
-@@ -62,6 +63,15 @@ class DetailActions(
-     // the main thread and may fire after the view hierarchy is gone, hence
-     // the alive guard.
-     private var bisubButtonViewAlive = true
-+
-+    // BISUB-BEGIN: one-click title translation state. The original and the
-+    // translation are cached per video so the button can toggle them without
-+    // asking the model again (the translator itself also caches results).
-+    private var titleVideoKey: String? = null
-+    private var titleOriginal: String? = null
-+    private var titleTranslated: String? = null
-+    private var titleTranslationPending = false
-+    private var titleViewAlive = true
-     private val bisubButtonListener = object : BisubManager.ButtonListener {
-         override fun onUnavailable() {
-             if (!bisubButtonViewAlive) {
-@@ -211,6 +221,7 @@ class DetailActions(
-                 showBisubProfileDialog()
-             }
-         }
-+        content.detailBisubTranslateTitle.setOnClickListener { translateTitle() }
-         // BISUB-END
-         if (MainActivity.DEBUG) {
-             content.detailControlsCrashThePlayer.setOnClickListener {
-@@ -244,6 +255,7 @@ class DetailActions(
-     fun release() {
-         // BISUB-BEGIN: stop receiving translation callbacks with this view
-         bisubButtonViewAlive = false
-+        titleViewAlive = false
-         BisubManager.getInstance(appContext).detachButton(bisubButtonListener)
-         // BISUB-END
-         disposables.clear()
-@@ -254,9 +266,79 @@ class DetailActions(
-         if (!bisubButtonViewAlive) {
-             return
-         }
-+        val key = info.serviceId.toString() + ":" + info.id
-+        if (titleVideoKey != key) {
-+            titleVideoKey = key
-+            titleOriginal = null
-+            titleTranslated = null
-+            titleTranslationPending = false
-+            content.detailBisubTranslateTitle.isEnabled = true
-+            content.detailBisubTranslateTitle.contentDescription =
-+                fragment.getString(R.string.bisub_title_translate_desc)
-+        }
-         BisubManager.getInstance(appContext).attachButton(info, bisubButtonListener)
-     }
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+index 917fc4d5b..59f9e588f 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+@@ -759,6 +759,7 @@ public final class VideoDetailFragment
  
-+    // BISUB-BEGIN: translate the title with the configured profile, then
-+    // toggle between the original and the translation on further taps.
-+    private fun translateTitle() {
-+        val info = host.currentInfo ?: return
-+        val key = info.serviceId.toString() + ":" + info.id
-+        if (titleVideoKey != key) {
-+            titleVideoKey = key
-+            titleOriginal = null
-+            titleTranslated = null
-+            titleTranslationPending = false
-+        }
-+        val translated = titleTranslated
-+        if (translated != null) {
-+            if (content.detailVideoTitleView.text.toString() == translated) {
-+                titleOriginal?.let { content.detailVideoTitleView.text = it }
-+                content.detailBisubTranslateTitle.contentDescription =
-+                    fragment.getString(R.string.bisub_title_translate_desc)
-+            } else {
-+                content.detailVideoTitleView.text = translated
-+                content.detailBisubTranslateTitle.contentDescription =
-+                    fragment.getString(R.string.bisub_text_show_original)
-+            }
-+            return
-+        }
-+        if (titleTranslationPending) {
-+            return
-+        }
-+        val original = content.detailVideoTitleView.text.toString()
-+            .ifBlank { info.name }
-+        titleOriginal = original
-+        titleTranslationPending = true
-+        content.detailBisubTranslateTitle.isEnabled = false
-+        BisubTextTranslator.translate(appContext, original, object : BisubTextTranslator.Listener {
-+            override fun onSuccess(translation: String) {
-+                if (!titleViewAlive || host.currentInfo?.let {
-+                        it.serviceId.toString() + ":" + it.id
-+                    } != key) {
-+                    return
-+                }
-+                titleTranslationPending = false
-+                content.detailBisubTranslateTitle.isEnabled = true
-+                titleTranslated = translation
-+                content.detailVideoTitleView.text = translation
-+                content.detailBisubTranslateTitle.contentDescription =
-+                    fragment.getString(R.string.bisub_text_show_original)
-+            }
-+
-+            override fun onError(message: String) {
-+                if (!titleViewAlive || host.currentInfo?.let {
-+                        it.serviceId.toString() + ":" + it.id
-+                    } != key) {
-+                    return
-+                }
-+                titleTranslationPending = false
-+                content.detailBisubTranslateTitle.isEnabled = true
-+                Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
-+            }
-+        })
-+    }
-+
-     // BISUB-BEGIN: provider picker for the "Bilingual" detail control.
-     // The single-choice list marks profiles that already cached this
-     // video; picking one activates it and starts the translation, while
+         bisubController = new BisubDetailController(
+                 requireContext(), binding.detailControlsBisub,
++                binding.detailVideoTitleView, binding.detailBisubTranslateTitle,
+                 () -> player, () -> currentInfo);
+ 
+         binding.detailControlsCastPipepipe.setVisibility(
 diff --git a/app/src/main/java/org/schabi/newpipe/info_list/holder/CommentsMiniInfoItemHolder.java b/app/src/main/java/org/schabi/newpipe/info_list/holder/CommentsMiniInfoItemHolder.java
-index a180613..2e85f2c 100644
+index 509c85782..f6539d90a 100644
 --- a/app/src/main/java/org/schabi/newpipe/info_list/holder/CommentsMiniInfoItemHolder.java
 +++ b/app/src/main/java/org/schabi/newpipe/info_list/holder/CommentsMiniInfoItemHolder.java
 @@ -1,5 +1,6 @@
@@ -729,7 +781,7 @@ index a180613..2e85f2c 100644
  
          commentHorizontalPadding = (int) infoItemBuilder.getContext()
                  .getResources().getDimension(R.dimen.comments_horizontal_padding);
-@@ -111,6 +125,22 @@ public class CommentsMiniInfoItemHolder extends InfoItemHolder {
+@@ -113,6 +127,22 @@ public class CommentsMiniInfoItemHolder extends InfoItemHolder {
          setCommentContent(item.getCommentText());
          itemContentView.setOnTouchListener(CommentTextOnTouchListener.INSTANCE);
  
@@ -752,7 +804,7 @@ index a180613..2e85f2c 100644
          if (shouldEllipsize) {
              if (itemContentView.getLineCount() == 0) {
                  itemContentView.post(this::ellipsize);
-@@ -188,6 +218,64 @@ public class CommentsMiniInfoItemHolder extends InfoItemHolder {
+@@ -190,6 +220,64 @@ public class CommentsMiniInfoItemHolder extends InfoItemHolder {
          commentText = itemContentView.getText().toString();
      }
  
@@ -819,7 +871,7 @@ index a180613..2e85f2c 100644
              return;
 diff --git a/app/src/main/res/drawable/ic_bisub_translate.xml b/app/src/main/res/drawable/ic_bisub_translate.xml
 new file mode 100644
-index 0000000..d17c8f1
+index 000000000..d17c8f114
 --- /dev/null
 +++ b/app/src/main/res/drawable/ic_bisub_translate.xml
 @@ -0,0 +1,10 @@
@@ -833,8 +885,34 @@ index 0000000..d17c8f1
 +        android:fillColor="#FF000000"
 +        android:pathData="M12.87,15.07l-2.54,-2.51 0.03,-0.03c1.74,-1.94 2.98,-4.17 3.71,-6.53L17,6L17,4h-7L10,2L8,2v2L1,4v1.99h11.17C11.5,7.92 10.44,9.75 9,11.35 8.07,10.32 7.3,9.19 6.69,8h-2c0.73,1.63 1.73,3.17 2.98,4.56l-5.09,5.02L4,19l5,-5 3.11,3.11 0.76,-2.04zM18.5,10h-2L12,22h2l1.12,-3h4.75L21,22h2l-4.5,-12zM15.88,17l1.62,-4.33L19.12,17h-3.24z" />
 +</vector>
+diff --git a/app/src/main/res/layout-large-land/fragment_video_detail.xml b/app/src/main/res/layout-large-land/fragment_video_detail.xml
+index ac38318a1..54c647929 100644
+--- a/app/src/main/res/layout-large-land/fragment_video_detail.xml
++++ b/app/src/main/res/layout-large-land/fragment_video_detail.xml
+@@ -197,6 +197,21 @@
+                             android:textSize="@dimen/video_item_detail_title_text_size"
+                             tools:text="Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed a ultricies ex. Integer sit amet sodales risus. Duis non mi et urna pretium bibendum. Nunc eleifend est quis ipsum porttitor egestas. Sed facilisis, nisl quis eleifend pellentesque, orci metus egestas dolor, at accumsan eros metus quis libero." />
+ 
++                        <ImageView
++                            android:id="@+id/detail_bisub_translate_title"
++                            android:layout_width="20dp"
++                            android:layout_height="20dp"
++                            android:layout_gravity="top|end"
++                            android:layout_marginTop="11dp"
++                            android:layout_marginEnd="36dp"
++                            android:background="?attr/selectableItemBackgroundBorderless"
++                            android:clickable="true"
++                            android:contentDescription="@string/bisub_title_translate_desc"
++                            android:focusable="true"
++                            android:foreground="?attr/focused_selector"
++                            android:padding="2dp"
++                            app:srcCompat="@drawable/ic_bisub_translate" />
++
+                         <ImageView
+                             android:id="@+id/detail_toggle_secondary_controls_view"
+                             android:layout_width="20dp"
 diff --git a/app/src/main/res/layout/fragment_description.xml b/app/src/main/res/layout/fragment_description.xml
-index a7b21db..37f5e93 100644
+index a7b21dbbd..37f5e93f6 100644
 --- a/app/src/main/res/layout/fragment_description.xml
 +++ b/app/src/main/res/layout/fragment_description.xml
 @@ -45,6 +45,22 @@
@@ -869,8 +947,43 @@ index a7b21db..37f5e93 100644
              tools:visibility="visible" />
  
          <org.schabi.newpipe.views.NewPipeTextView
+diff --git a/app/src/main/res/layout/fragment_video_detail.xml b/app/src/main/res/layout/fragment_video_detail.xml
+index f9c3377ac..7c4ce4e54 100644
+--- a/app/src/main/res/layout/fragment_video_detail.xml
++++ b/app/src/main/res/layout/fragment_video_detail.xml
+@@ -176,7 +176,7 @@
+                         android:id="@+id/detail_video_title_view"
+                         android:layout_width="match_parent"
+                         android:layout_height="match_parent"
+-                        android:layout_marginEnd="30dp"
++                        android:layout_marginEnd="60dp"
+                         android:ellipsize="end"
+                         android:maxLines="1"
+                         android:paddingTop="12dp"
+@@ -185,6 +185,21 @@
+                         android:textSize="@dimen/video_item_detail_title_text_size"
+                         tools:text="Lorem ipsum dolor sit amet, consectetur adipiscing elit sed a ultricies ex. Integer sit amet sodales risus. Duis non mi et urna pretium bibendum. Nunc eleifend est quis ipsum porttitor egestas. Sed facilisis, nisl quis eleifend pellentesque, orci metus egestas dolor, at accumsan eros metus quis libero." />
+ 
++                    <ImageView
++                        android:id="@+id/detail_bisub_translate_title"
++                        android:layout_width="20dp"
++                        android:layout_height="20dp"
++                        android:layout_gravity="top|end"
++                        android:layout_marginTop="11dp"
++                        android:layout_marginEnd="36dp"
++                        android:background="?attr/selectableItemBackgroundBorderless"
++                        android:clickable="true"
++                        android:contentDescription="@string/bisub_title_translate_desc"
++                        android:focusable="true"
++                        android:foreground="?attr/focused_selector"
++                        android:padding="2dp"
++                        app:srcCompat="@drawable/ic_bisub_translate" />
++
+                     <ImageView
+                         android:id="@+id/detail_toggle_secondary_controls_view"
+                         android:layout_width="20dp"
 diff --git a/app/src/main/res/layout/list_comments_item.xml b/app/src/main/res/layout/list_comments_item.xml
-index 5a9767a..7edb40d 100644
+index 5a9767a1f..7edb40dbc 100644
 --- a/app/src/main/res/layout/list_comments_item.xml
 +++ b/app/src/main/res/layout/list_comments_item.xml
 @@ -176,4 +176,22 @@
@@ -897,7 +1010,7 @@ index 5a9767a..7edb40d 100644
 +
  </RelativeLayout>
 diff --git a/app/src/main/res/layout/list_comments_mini_item.xml b/app/src/main/res/layout/list_comments_mini_item.xml
-index 0ab6a30..649dbb0 100644
+index 0ab6a3035..649dbb0a3 100644
 --- a/app/src/main/res/layout/list_comments_mini_item.xml
 +++ b/app/src/main/res/layout/list_comments_mini_item.xml
 @@ -112,4 +112,22 @@
@@ -923,46 +1036,11 @@ index 0ab6a30..649dbb0 100644
 +        android:textSize="@dimen/file_picker_items_text_size" />
 +
  </RelativeLayout>
-diff --git a/app/src/main/res/layout/video_detail_content.xml b/app/src/main/res/layout/video_detail_content.xml
-index a09a735..3d70d76 100644
---- a/app/src/main/res/layout/video_detail_content.xml
-+++ b/app/src/main/res/layout/video_detail_content.xml
-@@ -23,7 +23,7 @@
-             android:id="@+id/detail_video_title_view"
-             android:layout_width="match_parent"
-             android:layout_height="match_parent"
--            android:layout_marginEnd="30dp"
-+            android:layout_marginEnd="60dp"
-             android:ellipsize="end"
-             android:maxLines="1"
-             android:paddingTop="12dp"
-@@ -32,6 +32,21 @@
-             android:textSize="@dimen/video_item_detail_title_text_size"
-             tools:text="Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed a ultricies ex. Integer sit amet sodales risus. Duis non mi et urna pretium bibendum. Nunc eleifend est quis ipsum porttitor egestas. Sed facilisis, nisl quis eleifend pellentesque, orci metus egestas dolor, at accumsan eros metus quis libero." />
- 
-+        <ImageView
-+            android:id="@+id/detail_bisub_translate_title"
-+            android:layout_width="20dp"
-+            android:layout_height="20dp"
-+            android:layout_gravity="top|end"
-+            android:layout_marginTop="11dp"
-+            android:layout_marginEnd="36dp"
-+            android:background="?attr/selectableItemBackgroundBorderless"
-+            android:clickable="true"
-+            android:contentDescription="@string/bisub_title_translate_desc"
-+            android:focusable="true"
-+            android:foreground="?attr/focused_selector"
-+            android:padding="2dp"
-+            app:srcCompat="@drawable/ic_bisub_translate" />
-+
-         <ImageView
-             android:id="@+id/detail_toggle_secondary_controls_view"
-             android:layout_width="20dp"
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index e49f633..4a50ff2 100644
+index 092414aa6..72d406796 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1346,6 +1346,16 @@
+@@ -1367,6 +1367,16 @@
  
      <string name="bisub_target_lang_title">目标语言</string>
      <string name="bisub_target_lang_summary">字幕要翻译成的语言，如 Simplified Chinese</string>
@@ -980,10 +1058,10 @@ index e49f633..4a50ff2 100644
      <string name="bisub_source_lang_summary">要翻译的字幕轨语言代码，如 en 或 ru。留空（或填 auto）会优先匹配视频音轨语言，匹配不到再用第一条可用字幕轨</string>
      <string name="bisub_concurrency_title">并发请求数</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index bb2f4ad..fbb84b3 100644
+index a67f41e91..5a6530051 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1358,6 +1358,16 @@ Only add repositories you trust.</string>
+@@ -1376,6 +1376,16 @@ Only add repositories you trust.</string>
  
      <string name="bisub_target_lang_title">Target language</string>
      <string name="bisub_target_lang_summary">Language to translate subtitles into, e.g. Simplified Chinese</string>

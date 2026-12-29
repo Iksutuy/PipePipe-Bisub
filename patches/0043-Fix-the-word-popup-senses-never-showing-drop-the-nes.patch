@@ -1,7 +1,7 @@
-From c1133aae813242c26c88f5202b20eb069ab4a755 Mon Sep 17 00:00:00 2001
+From 7b5713e4eaec9de33251ea765a35a52f35d5fc60 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 17:28:54 +0800
-Subject: [PATCH 43/61] Fix the word popup senses never showing: drop the
+Subject: [PATCH 43/76] Fix the word popup senses never showing: drop the
  nested ScrollView
 
 The debug log proved every layer healthy - HTTP 200, full senses
@@ -36,7 +36,7 @@ a zero in the debug log instead of a mystery.
  2 files changed, 28 insertions(+), 18 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
-index 8f26239..6f05b42 100644
+index 8f26239c2..6f05b42bd 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 @@ -296,6 +296,16 @@ public final class WordDialogHelper {
@@ -75,7 +75,7 @@ index 8f26239..6f05b42 100644
          final float density = context.getResources().getDisplayMetrics().density;
          final int pad = (int) (secondary ? 2 * density : 4 * density);
 diff --git a/app/src/main/res/layout/dialog_bisub_word.xml b/app/src/main/res/layout/dialog_bisub_word.xml
-index a8410ea..d5632aa 100644
+index a8410ea4f..d5632aae3 100644
 --- a/app/src/main/res/layout/dialog_bisub_word.xml
 +++ b/app/src/main/res/layout/dialog_bisub_word.xml
 @@ -2,22 +2,27 @@
@@ -133,3 +133,6 @@ index a8410ea..d5632aa 100644
  
      <Button
          android:id="@+id/bisub_word_book_button"
+-- 
+2.47.3
+

@@ -1,7 +1,7 @@
-From 5ff40bf0ced637a7c38e58faa07135e362a528b8 Mon Sep 17 00:00:00 2001
+From aa2c898cc919d48e33e41b3a5af6c4d30cccbe37 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 14:07:23 +0800
-Subject: [PATCH 34/61] Fix the Baidu and Niutrans engines against their real
+Subject: [PATCH 34/76] Fix the Baidu and Niutrans engines against their real
  APIs
 
 The first implementation was written from stale knowledge of the
@@ -38,7 +38,7 @@ retried ones.
  5 files changed, 157 insertions(+), 104 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index 6422d36..b83d6c7 100644
+index 6422d3601..b83d6c707 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -79,10 +79,10 @@ public final class BisubPrefs {
@@ -76,7 +76,7 @@ index 6422d36..b83d6c7 100644
          return Config.CONCURRENCY_DEFAULT;
      }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 4d9ce50..9fa947b 100644
+index 4d9ce504b..9fa947b96 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -19,6 +19,7 @@ import java.util.HashMap;
@@ -468,7 +468,7 @@ index 4d9ce50..9fa947b 100644
       * lower-case code ({@code zh-CN}, {@code zh-TW}, {@code en}, ...).
       * Unknown values pass through unchanged, so users may enter a
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 7d1d224..26b3eca 100644
+index 7d1d2244c..26b3eca15 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -303,6 +303,9 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
@@ -482,10 +482,10 @@ index 7d1d224..26b3eca 100644
              apiKeyPref.setSummary(active != null && !isBlank(active.apiKey)
                      ? getString(R.string.bisub_api_key_set)
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index de391e8..09858b8 100644
+index cb04a07af..c2679ab1d 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1335,6 +1335,7 @@
+@@ -1356,6 +1356,7 @@
      <string name="bisub_api_key_unset">未设置</string>
      <string name="bisub_api_key_set">已设置</string>
      <string name="bisub_api_key_baidu_hint">格式：appid#密钥（在百度翻译开放平台控制台获取）</string>
@@ -494,10 +494,10 @@ index de391e8..09858b8 100644
      <string name="bisub_model_summary">模型名称，如 deepseek-chat</string>
  
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index c807452..0973f35 100644
+index 8883d8099..eb70c2859 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1347,6 +1347,7 @@ Only add repositories you trust.</string>
+@@ -1365,6 +1365,7 @@ Only add repositories you trust.</string>
      <string name="bisub_api_key_unset">Not set</string>
      <string name="bisub_api_key_set">Set</string>
      <string name="bisub_api_key_baidu_hint">Format: appid#secret (from the Baidu console)</string>
@@ -505,3 +505,6 @@ index c807452..0973f35 100644
      <string name="bisub_model_title">Model</string>
      <string name="bisub_model_summary">Model name, e.g. deepseek-chat</string>
  
+-- 
+2.47.3
+

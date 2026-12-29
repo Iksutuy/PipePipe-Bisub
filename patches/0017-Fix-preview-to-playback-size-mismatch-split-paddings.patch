@@ -1,7 +1,7 @@
-From b4c47a7759518853140e897056e2a197a9bd884b Mon Sep 17 00:00:00 2001
+From c4fa1edcf633c52bea759df770127e402c3da74b Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 20:08:59 +0800
-Subject: [PATCH 17/61] Fix preview-to-playback size mismatch, split paddings
+Subject: [PATCH 17/76] Fix preview-to-playback size mismatch, split paddings
  and per-layer opacity
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -38,7 +38,7 @@ language ends up on either line can be dimmed independently.
  9 files changed, 207 insertions(+), 48 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index 75981b1..11f811a 100644
+index 75981b1c6..11f811aee 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -213,34 +213,44 @@ public final class BisubPrefs {
@@ -165,7 +165,7 @@ index 75981b1..11f811a 100644
      }
  
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java
-index 572e01f..6ed3b6e 100644
+index 572e01f88..6ed3b6e49 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java
 @@ -27,15 +27,19 @@ public final class BisubStyle {
@@ -202,7 +202,7 @@ index 572e01f..6ed3b6e 100644
      private BisubStyle() { }
  
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
-index e19c733..2647351 100644
+index e19c73314..264735139 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 @@ -58,14 +58,23 @@ public final class BisubSubtitleView extends View {
@@ -320,7 +320,7 @@ index e19c733..2647351 100644
  
              bottom = top - cueGapPx;
 diff --git a/app/src/main/java/org/schabi/newpipe/player/PlayerUiModeController.kt b/app/src/main/java/org/schabi/newpipe/player/PlayerUiModeController.kt
-index 9c8b67f..75fd0ac 100644
+index 9c8b67f94..75fd0ac95 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/PlayerUiModeController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/PlayerUiModeController.kt
 @@ -228,6 +228,17 @@ class PlayerUiModeController(private val player: Player) {
@@ -342,7 +342,7 @@ index 9c8b67f..75fd0ac 100644
              applyVideoOrientation()
          }
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index fdbacc5..808a591 100644
+index fdbacc596..808a591e5 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -692,14 +692,17 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
@@ -531,7 +531,7 @@ index fdbacc5..808a591 100644
              updatePreview.run();
          });
 diff --git a/app/src/main/res/layout/dialog_bisub_style.xml b/app/src/main/res/layout/dialog_bisub_style.xml
-index 92e6e12..ad15f3e 100644
+index 92e6e12c7..ad15f3e43 100644
 --- a/app/src/main/res/layout/dialog_bisub_style.xml
 +++ b/app/src/main/res/layout/dialog_bisub_style.xml
 @@ -124,6 +124,18 @@
@@ -573,10 +573,10 @@ index 92e6e12..ad15f3e 100644
              android:layout_width="match_parent"
              android:layout_height="wrap_content"
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index aaf624f..1c62fd4 100644
+index 39eb1848b..a9dbab19a 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1362,6 +1362,7 @@
+@@ -1383,6 +1383,7 @@
      <string name="bisub_style_text_color">文字颜色</string>
      <string name="bisub_style_background">背景</string>
      <string name="bisub_style_padding">上下内边距</string>
@@ -584,7 +584,7 @@ index aaf624f..1c62fd4 100644
      <string name="bisub_style_corner_radius">圆角半径</string>
      <string name="bisub_style_max_width">文字最大宽度</string>
      <string name="bisub_style_position">垂直位置</string>
-@@ -1369,6 +1370,7 @@
+@@ -1390,6 +1391,7 @@
      <string name="bisub_style_bg_none">无背景（描边）</string>
      <string name="bisub_style_background_opacity">背景不透明度</string>
      <string name="bisub_style_original_alpha">原文不透明度</string>
@@ -593,10 +593,10 @@ index aaf624f..1c62fd4 100644
      <string name="bisub_style_preview_translation">史上最难的题</string>
      <string name="bisub_button_starting">准备中…</string>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 0c288e6..8b34202 100644
+index 037ad9772..eee458dae 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1950,10 +1950,13 @@
+@@ -1938,10 +1938,13 @@
      <string name="bisub_style_background_key">bisub_style_background</string>
      <string name="bisub_style_background_opacity_key">bisub_style_background_opacity</string>
      <string name="bisub_style_padding_key">bisub_style_padding</string>
@@ -611,10 +611,10 @@ index 0c288e6..8b34202 100644
      <string-array name="bisub_provider_values">
          <item>custom</item>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 363c63e..ee94a85 100644
+index 5cd8e7dee..320cf423c 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1375,6 +1375,7 @@ Only add repositories you trust.</string>
+@@ -1393,6 +1393,7 @@ Only add repositories you trust.</string>
      <string name="bisub_style_text_color">Text color</string>
      <string name="bisub_style_background">Background</string>
      <string name="bisub_style_padding">Vertical padding</string>
@@ -622,7 +622,7 @@ index 363c63e..ee94a85 100644
      <string name="bisub_style_corner_radius">Corner radius</string>
      <string name="bisub_style_max_width">Maximum text width</string>
      <string name="bisub_style_position">Vertical position</string>
-@@ -1382,6 +1383,7 @@ Only add repositories you trust.</string>
+@@ -1400,6 +1401,7 @@ Only add repositories you trust.</string>
      <string name="bisub_style_bg_none">None (outline)</string>
      <string name="bisub_style_background_opacity">Background opacity</string>
      <string name="bisub_style_original_alpha">Original text opacity</string>
@@ -630,3 +630,6 @@ index 363c63e..ee94a85 100644
      <string name="bisub_style_preview_original">The hardest problem ever set</string>
      <string name="bisub_style_preview_translation">史上最难的题</string>
      <string name="bisub_button_starting">Starting…</string>
+-- 
+2.47.3
+

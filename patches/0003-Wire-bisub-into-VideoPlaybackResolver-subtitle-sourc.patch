@@ -1,7 +1,7 @@
-From 7a611229a7af3a27ea7237cc4f271836ce8ee34a Mon Sep 17 00:00:00 2001
+From ac53a26d2084ca639ce0e4f7c0e013c83e3e61b6 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 09:37:50 +0800
-Subject: [PATCH 03/61] Wire bisub into VideoPlaybackResolver subtitle source
+Subject: [PATCH 03/76] Wire bisub into VideoPlaybackResolver subtitle source
  selection
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -12,11 +12,11 @@ translation is complete, so it shows up in the player's caption
 selector as 'Bilingual（双语）'. This only reads the completed cache and
 never starts or waits for a translation.
 ---
- .../resolver/VideoPlaybackResolver.java       | 21 +++++++++++++++++++
- 1 file changed, 21 insertions(+)
+ .../resolver/VideoPlaybackResolver.java       | 22 +++++++++++++++++++
+ 1 file changed, 22 insertions(+)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-index 5116dfb..a56fbb1 100644
+index d47850f88..d04f1e9df 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
 @@ -12,6 +12,7 @@ import com.google.android.exoplayer2.source.MediaSource;
@@ -35,29 +35,33 @@ index 5116dfb..a56fbb1 100644
  import java.util.List;
  import java.util.Optional;
  import java.util.stream.Collectors;
-@@ -252,6 +254,25 @@ public class VideoPlaybackResolver implements PlaybackResolver {
-                     mediaSources.add(textSource);
-                 }
+@@ -166,6 +168,26 @@ public class VideoPlaybackResolver implements PlaybackResolver {
              }
-+            // BISUB-BEGIN: append the cached bilingual subtitle as an extra
-+            // track once its translation is complete, so the user can pick
-+            // "Bilingual" in the player's subtitle selection. This only
-+            // reads the cache and never starts or waits for a translation.
-+            final Uri bilingualUri = BisubManager.getInstance(context)
-+                    .getCompletedBilingualSubtitle(info);
-+            if (bilingualUri != null) {
-+                final MediaItem.SubtitleConfiguration bilingualMediaItem =
-+                        new MediaItem.SubtitleConfiguration.Builder(bilingualUri)
-+                                .setMimeType(BisubManager.subtitleMimeType())
-+                                .setRoleFlags(C.ROLE_FLAG_CAPTION)
-+                                .setLanguage(BisubManager.bilingualTrackLanguage())
-+                                .build();
-+                final MediaSource bilingualSource =
-+                        dataSource.singleSampleFactory(Collections.emptyMap(), true)
-+                                .createMediaSource(bilingualMediaItem, TIME_UNSET);
-+                mediaSources.add(bilingualSource);
-+            }
-+            // BISUB-END
          }
  
++        // BISUB-BEGIN: append the cached bilingual subtitle as an extra track
++        // once its translation is complete, so the user can pick "Bilingual"
++        // in the player's subtitle selection. This only reads the cache and
++        // never starts or waits for a translation.
++        final Uri bilingualUri = BisubManager.getInstance(context)
++                .getCompletedBilingualSubtitle(info);
++        if (bilingualUri != null) {
++            final MediaItem.SubtitleConfiguration bilingualMediaItem =
++                    new MediaItem.SubtitleConfiguration.Builder(bilingualUri)
++                            .setMimeType(BisubManager.subtitleMimeType())
++                            .setRoleFlags(C.ROLE_FLAG_CAPTION)
++                            .setLanguage(BisubManager.bilingualTrackLanguage())
++                            .build();
++            final MediaSource bilingualSource =
++                    dataSource.singleSampleFactory(Collections.emptyMap(), true)
++                            .createMediaSource(bilingualMediaItem, TIME_UNSET);
++            mediaSources.add(bilingualSource);
++        }
++        // BISUB-END
++
          if (mediaSources.size() == 1) {
+             return mediaSources.get(0);
+         } else {
+-- 
+2.47.3
+

@@ -1,7 +1,7 @@
-From 902f3981ea53b944db769075a22e94147d507e3e Mon Sep 17 00:00:00 2001
+From e2353dde8cc2dbfd5f48c94ef89ca5f356e8b53c Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 18:51:27 +0800
-Subject: [PATCH 45/61] Add the learning center: reading shelf, word book page,
+Subject: [PATCH 45/76] Add the learning center: reading shelf, word book page,
  cache cleanup
 
 The learning resources - the bilingual reading list and the word
@@ -64,7 +64,7 @@ themselves have been part of the backup since patch 0029.
  create mode 100644 app/src/main/res/xml/learning_center_settings.xml
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 249f649..49695c2 100644
+index 249f649a6..49695c2e3 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -9,10 +9,13 @@ import android.widget.Toast;
@@ -190,7 +190,7 @@ index 249f649..49695c2 100644
       * disk; call from a background thread.
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/ReaderShelf.java b/app/src/main/java/org/schabi/newpipe/bisub/ReaderShelf.java
 new file mode 100644
-index 0000000..79c5aaa
+index 000000000..79c5aaa96
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/ReaderShelf.java
 @@ -0,0 +1,129 @@
@@ -325,7 +325,7 @@ index 0000000..79c5aaa
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
-index 3f0bbcf..cb436cc 100644
+index 3f0bbcfa4..cb436ccb6 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 @@ -4,6 +4,7 @@ import android.content.Context;
@@ -574,7 +574,7 @@ index 3f0bbcf..cb436cc 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
-index b3cbe03..f82ec84 100644
+index b3cbe03a7..f82ec84d0 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 @@ -139,6 +139,12 @@ public final class WordDialogHelper {
@@ -639,7 +639,7 @@ index b3cbe03..f82ec84 100644
                      + (result == null ? "null" : result.translations.size()
                      + " senses, " + result.webTranslations.size() + " web")
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordEntry.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordEntry.java
-index fc3deae..79f8df5 100644
+index fc3deae75..79f8df5aa 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordEntry.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordEntry.java
 @@ -3,6 +3,10 @@ package org.schabi.newpipe.bisub.wordlookup;
@@ -755,7 +755,7 @@ index fc3deae..79f8df5 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java
-index d1a4e8b..3c261c6 100644
+index d1a4e8bfa..3c261c60b 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java
 @@ -30,6 +30,7 @@ import androidx.recyclerview.widget.RecyclerView;
@@ -863,7 +863,7 @@ index d1a4e8b..3c261c6 100644
  }
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java b/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java
 new file mode 100644
-index 0000000..3cfb026
+index 000000000..3cfb02632
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java
 @@ -0,0 +1,39 @@
@@ -909,7 +909,7 @@ index 0000000..3cfb026
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/ReaderListFragment.java b/app/src/main/java/org/schabi/newpipe/settings/ReaderListFragment.java
 new file mode 100644
-index 0000000..edc26c5
+index 000000000..edc26c5d4
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/settings/ReaderListFragment.java
 @@ -0,0 +1,221 @@
@@ -1136,7 +1136,7 @@ index 0000000..edc26c5
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java b/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
-index b63875b..e93a7c3 100644
+index b63875bdd..e93a7c3ce 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
 @@ -41,6 +41,9 @@ public final class SettingsResourceRegistry {
@@ -1151,7 +1151,7 @@ index b63875b..e93a7c3 100644
          add(BackupSettingsFragment.class, R.xml.backup_settings);
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 new file mode 100644
-index 0000000..a85b521
+index 000000000..a85b521f4
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 @@ -0,0 +1,210 @@
@@ -1368,7 +1368,7 @@ index 0000000..a85b521
 \ No newline at end of file
 diff --git a/app/src/main/res/layout/fragment_word_book.xml b/app/src/main/res/layout/fragment_word_book.xml
 new file mode 100644
-index 0000000..fb27391
+index 000000000..fb273919a
 --- /dev/null
 +++ b/app/src/main/res/layout/fragment_word_book.xml
 @@ -0,0 +1,18 @@
@@ -1393,7 +1393,7 @@ index 0000000..fb27391
 \ No newline at end of file
 diff --git a/app/src/main/res/layout/item_word_book.xml b/app/src/main/res/layout/item_word_book.xml
 new file mode 100644
-index 0000000..f2017fc
+index 000000000..f2017fc77
 --- /dev/null
 +++ b/app/src/main/res/layout/item_word_book.xml
 @@ -0,0 +1,64 @@
@@ -1463,10 +1463,10 @@ index 0000000..f2017fc
 +</LinearLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 9e1f309..6e57077 100644
+index e58635670..70dfa6d20 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1415,6 +1415,38 @@
+@@ -1436,6 +1436,38 @@
      <string name="bisub_dictionary_provider_microsoft">微软翻译（纯翻译释义）</string>
      <string name="bisub_word_pause_video_title">查词时暂停播放</string>
      <string name="bisub_word_pause_video_summary">词典弹窗打开期间暂停播放</string>
@@ -1506,10 +1506,10 @@ index 9e1f309..6e57077 100644
      <string name="bisub_reader_empty">该文件没有可读的字幕内容</string>
      <string name="bisub_reader_mode_bilingual">双语</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index 003aa69..573af81 100644
+index 22b916d68..65be62f86 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -1319,4 +1319,36 @@
+@@ -1339,4 +1339,36 @@
      <string name="bisub_dictionary_provider_microsoft">微軟翻譯（純翻譯釋義）</string>
      <string name="bisub_word_pause_video_title">查詞時暫停播放</string>
      <string name="bisub_word_pause_video_summary">詞典彈窗開啟期間暫停播放</string>
@@ -1548,10 +1548,10 @@ index 003aa69..573af81 100644
  </resources>
 \ No newline at end of file
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 1797d3e..72d862a 100644
+index f7c210b0f..8c0cab4e5 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1969,6 +1969,26 @@
+@@ -1957,6 +1957,26 @@
      <string name="bisub_cloud_backup_last_run_key">bisub_cloud_backup_last_run</string>
      <string name="bisub_dictionary_provider_key">bisub_dictionary_provider</string>
      <string name="bisub_word_pause_video_key">bisub_word_pause_video</string>
@@ -1579,10 +1579,10 @@ index 1797d3e..72d862a 100644
      <string-array name="bisub_dictionary_providers">
          <item>@string/bisub_dictionary_provider_youdao</item>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index b256945..ad71361 100644
+index ee0751f2d..f68042a69 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1428,7 +1428,39 @@ Only add repositories you trust.</string>
+@@ -1446,7 +1446,39 @@ Only add repositories you trust.</string>
      <string name="bisub_dictionary_provider_microsoft">Microsoft translate (plain translation)</string>
      <string name="bisub_word_pause_video_title">Pause on word lookup</string>
      <string name="bisub_word_pause_video_summary">Pause playback while the dictionary popup is open</string>
@@ -1623,7 +1623,7 @@ index b256945..ad71361 100644
      <string name="bisub_reader_mode_bilingual">Bilingual</string>
      <string name="bisub_reader_mode_original">Original</string>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index d9e3474..b70e899 100644
+index d9e3474b8..b70e899cf 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -112,6 +112,30 @@
@@ -1659,7 +1659,7 @@ index d9e3474..b70e899 100644
          app:iconSpaceReserved="false">
 diff --git a/app/src/main/res/xml/learning_center_settings.xml b/app/src/main/res/xml/learning_center_settings.xml
 new file mode 100644
-index 0000000..0d84a69
+index 000000000..0d84a69d6
 --- /dev/null
 +++ b/app/src/main/res/xml/learning_center_settings.xml
 @@ -0,0 +1,21 @@
@@ -1686,7 +1686,7 @@ index 0000000..0d84a69
 +</PreferenceScreen>
 \ No newline at end of file
 diff --git a/app/src/main/res/xml/main_settings.xml b/app/src/main/res/xml/main_settings.xml
-index a13ae45..fc96a05 100644
+index a13ae45e4..fc96a0599 100644
 --- a/app/src/main/res/xml/main_settings.xml
 +++ b/app/src/main/res/xml/main_settings.xml
 @@ -16,6 +16,12 @@
@@ -1702,3 +1702,6 @@ index a13ae45..fc96a05 100644
      <PreferenceScreen
          android:fragment="org.schabi.newpipe.settings.GestureSettingsFragment"
          android:icon="@drawable/ic_button_pointer"
+-- 
+2.47.3
+

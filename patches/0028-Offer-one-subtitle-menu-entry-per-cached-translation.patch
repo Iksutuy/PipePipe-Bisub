@@ -1,7 +1,7 @@
-From beeffdf4f44b3798a115c2ce22442bf169bc78e0 Mon Sep 17 00:00:00 2001
+From f894d0a706fab0f5cbf7dcd2360b20dc7c86a6e8 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 08:53:32 +0800
-Subject: [PATCH 28/61] Offer one subtitle menu entry per cached translation
+Subject: [PATCH 28/76] Offer one subtitle menu entry per cached translation
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -22,15 +22,30 @@ the legacy single track.
 The post-translation auto-apply now selects the language of the
 track that just finished instead of the hard-coded one.
 ---
+ .../newpipe/bisub/BisubDetailController.java  |   4 +-
  .../schabi/newpipe/bisub/BisubManager.java    | 136 ++++++++++++++++--
- .../newpipe/fragments/detail/DetailActions.kt |   9 +-
  .../org/schabi/newpipe/player/Player.java     |  26 ++--
  .../newpipe/player/PlayerTracksController.kt  |  13 +-
  .../resolver/VideoPlaybackResolver.java       |  26 ++--
- 5 files changed, 166 insertions(+), 44 deletions(-)
+ 5 files changed, 163 insertions(+), 42 deletions(-)
 
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+index 213c8b8e6..0e768cf50 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+@@ -106,7 +106,9 @@ public final class BisubDetailController {
+                             && player.getCurrentStreamInfo()
+                             .map(it -> info.getUrl().equals(it.getUrl()))
+                             .orElse(false)) {
+-                        player.refreshSourcesAndSelectBilingualTrack();
++                        player.refreshSourcesAndSelectBilingualTrack(
++                                BisubManager.getInstance(appContext)
++                                        .activeBilingualTrackLanguage(info));
+                     }
+                     // BISUB-END
+                 }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index ba12c60..249f649 100644
+index ba12c604a..249f649a6 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -30,10 +30,12 @@ import java.security.NoSuchAlgorithmException;
@@ -206,32 +221,8 @@ index ba12c60..249f649 100644
      }
  
      /**
-diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-index 91657ac..e9d993b 100644
---- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-+++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-@@ -116,13 +116,16 @@ class DetailActions(
-             }
-             // BISUB-BEGIN: the translation finished while the player is
-             // showing this very video, so rebuild the sources in place
--            // and apply the bilingual track right away instead of
--            // asking the user to leave and re-enter the video.
-+            // and apply the track of the profile that just finished
-+            // right away instead of asking the user to leave and
-+            // re-enter the video.
-             val currentInfo = host.currentInfo
-             val player = host.player
-             if (player != null && currentInfo != null &&
-                 player.currentStreamInfo.map { currentInfo.url == it.url }.orElse(false)) {
--                player.refreshSourcesAndSelectBilingualTrack()
-+                player.refreshSourcesAndSelectBilingualTrack(
-+                    BisubManager.getInstance(appContext)
-+                        .activeBilingualTrackLanguage(currentInfo))
-             }
-             // BISUB-END
-         }
 diff --git a/app/src/main/java/org/schabi/newpipe/player/Player.java b/app/src/main/java/org/schabi/newpipe/player/Player.java
-index ae36b78..f39a2ac 100644
+index f1248c968..2b0ecf452 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/Player.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/Player.java
 @@ -510,23 +510,31 @@ public final class Player {
@@ -284,7 +275,7 @@ index ae36b78..f39a2ac 100644
          }
          reloadPlayQueueManager();
 diff --git a/app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt b/app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt
-index 871e8bb..bd02426 100644
+index 871e8bbc8..bd02426a9 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt
 @@ -128,18 +128,17 @@ class PlayerTracksController(private val player: Player) {
@@ -313,46 +304,49 @@ index 871e8bb..bd02426 100644
              if (group.type == C.TRACK_TYPE_TEXT && group.mediaTrackGroup.length > 0) {
                  diag.append(" [lang=")
 diff --git a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-index 4e164e4..9b70a6d 100644
+index 6758238f1..5bb36f508 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-@@ -259,24 +259,28 @@ public class VideoPlaybackResolver implements PlaybackResolver {
-                     mediaSources.add(textSource);
-                 }
+@@ -173,24 +173,28 @@ public class VideoPlaybackResolver implements PlaybackResolver {
              }
--            // BISUB-BEGIN: insert the cached bilingual subtitle at the front
--            // of the subtitle section (not behind all other languages), so it
--            // is always the first entry under "Off" in the player's subtitle
--            // selection menu. This only reads the cache and never starts or
--            // waits for a translation.
--            final Uri bilingualUri = BisubManager.getInstance(context)
--                    .getCompletedBilingualSubtitle(info);
--            if (bilingualUri != null) {
-+            // BISUB-BEGIN: insert the cached bilingual subtitles at the front
-+            // of the subtitle section (not behind all other languages), so
-+            // they are always the first entries under "Off" in the player's
-+            // subtitle selection menu. Every provider profile that has a
-+            // completed translation of this video gets its own track, so the
-+            // user can switch between translations right from the subtitle
-+            // menu; the active profile's track leads. This only reads the
-+            // cache and never starts or waits for a translation.
-+            final List<BisubManager.CachedBilingualTrack> bilingualTracks =
-+                    BisubManager.getInstance(context).listCompletedBilingualTracks(info);
-+            int bilingualInsertIndex = firstSubtitleIndex;
-+            for (final BisubManager.CachedBilingualTrack track : bilingualTracks) {
-                 final MediaItem.SubtitleConfiguration bilingualMediaItem =
--                        new MediaItem.SubtitleConfiguration.Builder(bilingualUri)
-+                        new MediaItem.SubtitleConfiguration.Builder(track.file)
-                                 .setMimeType(BisubManager.subtitleMimeType())
-                                 .setRoleFlags(C.ROLE_FLAG_CAPTION)
--                                .setLanguage(BisubManager.bilingualTrackLanguage())
-+                                .setLanguage(track.language)
-                                 .build();
-                 final MediaSource bilingualSource =
-                         dataSource.singleSampleFactory(Collections.emptyMap(), true)
-                                 .createMediaSource(bilingualMediaItem, TIME_UNSET);
--                mediaSources.add(firstSubtitleIndex, bilingualSource);
-+                mediaSources.add(bilingualInsertIndex++, bilingualSource);
-             }
-             // BISUB-END
          }
+ 
+-        // BISUB-BEGIN: insert the cached bilingual subtitle at the front of
+-        // the subtitle section (not behind all other languages), so it is
+-        // always the first entry under "Off" in the player's subtitle
+-        // selection menu. This only reads the cache and never starts or
+-        // waits for a translation.
+-        final Uri bilingualUri = BisubManager.getInstance(context)
+-                .getCompletedBilingualSubtitle(info);
+-        if (bilingualUri != null) {
++        // BISUB-BEGIN: insert the cached bilingual subtitles at the front
++        // of the subtitle section (not behind all other languages), so
++        // they are always the first entries under "Off" in the player's
++        // subtitle selection menu. Every provider profile that has a
++        // completed translation of this video gets its own track, so the
++        // user can switch between translations right from the subtitle
++        // menu; the active profile's track leads. This only reads the
++        // cache and never starts or waits for a translation.
++        final List<BisubManager.CachedBilingualTrack> bilingualTracks =
++                BisubManager.getInstance(context).listCompletedBilingualTracks(info);
++        int bilingualInsertIndex = firstSubtitleIndex;
++        for (final BisubManager.CachedBilingualTrack track : bilingualTracks) {
+             final MediaItem.SubtitleConfiguration bilingualMediaItem =
+-                    new MediaItem.SubtitleConfiguration.Builder(bilingualUri)
++                    new MediaItem.SubtitleConfiguration.Builder(track.file)
+                             .setMimeType(BisubManager.subtitleMimeType())
+                             .setRoleFlags(C.ROLE_FLAG_CAPTION)
+-                            .setLanguage(BisubManager.bilingualTrackLanguage())
++                            .setLanguage(track.language)
+                             .build();
+             final MediaSource bilingualSource =
+                     dataSource.singleSampleFactory(Collections.emptyMap(), true)
+                             .createMediaSource(bilingualMediaItem, TIME_UNSET);
+-            mediaSources.add(firstSubtitleIndex, bilingualSource);
++            mediaSources.add(bilingualInsertIndex++, bilingualSource);
+         }
+         // BISUB-END
+ 
+-- 
+2.47.3
+

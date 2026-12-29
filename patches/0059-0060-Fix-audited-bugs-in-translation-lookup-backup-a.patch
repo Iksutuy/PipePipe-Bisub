@@ -1,7 +1,7 @@
-From 0fe5a418d72d9b6127eb7dc7b4cbf2466ebd35ea Mon Sep 17 00:00:00 2001
+From a88f8147f25ad6cac3a912af50f583e0c0a0f2b7 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 4 Nov 2026 14:19:48 +0800
-Subject: [PATCH 60/61] 0060: Fix audited bugs in translation, lookup, backup
+Subject: [PATCH 59/76] 0060: Fix audited bugs in translation, lookup, backup
  and update flows
 
 Fixes for real-world problems found in a full audit of the 59-patch stack.
@@ -61,7 +61,7 @@ Every change is behaviour-preserving except where noted:
  10 files changed, 218 insertions(+), 33 deletions(-)
 
 diff --git a/app/build.gradle b/app/build.gradle
-index 0504b24..8a3af16 100644
+index df46a6f2f..020d23f02 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -179,7 +179,10 @@ afterEvaluate {
@@ -77,7 +77,7 @@ index 0504b24..8a3af16 100644
  /** NewPipe libraries **/
      implementation 'com.github.TeamNewPipe:nanojson:1d9e1aea9049fc9f85e68b43ba39fe7be1c1f751'
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 3fb1116..a36c1ae 100644
+index 3fb111684..a36c1ae7c 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -744,7 +744,15 @@ public final class BisubManager {
@@ -130,7 +130,7 @@ index 3fb1116..a36c1ae 100644
          atomicWriteCache(target.doneFile, "");
          notifyFinished(target.cacheKey, true);
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
-index f1b31b1..7c503bd 100644
+index f1b31b1a0..7c503bdfa 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 @@ -370,6 +370,16 @@ public final class BisubSubtitleView extends View {
@@ -172,7 +172,7 @@ index f1b31b1..7c503bd 100644
          // opacity on the text element in CSS: both the black stroke and the
          // fill of the dimmed original layer keep the same transparency.
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
-index 12fcd1b..6b8edd9 100644
+index 12fcd1b37..6b8edd983 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 @@ -1,5 +1,6 @@
@@ -416,7 +416,7 @@ index 12fcd1b..6b8edd9 100644
          if (downloadName != null) {
              msg = context.getString(
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index fc2ae58..128dc17 100644
+index fc2ae582a..128dc17bc 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -1684,6 +1684,15 @@ public final class SubtitleTranslator {
@@ -436,7 +436,7 @@ index fc2ae58..128dc17 100644
      }
  }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
-index c90827a..a474d41 100644
+index c90827a7c..a474d41f2 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
 @@ -5,6 +5,7 @@ import android.content.SharedPreferences;
@@ -472,7 +472,7 @@ index c90827a..a474d41 100644
              final CloudBackupConfig config = CloudBackupConfig.load(appContext);
              final RemoteBackend backend = config.toBackend();
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
-index 503e649..c36f14f 100644
+index 503e64987..c36f14f75 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 @@ -49,8 +49,9 @@ public final class WordBook {
@@ -525,7 +525,7 @@ index 503e649..c36f14f 100644
          if (words.isEmpty()) {
              return;
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
-index 5c589e9..e2b21ae 100644
+index 5c589e9c3..e2b21ae72 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
 @@ -60,7 +60,11 @@ public final class WordLookupService {
@@ -543,7 +543,7 @@ index 5c589e9..e2b21ae 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
-index 9e10246..9d921c8 100644
+index 9e1024631..9d921c817 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
 @@ -93,7 +93,13 @@ public final class YoudaoDictionary {
@@ -562,10 +562,10 @@ index 9e10246..9d921c8 100644
      }
  
 diff --git a/app/src/main/java/org/schabi/newpipe/player/Player.java b/app/src/main/java/org/schabi/newpipe/player/Player.java
-index ce49397..dc2be3d 100644
+index 1928b3943..54ce794ab 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/Player.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/Player.java
-@@ -1174,6 +1174,12 @@ public final class Player {
+@@ -1178,6 +1178,12 @@ public final class Player {
       * {@link #pauseSilently()}.
       */
      public void playSilently() {
@@ -578,3 +578,6 @@ index ce49397..dc2be3d 100644
          bisubSilentTransition = true;
          play();
      }
+-- 
+2.47.3
+

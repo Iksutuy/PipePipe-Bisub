@@ -1,7 +1,7 @@
-From 878ed3d0b7ec820401302682d1166c1e08e928b6 Mon Sep 17 00:00:00 2001
+From 0fdceff437f04d0c248cb930f82edeca17bc1d09 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Sun, 25 Oct 2026 13:00:54 +0800
-Subject: [PATCH 51/61] Cap the word popup scroll area so the button stays
+Subject: [PATCH 51/76] Cap the word popup scroll area so the button stays
  visible
 
 A word with many long senses (e.g. "down") stretched the dictionary popup taller than the screen, pushing the word-book button out of reach. The senses and secondary TextViews now sit inside a ScrollView whose height is capped at 240dp after the content is filled: short lookups stay unchanged, long ones scroll in place, and the button is always visible at the bottom.
@@ -11,7 +11,7 @@ A word with many long senses (e.g. "down") stretched the dictionary popup taller
  2 files changed, 65 insertions(+), 16 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
-index d6722c7..1f6a7ce 100644
+index d6722c7d1..1f6a7ce46 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 @@ -12,9 +12,11 @@ import android.text.TextUtils;
@@ -67,7 +67,7 @@ index d6722c7..1f6a7ce 100644
  
      /**
 diff --git a/app/src/main/res/layout/dialog_bisub_word.xml b/app/src/main/res/layout/dialog_bisub_word.xml
-index 6765e71..6ef863e 100644
+index 6765e711d..6ef863e91 100644
 --- a/app/src/main/res/layout/dialog_bisub_word.xml
 +++ b/app/src/main/res/layout/dialog_bisub_word.xml
 @@ -58,24 +58,38 @@
@@ -125,3 +125,6 @@ index 6765e71..6ef863e 100644
  
      <Button
          android:id="@+id/bisub_word_book_button"
+-- 
+2.47.3
+

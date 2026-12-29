@@ -2,7 +2,7 @@
 
 基于 [PipePipe](https://github.com/InfinityLoop1308/PipePipe)（NewPipe 分支）的 Android 客户端，叠加双语字幕翻译、点词查词、生词本、云备份等语言学习功能。
 
-不 fork 上游、不长期维护整个项目——只维护 **74 个 client patch + 6 个 extractor patch**，通过 CI 自动应用到上游源码并构建 APK。
+不 fork 上游、不长期维护整个项目——只维护 **76 个 client patch + 4 个 extractor patch**，通过 CI 自动应用到上游源码并构建 APK。
 
 ## 功能
 
@@ -17,6 +17,7 @@
 - 源字幕语言留空（或填 `auto`）时优先匹配视频**原音轨**语言（识别 `original`/自动配音标记），避免英语视频误选西语配音轨；再回退手动字幕轨/第一条可用轨
 - 大模型回复被输出长度截断时自动二分拆批重试；429/5xx 遵守 `Retry-After` 退避；上下文超限自动拆批
 - 翻译完整性：缺失行自动小批修复；未全部翻译不会标记完成，可断点续译（保留部分缓存）；旧版遗留的不完整缓存会自动识别并重新补齐
+- 同步上游 v5.7.1：保留评论排序、Stable Volume/DRC、下载内嵌元数据与 SponsorBlock 章节、插件系统、feed/播放器修复等；上游详情页回退 Kotlin→Java 后已重新移植 ByPipe 按钮/provider 弹窗/标题·简介·评论翻译/字幕菜单；B 站 SponsorBlock 镜像 `bsb.prts.cc` 与首 P/直播门控保留
 - 更稳的提示词与 JSON 解析：禁止空译文/原样复制；兼容数组、`translation`/`text` 等常见变体与缺失编号
 
 ### 标题 / 简介 / 评论翻译
@@ -68,7 +69,7 @@
 
 **从旧 BiPipe 迁移**：ByPipe 使用了新的包名和新的 release 签名，无法覆盖安装旧 BiPipe，也不会自动读取旧应用数据。请先在旧版「备份与恢复」导出备份，安装 ByPipe 后再恢复；旧版可以保留或卸载。
 
-签名：Release APK 由 CI 使用仓库 Secrets 中的 release keystore 签名（`BYPIPE_KEYSTORE_BASE64` / `BYPIPE_KEYSTORE_PASSWORD` / `BYPIPE_KEY_ALIAS` / `BYPIPE_KEY_PASSWORD`），证书 SHA-256 为 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；发布前 CI 会用 `apksigner` 校验证书。版本号形如 `5.6.2-ByPipeN`（首个为 `5.6.2-ByPipe1`）；versionCode 使用 `100000 + 构建号` 作为基数（APK versionCode = `100 × base + ABI offset`），Release tag 为 `bypipe-<构建号>`。本地 `./build.sh` 构建的是 debug 变体（包名 `com.bypipe.app.debug`，用仓库根的 `debug.keystore` 签名），用于开发验证；正式发布只通过 CI。
+签名：Release APK 由 CI 使用仓库 Secrets 中的 release keystore 签名（`BYPIPE_KEYSTORE_BASE64` / `BYPIPE_KEYSTORE_PASSWORD` / `BYPIPE_KEY_ALIAS` / `BYPIPE_KEY_PASSWORD`），证书 SHA-256 为 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；发布前 CI 会用 `apksigner` 校验证书。版本号形如 `5.7.1-ByPipeN`（本次发布 `5.7.1-ByPipe4`，历史发布为 `5.6.2-ByPipe1..3`）；versionCode 使用 `100000 + 构建号` 作为基数（APK versionCode = `100 × base + ABI offset`），Release tag 为 `bypipe-<构建号>`。本地 `./build.sh` 构建的是 debug 变体（包名 `com.bypipe.app.debug`，用仓库根的 `debug.keystore` 签名），用于开发验证；正式发布只通过 CI。
 
 ## 配置
 
@@ -96,8 +97,8 @@
 ## 架构
 
 ```
-patches/              74 个 client patch（0001-0074）
-patches-extractor/    6 个 extractor patch（0001-0006）
+patches/              76 个 client patch（0001-0076）
+patches-extractor/    4 个 extractor patch（0001-0004）
 debug.keystore        固定 debug 签名（本地 debug 构建使用）
 .github/workflows/    CI 构建工作流
 .upstream-state       上游 SHA 记录
@@ -107,13 +108,13 @@ docs/                 架构、补丁地图、审计报告与功能提案
 
 CI 流程（`.github/workflows/build.yml`）：
 
-- 每 2 小时探测上游 `dev`/`main`，以及 `patches/**`、`patches-extractor/**`、工作流和 `debug.keystore` 的指纹；任一变化才构建并自动发布 Release。成功后写入 `.upstream-state` 并关闭全部 `patch-broken` issue。
+- 每 2 小时探测 GitHub 官方 meta 仓库 `InfinityLoop1308/PipePipe` 的最新稳定 release tag（如 `v5.7.1`），并读取该 tag 固定的 `PipePipeClient`/`PipePipeExtractor` submodule SHA；探测失败时回退到固定的 v5.7.1 pin（`994c63dd`/`3f0e7424`）。同时比对 `patches/**`、`patches-extractor/**`、工作流和 `debug.keystore` 的指纹；任一变化才构建并自动发布 Release。成功后写入 `.upstream-state` 并关闭全部 `patch-broken` issue。
 - 推送修改上述路径的任意分支或 PR 会触发**仅验证构建**：不发布 Release、不写 `.upstream-state`、不改 issue，便于在 fork 上验证补丁修复。
-- 手动 `workflow_dispatch` 默认 `publish_release=false`（仅验证构建）；`client_ref`/`extractor_ref` 留空表示使用当前上游 `dev`/`main` 头；需要发布时勾选 `publish_release=true`。
-- 版本号：`<上游真实版本>-ByPipe<构建号>`（如 `5.6.2-ByPipe1`）；`baseVersionCode = 100000 + 构建号`，APK versionCode = `100 × base + ABI offset`，保证新构建高于历史 `1110+run` 版本且低于 Android 2.1B 上限。Release tag 为 `bypipe-<构建号>`；构建号从已发布的 `bypipe-*` tag 推算（首个为 1），应用内更新检查器同时兼容旧的 `bisub-*` 格式。
+- 手动 `workflow_dispatch` 默认 `publish_release=false`（仅验证构建）；`client_ref`/`extractor_ref` 留空表示使用探测到的最新稳定 release pin；需要发布时勾选 `publish_release=true`。验证构建在签名密钥可用时也会执行 APK 签名校验。
+- 版本号：`<上游真实版本>-ByPipe<构建号>`（如 `5.7.1-ByPipe4`）；`baseVersionCode = 100000 + 构建号`，APK versionCode = `100 × base + ABI offset`，保证新构建高于历史 `1110+run` 版本且低于 Android 2.1B 上限。Release tag 为 `bypipe-<构建号>`；构建号从已发布的 `bypipe-*` tag 推算（首个为 1），应用内更新检查器同时兼容旧的 `bisub-*` 格式。
 - 失败时记录 `status=failed` + 补丁指纹，不会每 2 小时重复构建/刷 issue；同一个 `patch-broken` issue 只追加最新失败评论。修好补丁推送后，push/PR 触发验证构建，下一次定时运行（或 `publish_release=true` 手动触发）会重新发布并关闭 issue。
 
-上游基线：PipePipe v5.6.2（client dev `889b111eb` + extractor v5.6.2 `60fbf00e`）；补丁栈与上游升级流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+上游基线：PipePipe v5.7.1（client `994c63dd` + extractor `3f0e7424`；官方 GitHub release v5.7.1 的 submodule pin）；补丁栈与上游升级流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 本地构建
 

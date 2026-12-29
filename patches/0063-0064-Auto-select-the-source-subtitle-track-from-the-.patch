@@ -1,7 +1,7 @@
-From 57da5c2a88dae557eaa708ad88e72fc7996d3c16 Mon Sep 17 00:00:00 2001
+From d2e02a84307c60a16f5fec0d80af26212392a021 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 03:21:58 +0000
-Subject: [PATCH 64/66] 0064: Auto-select the source subtitle track from the
+Subject: [PATCH 63/76] 0064: Auto-select the source subtitle track from the
  audio language
 
 ---
@@ -11,7 +11,7 @@ Subject: [PATCH 64/66] 0064: Auto-select the source subtitle track from the
  3 files changed, 67 insertions(+), 16 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index f367dd1..6a25968 100644
+index f367dd11e..6a2596853 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -21,6 +21,7 @@ import android.content.SharedPreferences;
@@ -124,10 +124,10 @@ index f367dd1..6a25968 100644
  
      @NonNull
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 2bdb425..e49f633 100644
+index 68d7f492f..092414aa6 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1347,7 +1347,7 @@
+@@ -1368,7 +1368,7 @@
      <string name="bisub_target_lang_title">目标语言</string>
      <string name="bisub_target_lang_summary">字幕要翻译成的语言，如 Simplified Chinese</string>
      <string name="bisub_source_lang_title">源字幕语言</string>
@@ -137,10 +137,10 @@ index 2bdb425..e49f633 100644
      <string name="bisub_concurrency_summary">同时发送的翻译请求数量（1–32）。服务商不支持高并发时可调低</string>
      <string name="bisub_batch_size_title">每批句数</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 2599edf..bb2f4ad 100644
+index 49567033f..a67f41e91 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1359,7 +1359,7 @@ Only add repositories you trust.</string>
+@@ -1377,7 +1377,7 @@ Only add repositories you trust.</string>
      <string name="bisub_target_lang_title">Target language</string>
      <string name="bisub_target_lang_summary">Language to translate subtitles into, e.g. Simplified Chinese</string>
      <string name="bisub_source_lang_title">Source subtitle language</string>

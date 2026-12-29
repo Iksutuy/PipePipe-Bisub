@@ -1,7 +1,7 @@
-From e4c07418771de2a91c69b22ccc78ce7d4c02f3db Mon Sep 17 00:00:00 2001
+From b971437845a42cee62c1cfd7d65d717412dc7a97 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 21:48:25 +0800
-Subject: [PATCH 21/61] Fix vertical subtitle position being anchored to the
+Subject: [PATCH 21/76] Fix vertical subtitle position being anchored to the
  view, not the video area
 
 The bottom anchor was computed as videoHeight - offset from the top of
@@ -21,7 +21,7 @@ seemed to work only there.
  1 file changed, 14 insertions(+), 8 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
-index 2647351..6107968 100644
+index 264735139..610796822 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 @@ -157,6 +157,12 @@ public final class BisubSubtitleView extends View {
@@ -68,3 +68,6 @@ index 2647351..6107968 100644
              }
              final float blockBottom = top + blockHeight;
  
+-- 
+2.47.3
+

@@ -1,7 +1,7 @@
-From fa7b210b1fd347006759e919f9c55fa1e4508ffc Mon Sep 17 00:00:00 2001
+From 757fb66bb0ec0532f746d3f37078fab6d6e89374 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 15:18:37 +0800
-Subject: [PATCH 47/61] Add word book batch selection, move the Maimemo key,
+Subject: [PATCH 47/76] Add word book batch selection, move the Maimemo key,
  fix the notepad placeholder
 
 Three rounds of user feedback on the word book:
@@ -45,7 +45,7 @@ the earlier build clean themselves out on the next sync.
  10 files changed, 540 insertions(+), 183 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
-index 06dbd40..91c106c 100644
+index 06dbd40d4..91c106c70 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
 @@ -49,6 +49,10 @@ public final class MaimemoClient {
@@ -256,7 +256,7 @@ index 06dbd40..91c106c 100644
          // before confirming the words from the parsed list.
          try {
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
-index 49d9a54..503e649 100644
+index 49d9a54ad..503e64987 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 @@ -122,6 +122,30 @@ public final class WordBook {
@@ -291,7 +291,7 @@ index 49d9a54..503e649 100644
       * @param context any context
       * @param word    the word to look up
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java b/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java
-index a7816f0..3cfb026 100644
+index a7816f0b1..3cfb02632 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/LearningCenterFragment.java
 @@ -1,31 +1,18 @@
@@ -389,7 +389,7 @@ index a7816f0..3cfb026 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
-index c6f41fd..9875515 100644
+index c6f41fd3a..98755158b 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 @@ -5,10 +5,13 @@ import android.content.DialogInterface;
@@ -858,7 +858,7 @@ index c6f41fd..9875515 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/res/layout/fragment_word_book.xml b/app/src/main/res/layout/fragment_word_book.xml
-index 0e8b1e3..0971811 100644
+index 0e8b1e357..0971811d1 100644
 --- a/app/src/main/res/layout/fragment_word_book.xml
 +++ b/app/src/main/res/layout/fragment_word_book.xml
 @@ -4,18 +4,105 @@
@@ -979,7 +979,7 @@ index 0e8b1e3..0971811 100644
      <FrameLayout
          android:layout_width="match_parent"
 diff --git a/app/src/main/res/layout/item_word_book.xml b/app/src/main/res/layout/item_word_book.xml
-index 50eb6f4..146439e 100644
+index 50eb6f49b..146439eb5 100644
 --- a/app/src/main/res/layout/item_word_book.xml
 +++ b/app/src/main/res/layout/item_word_book.xml
 @@ -62,6 +62,8 @@
@@ -1008,10 +1008,10 @@ index 50eb6f4..146439e 100644
  </LinearLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 4e842ec..09a788e 100644
+index 7d3524e81..51670e5cd 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1429,7 +1429,6 @@
+@@ -1450,7 +1450,6 @@
      <string name="bisub_cached_view">查看全文</string>
      <string name="bisub_word_book_summary">阅读时收藏的单词</string>
      <string name="bisub_word_book_title">生词本</string>
@@ -1019,7 +1019,7 @@ index 4e842ec..09a788e 100644
      <string name="bisub_maimemo_token_title">墨墨开放 API Token</string>
      <string name="bisub_maimemo_token_summary">墨墨 App：我的 → 更多设置 → 实验功能 → 开放 API</string>
      <string name="bisub_maimemo_token_set">已设置；单词同步到「BiPipe」云词本</string>
-@@ -1440,8 +1439,15 @@
+@@ -1461,8 +1460,15 @@
      <string name="bisub_maimemo_sync_done">已同步 %d 个单词到墨墨</string>
      <string name="bisub_maimemo_sync_partial">已同步 %1$d 个；%2$d 个墨墨词库未收录</string>
      <string name="bisub_maimemo_sync_failed">同步失败：%s</string>
@@ -1037,10 +1037,10 @@ index 4e842ec..09a788e 100644
      <string name="bisub_word_book_uncached">首次打开时加载释义</string>
      <string name="bisub_word_book_remove_title">移除单词</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index a35b524..ba29af0 100644
+index 4ecf456ee..6436b6745 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -1334,7 +1334,6 @@
+@@ -1354,7 +1354,6 @@
      <string name="bisub_word_book_summary">閱讀時收藏的單字</string>
      <string name="bisub_word_book_title">生詞本</string>
      <string name="bisub_reader_open">雙語閱讀</string>
@@ -1048,7 +1048,7 @@ index a35b524..ba29af0 100644
      <string name="bisub_maimemo_token_title">墨墨開放 API Token</string>
      <string name="bisub_maimemo_token_summary">墨墨 App：我的 → 更多設定 → 實驗功能 → 開放 API</string>
      <string name="bisub_maimemo_token_set">已設定；單字同步到「BiPipe」雲詞本</string>
-@@ -1345,8 +1344,15 @@
+@@ -1365,8 +1364,15 @@
      <string name="bisub_maimemo_sync_done">已同步 %d 個單字到墨墨</string>
      <string name="bisub_maimemo_sync_partial">已同步 %1$d 個；%2$d 個墨墨詞庫未收錄</string>
      <string name="bisub_maimemo_sync_failed">同步失敗：%s</string>
@@ -1066,10 +1066,10 @@ index a35b524..ba29af0 100644
      <string name="bisub_word_book_uncached">首次開啟時載入釋義</string>
      <string name="bisub_word_book_remove_title">移除單字</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index fb952e0..5af0a47 100644
+index 32353b907..005c2e0e3 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1443,7 +1443,6 @@ Only add repositories you trust.</string>
+@@ -1461,7 +1461,6 @@ Only add repositories you trust.</string>
      <string name="bisub_word_book_summary">The words you saved while reading</string>
      <string name="bisub_word_book_title">Word book</string>
      <string name="bisub_reader_open">Read bilingually</string>
@@ -1077,7 +1077,7 @@ index fb952e0..5af0a47 100644
      <string name="bisub_maimemo_token_title">Maimemo open API token</string>
      <string name="bisub_maimemo_token_summary">Maimemo app: Me → More settings → Experimental features → Open API</string>
      <string name="bisub_maimemo_token_set">Token set; words sync into the \'BiPipe\' cloud notepad</string>
-@@ -1454,8 +1453,15 @@ Only add repositories you trust.</string>
+@@ -1472,8 +1471,15 @@ Only add repositories you trust.</string>
      <string name="bisub_maimemo_sync_done">Synced %d word(s) to Maimemo</string>
      <string name="bisub_maimemo_sync_partial">Synced %1$d word(s); %2$d unknown to the Maimemo dictionary</string>
      <string name="bisub_maimemo_sync_failed">Sync failed: %s</string>
@@ -1095,7 +1095,7 @@ index fb952e0..5af0a47 100644
      <string name="bisub_word_book_uncached">Definition loads on first open</string>
      <string name="bisub_word_book_remove_title">Remove word</string>
 diff --git a/app/src/main/res/xml/learning_center_settings.xml b/app/src/main/res/xml/learning_center_settings.xml
-index 317c334..0d84a69 100644
+index 317c3342e..0d84a69d6 100644
 --- a/app/src/main/res/xml/learning_center_settings.xml
 +++ b/app/src/main/res/xml/learning_center_settings.xml
 @@ -18,17 +18,4 @@
@@ -1117,3 +1117,6 @@ index 317c334..0d84a69 100644
 -    </PreferenceCategory>
  </PreferenceScreen>
 \ No newline at end of file
+-- 
+2.47.3
+

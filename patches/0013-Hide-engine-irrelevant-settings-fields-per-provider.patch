@@ -1,7 +1,7 @@
-From 0f6adde5d2907b21c064c1585cfe8011738ee924 Mon Sep 17 00:00:00 2001
+From 8064501039d542310829bda8386888b7a56bf102 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 18:52:53 +0800
-Subject: [PATCH 13/61] Hide engine-irrelevant settings fields per provider
+Subject: [PATCH 13/76] Hide engine-irrelevant settings fields per provider
 
 Google and Microsoft need nothing, DeepL needs only its API key and
 LibreTranslate its server address (plus an optional key), so the base
@@ -13,7 +13,7 @@ summaries.
  1 file changed, 14 insertions(+), 6 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 064e309..3b3f772 100644
+index 064e3097d..3b3f7721d 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -279,20 +279,28 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
@@ -51,3 +51,6 @@ index 064e309..3b3f772 100644
          apiKeyPref.setText(active == null ? null : active.apiKey);
          apiKeyPref.setSummary(active != null && !isBlank(active.apiKey)
                  ? getString(R.string.bisub_api_key_set)
+-- 
+2.47.3
+

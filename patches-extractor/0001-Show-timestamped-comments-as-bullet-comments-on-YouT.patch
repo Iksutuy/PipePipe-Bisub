@@ -1,7 +1,7 @@
-From 696a5ddfd9952570b98c2abc92ecc7c2fe22ab32 Mon Sep 17 00:00:00 2001
+From cd833b2a8512e473ff2746f9d624b78f3e008fca Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 12:57:51 +0800
-Subject: [PATCH 3/4] Show timestamped comments as bullet comments on YouTube
+Subject: [PATCH 1/4] Show timestamped comments as bullet comments on YouTube
 
 The YouTube bullet comments only ever worked for streams with a live
 chat or a chat replay: every regular video was reported as disabled
@@ -21,7 +21,7 @@ with a chat replay keep the original behaviour.
  1 file changed, 119 insertions(+), 8 deletions(-)
 
 diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
-index 9a439fd..8b52560 100644
+index 9a439fd7..8b525605 100644
 --- a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
 +++ b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
 @@ -11,9 +11,12 @@ import com.grack.nanojson.JsonWriter;
@@ -207,3 +207,6 @@ index 9a439fd..8b52560 100644
      }
  
      @Override
+-- 
+2.47.3
+

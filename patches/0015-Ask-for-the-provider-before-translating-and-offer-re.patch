@@ -1,7 +1,7 @@
-From 7e747031689c353d7406da88fb1fb43401f5fea5 Mon Sep 17 00:00:00 2001
+From 01af9418739a0814a3def1546461a225b1c175d8 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 19:11:20 +0800
-Subject: [PATCH 15/61] Ask for the provider before translating and offer
+Subject: [PATCH 15/76] Ask for the provider before translating and offer
  re-translation
 
 Tapping the Bilingual control used to start translating immediately
@@ -24,15 +24,136 @@ not require a detour through the settings.
   startTranslationWithProfile on top of a cfg-explicit
   resolveCacheTarget overload
 ---
- .../schabi/newpipe/bisub/BisubManager.java    | 76 ++++++++++++++++++-
- .../org/schabi/newpipe/bisub/BisubPrefs.java  | 35 ++++++---
- .../newpipe/fragments/detail/DetailActions.kt | 73 +++++++++++++++++-
+ .../newpipe/bisub/BisubDetailController.java  | 81 ++++++++++++++++++-
+ .../schabi/newpipe/bisub/BisubManager.java    | 76 ++++++++++++++++-
+ .../org/schabi/newpipe/bisub/BisubPrefs.java  | 35 +++++---
  app/src/main/res/values-zh-rCN/strings.xml    |  8 ++
  app/src/main/res/values/strings.xml           |  8 ++
- 5 files changed, 188 insertions(+), 12 deletions(-)
+ 5 files changed, 196 insertions(+), 12 deletions(-)
 
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+index 46b64e118..94821b029 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+@@ -7,10 +7,13 @@ import android.widget.Toast;
+ 
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
++import androidx.appcompat.app.AlertDialog;
+ 
+ import org.schabi.newpipe.R;
+ import org.schabi.newpipe.extractor.stream.StreamInfo;
+ 
++import java.util.List;
++
+ /**
+  * Binds the detail page's bilingual button to {@link BisubManager}.
+  *
+@@ -20,6 +23,8 @@ import org.schabi.newpipe.extractor.stream.StreamInfo;
+  */
+ public final class BisubDetailController {
+ 
++    @NonNull
++    private final Context context;
+     @NonNull
+     private final Context appContext;
+     @NonNull
+@@ -89,12 +94,12 @@ public final class BisubDetailController {
+ 
+     public BisubDetailController(@NonNull final Context context,
+                                  @NonNull final TextView button) {
++        this.context = context;
+         this.appContext = context.getApplicationContext();
+         this.button = button;
+         button.setOnClickListener(view -> {
+             if (currentInfo != null && alive) {
+-                BisubManager.getInstance(appContext)
+-                        .startTranslation(currentInfo, buttonListener);
++                showProfileDialog();
+             }
+         });
+     }
+@@ -107,6 +112,78 @@ public final class BisubDetailController {
+         }
+     }
+ 
++    // BISUB-BEGIN: provider picker for the "Bilingual" detail control.
++    // The single-choice list marks profiles that already cached this
++    // video; picking one activates it and starts the translation, while
++    // cached ones ask first whether to re-translate and replace.
++    private void showProfileDialog() {
++        final StreamInfo info = currentInfo;
++        if (info == null || !alive) {
++            return;
++        }
++        final List<BisubPrefs.ProviderProfile> profiles = BisubPrefs.loadProfiles(context);
++        if (profiles.isEmpty()) {
++            new AlertDialog.Builder(context)
++                    .setTitle(R.string.bisub_picker_title)
++                    .setMessage(R.string.bisub_picker_empty)
++                    .setPositiveButton(android.R.string.ok, null)
++                    .show();
++            return;
++        }
++        final BisubManager manager = BisubManager.getInstance(context);
++        final String activeId = BisubPrefs.getActiveProfileId(context);
++        final CharSequence[] labels = new CharSequence[profiles.size()];
++        final boolean[] cached = new boolean[profiles.size()];
++        int checked = 0;
++        for (int i = 0; i < profiles.size(); i++) {
++            final BisubPrefs.ProviderProfile profile = profiles.get(i);
++            if (profile.id.equals(activeId)) {
++                checked = i;
++            }
++            final boolean usable = BisubPrefs.configOf(context, profile).isUsable();
++            cached[i] = usable && manager.isTranslationCached(info, profile);
++            labels[i] = profile.name
++                    + (cached[i] ? context.getString(R.string.bisub_picker_cached_suffix) : "")
++                    + (!usable ? context.getString(R.string.bisub_picker_incomplete_suffix) : "");
++        }
++        new AlertDialog.Builder(context)
++                .setTitle(R.string.bisub_picker_title)
++                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
++                    dialog.dismiss();
++                    final BisubPrefs.ProviderProfile profile = profiles.get(which);
++                    if (!BisubPrefs.configOf(context, profile).isUsable()) {
++                        Toast.makeText(context, R.string.bisub_picker_incomplete_toast,
++                                Toast.LENGTH_SHORT).show();
++                        return;
++                    }
++                    if (cached[which]) {
++                        confirmRetranslate(info, profile);
++                    } else {
++                        manager.startTranslationWithProfile(info, buttonListener, profile);
++                    }
++                })
++                .setNegativeButton(android.R.string.cancel, null)
++                .show();
++    }
++
++    private void confirmRetranslate(@NonNull final StreamInfo info,
++                                    @NonNull final BisubPrefs.ProviderProfile profile) {
++        if (!alive) {
++            return;
++        }
++        final BisubManager manager = BisubManager.getInstance(context);
++        new AlertDialog.Builder(context)
++                .setTitle(R.string.bisub_retranslate_title)
++                .setMessage(context.getString(R.string.bisub_retranslate_message, profile.name))
++                .setPositiveButton(R.string.bisub_retranslate_confirm, (dialog, which) -> {
++                    manager.deleteTranslationCache(info, profile);
++                    manager.startTranslationWithProfile(info, buttonListener, profile);
++                })
++                .setNegativeButton(android.R.string.cancel, null)
++                .show();
++    }
++    // BISUB-END
++
+     /** Stops receiving callbacks once the view is destroyed. */
+     public void release() {
+         alive = false;
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 8cfe948..ba12c60 100644
+index 8cfe948f9..ba12c604a 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -273,7 +273,21 @@ public final class BisubManager {
@@ -126,7 +247,7 @@ index 8cfe948..ba12c60 100644
       * Removes a listener from every translation it is attached to. Callers
       * must invoke this when their view hierarchy goes away, because the
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index b1162bb..75981b1 100644
+index b1162bb87..75981b1c6 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -329,22 +329,39 @@ public final class BisubPrefs {
@@ -178,116 +299,11 @@ index b1162bb..75981b1 100644
                          Config.BATCH_SIZE_MAX, Config.BATCH_SIZE_DEFAULT));
      }
  
-diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-index c74d1fa..6eb7297 100644
---- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-+++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-@@ -4,6 +4,7 @@ import android.content.Intent
- import android.util.Log
- import android.view.View
- import android.widget.Toast
-+import androidx.appcompat.app.AlertDialog
- import androidx.appcompat.app.AppCompatActivity
- import androidx.core.content.ContextCompat
- import androidx.fragment.app.Fragment
-@@ -12,6 +13,7 @@ import io.reactivex.rxjava3.disposables.CompositeDisposable
- import org.schabi.newpipe.MainActivity
- import org.schabi.newpipe.R
- import org.schabi.newpipe.bisub.BisubManager
-+import org.schabi.newpipe.bisub.BisubPrefs
- import org.schabi.newpipe.database.stream.model.StreamEntity
- import org.schabi.newpipe.databinding.FragmentVideoDetailBinding
- import org.schabi.newpipe.download.DownloadDialog
-@@ -190,8 +192,8 @@ class DetailActions(
-         }
-         // BISUB-BEGIN: manually trigger the bilingual subtitle translation
-         content.detailControlsBisub.setOnClickListener {
--            host.currentInfo?.let {
--                BisubManager.getInstance(context).startTranslation(it, bisubButtonListener)
-+            if (host.currentInfo != null) {
-+                showBisubProfileDialog()
-             }
-         }
-         // BISUB-END
-@@ -239,6 +241,73 @@ class DetailActions(
-         }
-         BisubManager.getInstance(appContext).attachButton(info, bisubButtonListener)
-     }
-+
-+    // BISUB-BEGIN: provider picker for the "Bilingual" detail control.
-+    // The single-choice list marks profiles that already cached this
-+    // video; picking one activates it and starts the translation, while
-+    // cached ones ask first whether to re-translate and replace.
-+    private fun showBisubProfileDialog() {
-+        val context = fragment.context ?: return
-+        val info = host.currentInfo ?: return
-+        val profiles = BisubPrefs.loadProfiles(context)
-+        if (profiles.isEmpty()) {
-+            AlertDialog.Builder(context)
-+                .setTitle(R.string.bisub_picker_title)
-+                .setMessage(R.string.bisub_picker_empty)
-+                .setPositiveButton(android.R.string.ok, null)
-+                .show()
-+            return
-+        }
-+        val manager = BisubManager.getInstance(context)
-+        val activeId = BisubPrefs.getActiveProfileId(context)
-+        val labels = Array<CharSequence>(profiles.size) { "" }
-+        val cached = BooleanArray(profiles.size)
-+        var checked = 0
-+        for (i in profiles.indices) {
-+            val profile = profiles[i]
-+            if (profile.id == activeId) {
-+                checked = i
-+            }
-+            val usable = BisubPrefs.configOf(context, profile).isUsable
-+            cached[i] = usable && manager.isTranslationCached(info, profile)
-+            labels[i] = profile.name +
-+                (if (cached[i]) fragment.getString(R.string.bisub_picker_cached_suffix) else "") +
-+                (if (!usable) fragment.getString(R.string.bisub_picker_incomplete_suffix) else "")
-+        }
-+        AlertDialog.Builder(context)
-+            .setTitle(R.string.bisub_picker_title)
-+            .setSingleChoiceItems(labels, checked) { dialog, which ->
-+                dialog.dismiss()
-+                val profile = profiles[which]
-+                if (!BisubPrefs.configOf(context, profile).isUsable) {
-+                    Toast.makeText(context, R.string.bisub_picker_incomplete_toast,
-+                        Toast.LENGTH_SHORT).show()
-+                    return@setSingleChoiceItems
-+                }
-+                if (cached[which]) {
-+                    confirmBisubRetranslate(profile)
-+                } else {
-+                    manager.startTranslationWithProfile(info, bisubButtonListener, profile)
-+                }
-+            }
-+            .setNegativeButton(android.R.string.cancel, null)
-+            .show()
-+    }
-+
-+    private fun confirmBisubRetranslate(profile: BisubPrefs.ProviderProfile) {
-+        val context = fragment.context ?: return
-+        val info = host.currentInfo ?: return
-+        val manager = BisubManager.getInstance(context)
-+        AlertDialog.Builder(context)
-+            .setTitle(R.string.bisub_retranslate_title)
-+            .setMessage(fragment.getString(R.string.bisub_retranslate_message, profile.name))
-+            .setPositiveButton(R.string.bisub_retranslate_confirm) { _, _ ->
-+                manager.deleteTranslationCache(info, profile)
-+                manager.startTranslationWithProfile(info, bisubButtonListener, profile)
-+            }
-+            .setNegativeButton(android.R.string.cancel, null)
-+            .show()
-+    }
-     // BISUB-END
- 
-     /** Long clicks only do something once the stream is loaded. */
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 0e4d071..34d824e 100644
+index 5475175ba..6d117e5e6 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1375,6 +1375,14 @@
+@@ -1396,6 +1396,14 @@
      <string name="bisub_toast_ready">双语字幕已生成（%1$d/%2$d 句）。重新打开视频，在字幕菜单选择“%3$s”</string>
      <string name="bisub_button_idle">双语</string>
      <string name="bisub_button_progress">%1$d%%</string>
@@ -303,10 +319,10 @@ index 0e4d071..34d824e 100644
      <string name="bisub_button_failed">重试</string>
      <string name="bisub_button_desc">使用翻译模型生成双语字幕</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index d7ce8a1..e0ad8a5 100644
+index e98c2dfc2..3205d2145 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1388,6 +1388,14 @@ Only add repositories you trust.</string>
+@@ -1406,6 +1406,14 @@ Only add repositories you trust.</string>
      <string name="bisub_toast_ready">Bilingual subtitles ready (%1$d of %2$d lines). Reopen the video and pick “%3$s” in the subtitle menu.</string>
      <string name="bisub_button_idle">Bilingual</string>
      <string name="bisub_button_progress">%1$d%%</string>
@@ -321,3 +337,6 @@ index d7ce8a1..e0ad8a5 100644
      <string name="bisub_button_done">Done</string>
      <string name="bisub_button_failed">Retry</string>
      <string name="bisub_button_desc">Generate bilingual subtitles with a translation model</string>
+-- 
+2.47.3
+

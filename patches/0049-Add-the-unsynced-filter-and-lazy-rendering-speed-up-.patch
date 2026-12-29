@@ -1,7 +1,7 @@
-From 4ac4db194c0db4fc6f0690b9606cfc1efe6934da Mon Sep 17 00:00:00 2001
+From 2c3ac60400f80dec8bcd3e60ebc7458d61945776 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 17:15:09 +0800
-Subject: [PATCH 49/61] Add the unsynced filter and lazy rendering, speed up
+Subject: [PATCH 49/76] Add the unsynced filter and lazy rendering, speed up
  backups, drop the Debug suffix
 
 The word book's top bar gained an "Unsynced" checkbox: with it on,
@@ -33,7 +33,7 @@ was a leftover of the NewPipe upstream convention.
  7 files changed, 136 insertions(+), 31 deletions(-)
 
 diff --git a/app/build.gradle b/app/build.gradle
-index bb8b66c..0504b24 100644
+index 12ded6869..df46a6f2f 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -66,7 +66,7 @@ android {
@@ -46,7 +46,7 @@ index bb8b66c..0504b24 100644
                  applicationIdSuffix ".debug." + normalizedWorkingBranch
                  resValue "string", "app_name", "BiPipe " + workingBranch
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
-index d7cac7c..9df2df9 100644
+index d7cac7c68..9df2df99e 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 +++ b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 @@ -18,6 +18,7 @@ import java.io.InputStream
@@ -71,7 +71,7 @@ index d7cac7c..9df2df9 100644
  
                  try {
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
-index 9875515..1ce2622 100644
+index 98755158b..1ce2622ab 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
 @@ -67,6 +67,7 @@ public final class WordBookFragment extends Fragment {
@@ -319,7 +319,7 @@ index 9875515..1ce2622 100644
                  return true;
              });
 diff --git a/app/src/main/res/layout/fragment_word_book.xml b/app/src/main/res/layout/fragment_word_book.xml
-index 0971811..67e3409 100644
+index 0971811d1..67e3409fa 100644
 --- a/app/src/main/res/layout/fragment_word_book.xml
 +++ b/app/src/main/res/layout/fragment_word_book.xml
 @@ -5,7 +5,8 @@
@@ -360,10 +360,10 @@ index 0971811..67e3409 100644
              android:id="@+id/word_book_sync_button"
              style="@style/Base.Widget.AppCompat.Button.Borderless"
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 09a788e..50a7523 100644
+index 51670e5cd..a3f082e53 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1447,6 +1447,8 @@
+@@ -1468,6 +1468,8 @@
      <string name="bisub_word_book_sync_selected">同步</string>
      <string name="bisub_word_book_selection_done">完成</string>
      <string name="bisub_word_book_selection_count">已选 %d 个（长按单词进入多选）</string>
@@ -373,10 +373,10 @@ index 09a788e..50a7523 100644
      <string name="bisub_word_book_empty">生词本还是空的。\n点字幕上或阅读页里的单词，查释义后加入生词本</string>
      <string name="bisub_word_book_uncached">首次打开时加载释义</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index ba29af0..5f03447 100644
+index 6436b6745..dde0fcf15 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -1352,6 +1352,8 @@
+@@ -1372,6 +1372,8 @@
      <string name="bisub_word_book_sync_selected">同步</string>
      <string name="bisub_word_book_selection_done">完成</string>
      <string name="bisub_word_book_selection_count">已選 %d 個（長按單字進入多選）</string>
@@ -386,10 +386,10 @@ index ba29af0..5f03447 100644
      <string name="bisub_word_book_empty">生詞本還是空的。\n點字幕上或閱讀頁裡的單字，查釋義後加入生詞本</string>
      <string name="bisub_word_book_uncached">首次開啟時載入釋義</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 5af0a47..d9f9c01 100644
+index 005c2e0e3..d9f906ee2 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1461,6 +1461,8 @@ Only add repositories you trust.</string>
+@@ -1479,6 +1479,8 @@ Only add repositories you trust.</string>
      <string name="bisub_word_book_sync_selected">Sync</string>
      <string name="bisub_word_book_selection_done">Done</string>
      <string name="bisub_word_book_selection_count">%d selected (long-press a word to select)</string>
@@ -398,3 +398,6 @@ index 5af0a47..d9f9c01 100644
      <string name="bisub_word_book_delete_selected_confirm">Remove the %d selected word(s) from the word book?</string>
      <string name="bisub_word_book_empty">The word book is empty.\nTap a word on a subtitle or in the reader to look it up and save it</string>
      <string name="bisub_word_book_uncached">Definition loads on first open</string>
+-- 
+2.47.3
+

@@ -1,7 +1,7 @@
-From 962d72d21ab9dcd2b0008515c3869452b79373d6 Mon Sep 17 00:00:00 2001
+From 101dd57fb62014d9ee4c0e8dffd4de91406b2a60 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 12:08:52 +0800
-Subject: [PATCH 31/61] Fix WebDAV backup listing and add a backup confirmation
+Subject: [PATCH 31/76] Fix WebDAV backup listing and add a backup confirmation
 
 Uploading backups to WebDAV servers like NutStore worked, but the
 restore listing always came back empty. The multistatus parser
@@ -26,7 +26,7 @@ list.
  6 files changed, 59 insertions(+), 4 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/S3Backend.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/S3Backend.java
-index ddb64ff..e439ddb 100644
+index ddb64ff45..e439ddb76 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/backup/S3Backend.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/S3Backend.java
 @@ -1,6 +1,7 @@
@@ -81,7 +81,7 @@ index ddb64ff..e439ddb 100644
          try {
              final SimpleDateFormat format =
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/WebDavBackend.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/WebDavBackend.java
-index abd55ba..9eff6f8 100644
+index abd55ba90..9eff6f8b2 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/backup/WebDavBackend.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/WebDavBackend.java
 @@ -1,6 +1,7 @@
@@ -137,7 +137,7 @@ index abd55ba..9eff6f8 100644
          final String decoded;
          try {
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java b/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java
-index c2c0656..59841e8 100644
+index c2c065651..59841e811 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java
 @@ -200,6 +200,19 @@ public final class CloudBackupFragment extends BasePreferenceFragment {
@@ -161,10 +161,10 @@ index c2c0656..59841e8 100644
          final Context context = requireContext();
          disposables.add(Completable.fromAction(() ->
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 3c3bf7b..ee83c53 100644
+index f4ff501d7..e46ac3fbc 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1444,6 +1444,7 @@
+@@ -1465,6 +1465,7 @@
      <string name="bisub_cloud_backup_test_title">测试连接</string>
      <string name="bisub_cloud_backup_test_summary">检查服务器与凭据</string>
      <string name="bisub_cloud_backup_now_title">立即备份</string>
@@ -173,10 +173,10 @@ index 3c3bf7b..ee83c53 100644
      <string name="bisub_cloud_backup_last_backup">上次备份：%s</string>
      <string name="bisub_cloud_backup_restore_title">从云端恢复</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index f911c40..d39fde6 100644
+index 3e5e5ff3f..3c1e0d6f1 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -1277,6 +1277,7 @@
+@@ -1297,6 +1297,7 @@
      <string name="bisub_cloud_backup_test_title">測試連線</string>
      <string name="bisub_cloud_backup_test_summary">檢查伺服器與憑證</string>
      <string name="bisub_cloud_backup_now_title">立即備份</string>
@@ -185,10 +185,10 @@ index f911c40..d39fde6 100644
      <string name="bisub_cloud_backup_last_backup">上次備份：%s</string>
      <string name="bisub_cloud_backup_restore_title">從雲端還原</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 075674a..687a153 100644
+index 6a0f9a125..c097c1cbd 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1457,6 +1457,7 @@ Only add repositories you trust.</string>
+@@ -1475,6 +1475,7 @@ Only add repositories you trust.</string>
      <string name="bisub_cloud_backup_test_title">Test connection</string>
      <string name="bisub_cloud_backup_test_summary">Check the server and the credentials</string>
      <string name="bisub_cloud_backup_now_title">Back up now</string>
@@ -196,3 +196,6 @@ index 075674a..687a153 100644
      <string name="bisub_cloud_backup_never">Never backed up</string>
      <string name="bisub_cloud_backup_last_backup">Last backup: %s</string>
      <string name="bisub_cloud_backup_restore_title">Restore from cloud</string>
+-- 
+2.47.3
+

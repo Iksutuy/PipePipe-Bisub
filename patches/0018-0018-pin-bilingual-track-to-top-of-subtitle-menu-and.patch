@@ -1,7 +1,7 @@
-From b82888b88ecd68aa4e60b92a571499e6fbdfcc4e Mon Sep 17 00:00:00 2001
+From ccd1ab72ece284721adda34881a44f8038598c20 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 20:17:25 +0800
-Subject: [PATCH 18/61] 0018: pin bilingual track to top of subtitle menu and
+Subject: [PATCH 18/76] 0018: pin bilingual track to top of subtitle menu and
  auto-apply after translation
 
 - VideoPlaybackResolver: insert the cached bilingual source at the front
@@ -16,37 +16,89 @@ Subject: [PATCH 18/61] 0018: pin bilingual track to top of subtitle menu and
   showing this very video, call the new refresh method so the bilingual
   track appears and is applied without leaving and re-entering
 ---
- .../newpipe/fragments/detail/DetailActions.kt | 12 +++++++
+ .../newpipe/bisub/BisubDetailController.java  | 26 +++++++++++++-
+ .../fragments/detail/VideoDetailFragment.java |  3 +-
  .../org/schabi/newpipe/player/Player.java     | 34 +++++++++++++++++++
  .../resolver/VideoPlaybackResolver.java       | 16 ++++++---
- 3 files changed, 57 insertions(+), 5 deletions(-)
+ 4 files changed, 72 insertions(+), 7 deletions(-)
 
-diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-index 6eb7297..91657ac 100644
---- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-+++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
-@@ -112,7 +112,19 @@ class DetailActions(
-             if (!success) {
-                 Toast.makeText(appContext, R.string.bisub_toast_failed,
-                     Toast.LENGTH_SHORT).show()
-+                return
-+            }
-+            // BISUB-BEGIN: the translation finished while the player is
-+            // showing this very video, so rebuild the sources in place
-+            // and apply the bilingual track right away instead of
-+            // asking the user to leave and re-enter the video.
-+            val currentInfo = host.currentInfo
-+            val player = host.player
-+            if (player != null && currentInfo != null &&
-+                player.currentStreamInfo.map { currentInfo.url == it.url }.orElse(false)) {
-+                player.refreshSourcesAndSelectBilingualTrack()
-             }
-+            // BISUB-END
-         }
-     }
-     // BISUB-END
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+index 94821b029..213c8b8e6 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+@@ -11,8 +11,10 @@ import androidx.appcompat.app.AlertDialog;
+ 
+ import org.schabi.newpipe.R;
+ import org.schabi.newpipe.extractor.stream.StreamInfo;
++import org.schabi.newpipe.player.Player;
+ 
+ import java.util.List;
++import java.util.function.Supplier;
+ 
+ /**
+  * Binds the detail page's bilingual button to {@link BisubManager}.
+@@ -29,6 +31,10 @@ public final class BisubDetailController {
+     private final Context appContext;
+     @NonNull
+     private final TextView button;
++    @NonNull
++    private final Supplier<Player> playerSupplier;
++    @NonNull
++    private final Supplier<StreamInfo> currentInfoSupplier;
+     @Nullable
+     private StreamInfo currentInfo;
+     private boolean alive = true;
+@@ -88,15 +94,33 @@ public final class BisubDetailController {
+                     if (!success) {
+                         Toast.makeText(appContext, R.string.bisub_toast_failed,
+                                 Toast.LENGTH_SHORT).show();
++                        return;
++                    }
++                    // BISUB-BEGIN: the translation finished while the player is
++                    // showing this very video, so rebuild the sources in place
++                    // and apply the bilingual track right away instead of
++                    // asking the user to leave and re-enter the video.
++                    final Player player = playerSupplier.get();
++                    final StreamInfo info = currentInfoSupplier.get();
++                    if (player != null && info != null
++                            && player.getCurrentStreamInfo()
++                            .map(it -> info.getUrl().equals(it.getUrl()))
++                            .orElse(false)) {
++                        player.refreshSourcesAndSelectBilingualTrack();
+                     }
++                    // BISUB-END
+                 }
+             };
+ 
+     public BisubDetailController(@NonNull final Context context,
+-                                 @NonNull final TextView button) {
++                                 @NonNull final TextView button,
++                                 @NonNull final Supplier<Player> playerSupplier,
++                                 @NonNull final Supplier<StreamInfo> currentInfoSupplier) {
+         this.context = context;
+         this.appContext = context.getApplicationContext();
+         this.button = button;
++        this.playerSupplier = playerSupplier;
++        this.currentInfoSupplier = currentInfoSupplier;
+         button.setOnClickListener(view -> {
+             if (currentInfo != null && alive) {
+                 showProfileDialog();
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+index 9b75f17ef..061648e20 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+@@ -758,7 +758,8 @@ public final class VideoDetailFragment
+         binding.detailThumbnailRootLayout.requestFocus();
+ 
+         bisubController = new BisubDetailController(
+-                requireContext(), binding.detailControlsBisub);
++                requireContext(), binding.detailControlsBisub,
++                () -> player, () -> currentInfo);
+ 
+         binding.detailControlsCastPipepipe.setVisibility(
+                 DeviceUtils.isTv(requireContext()) ? View.GONE : View.VISIBLE);
 diff --git a/app/src/main/java/org/schabi/newpipe/player/Player.java b/app/src/main/java/org/schabi/newpipe/player/Player.java
-index 1765200..ae36b78 100644
+index 6774ca30d..f1248c968 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/Player.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/Player.java
 @@ -45,6 +45,7 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -98,43 +150,46 @@ index 1765200..ae36b78 100644
       * Whether the source of a live stream was released because it is not actually playing.
       *
 diff --git a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-index a56fbb1..4e164e4 100644
+index d04f1e9df..6758238f1 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-@@ -219,6 +219,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
+@@ -131,6 +131,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
          // Create subtitle sources
          final List<SubtitlesStream> subtitlesStreams = info.getSubtitles();
          if (subtitlesStreams != null) {
-+            // BISUB-BEGIN: remember where the subtitle tracks start, so the
-+            // bilingual track can be inserted at the front of the subtitle
-+            // section instead of being appended behind every language.
++            // BISUB-BEGIN: remember where the subtitle section starts, so the
++            // bilingual track can be inserted at its front instead of being
++            // appended behind every language.
 +            final int firstSubtitleIndex = mediaSources.size();
 +            // BISUB-END
              // Torrent and non URL subtitles are not supported by ExoPlayer
              final List<SubtitlesStream> nonTorrentAndUrlStreams = removeTorrentStreams(
                      subtitlesStreams);
-@@ -254,10 +259,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
-                     mediaSources.add(textSource);
-                 }
+@@ -168,10 +173,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
              }
--            // BISUB-BEGIN: append the cached bilingual subtitle as an extra
--            // track once its translation is complete, so the user can pick
--            // "Bilingual" in the player's subtitle selection. This only
--            // reads the cache and never starts or waits for a translation.
-+            // BISUB-BEGIN: insert the cached bilingual subtitle at the front
-+            // of the subtitle section (not behind all other languages), so it
-+            // is always the first entry under "Off" in the player's subtitle
-+            // selection menu. This only reads the cache and never starts or
-+            // waits for a translation.
-             final Uri bilingualUri = BisubManager.getInstance(context)
-                     .getCompletedBilingualSubtitle(info);
-             if (bilingualUri != null) {
-@@ -270,7 +276,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
-                 final MediaSource bilingualSource =
-                         dataSource.singleSampleFactory(Collections.emptyMap(), true)
-                                 .createMediaSource(bilingualMediaItem, TIME_UNSET);
--                mediaSources.add(bilingualSource);
-+                mediaSources.add(firstSubtitleIndex, bilingualSource);
-             }
-             // BISUB-END
          }
+ 
+-        // BISUB-BEGIN: append the cached bilingual subtitle as an extra track
+-        // once its translation is complete, so the user can pick "Bilingual"
+-        // in the player's subtitle selection. This only reads the cache and
+-        // never starts or waits for a translation.
++        // BISUB-BEGIN: insert the cached bilingual subtitle at the front of
++        // the subtitle section (not behind all other languages), so it is
++        // always the first entry under "Off" in the player's subtitle
++        // selection menu. This only reads the cache and never starts or
++        // waits for a translation.
+         final Uri bilingualUri = BisubManager.getInstance(context)
+                 .getCompletedBilingualSubtitle(info);
+         if (bilingualUri != null) {
+@@ -184,7 +190,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
+             final MediaSource bilingualSource =
+                     dataSource.singleSampleFactory(Collections.emptyMap(), true)
+                             .createMediaSource(bilingualMediaItem, TIME_UNSET);
+-            mediaSources.add(bilingualSource);
++            mediaSources.add(firstSubtitleIndex, bilingualSource);
+         }
+         // BISUB-END
+ 
+-- 
+2.47.3
+

@@ -1,8 +1,8 @@
-From 94ae604b223cb9a1c3ad80af09a28db198a9568a Mon Sep 17 00:00:00 2001
+From 385a1521ab1d2ba90f70db0042fda7a2be4bd555 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 05:02:03 +0000
-Subject: [PATCH] 0071: Fall back between LLM and free text translation with a
- preference
+Subject: [PATCH 70/76] 0071: Fall back between LLM and free text translation
+ with a preference
 
 ---
  .../org/schabi/newpipe/bisub/BisubPrefs.java  |  50 ++++++
@@ -14,7 +14,7 @@ Subject: [PATCH] 0071: Fall back between LLM and free text translation with a
  6 files changed, 204 insertions(+), 21 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index 36c784a..f7e1de0 100644
+index 36c784ab7..f7e1de073 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -477,6 +477,56 @@ public final class BisubPrefs {
@@ -75,7 +75,7 @@ index 36c784a..f7e1de0 100644
       * Loads every saved provider profile, migrating the legacy
       * single-provider settings the first time this runs.
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
-index 750a499..9bf1fe8 100644
+index 750a49905..9bf1fe8f7 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
 @@ -5,6 +5,7 @@ import android.os.Handler;
@@ -258,10 +258,10 @@ index 750a499..9bf1fe8 100644
                          Thread.sleep(RETRY_DELAY_MS * attempt);
                      } catch (final InterruptedException interrupted) {
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 6259d1b..d38ac1d 100644
+index 620f7b4a1..0446ac301 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1356,6 +1356,12 @@
+@@ -1377,6 +1377,12 @@
      <string name="bisub_description_translate_desc">翻译简介</string>
      <string name="bisub_comment_translate_action">翻译成中文</string>
      <string name="bisub_comment_translate_desc">把这条评论翻译成中文</string>
@@ -275,10 +275,10 @@ index 6259d1b..d38ac1d 100644
      <string name="bisub_source_lang_summary">要翻译的字幕轨语言代码，如 en 或 ru。留空（或填 auto）会优先匹配视频音轨语言，匹配不到再用第一条可用字幕轨</string>
      <string name="bisub_concurrency_title">并发请求数</string>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index b296fae..f80f751 100644
+index d496aae5d..816d57f77 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1929,6 +1929,7 @@
+@@ -1917,6 +1917,7 @@
      <string name="bisub_model_key">bisub_model</string>
      <string name="bisub_target_lang_key">bisub_target_lang</string>
      <string name="bisub_source_lang_key">bisub_source_lang</string>
@@ -286,7 +286,7 @@ index b296fae..f80f751 100644
      <string name="bisub_concurrency_key">bisub_concurrency</string>
      <string name="bisub_batch_size_key">bisub_batch_size</string>
      <string name="bisub_test_connection_key">bisub_test_connection</string>
-@@ -2052,6 +2053,14 @@
+@@ -2040,6 +2041,14 @@
          <item>baidu</item>
          <item>niutrans</item>
      </string-array>
@@ -302,10 +302,10 @@ index b296fae..f80f751 100644
          <item>@string/bisub_provider_custom</item>
          <item>@string/bisub_provider_openai</item>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index f61ce39..5671ae8 100644
+index eb64ccb62..894da0c1f 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1368,6 +1368,12 @@ Only add repositories you trust.</string>
+@@ -1386,6 +1386,12 @@ Only add repositories you trust.</string>
      <string name="bisub_description_translate_desc">Translate description</string>
      <string name="bisub_comment_translate_action">Translate to Chinese</string>
      <string name="bisub_comment_translate_desc">Translate this comment to Chinese</string>
@@ -319,7 +319,7 @@ index f61ce39..5671ae8 100644
      <string name="bisub_source_lang_summary">Language code to translate, e.g. en or ru. Leave empty (or enter auto) to match the video audio language first, then fall back to the first available track</string>
      <string name="bisub_concurrency_title">Parallel requests</string>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index 95ccfeb..5604caf 100644
+index 95ccfeb3d..5604caf54 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -65,13 +65,23 @@
