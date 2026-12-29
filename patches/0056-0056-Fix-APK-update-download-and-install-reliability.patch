@@ -1,7 +1,7 @@
 From d860faa0e0f859854689e325d07be62f8fbb8710 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 12:49:27 +0800
-Subject: [PATCH 56/76] 0056: Fix APK update download and install reliability
+Subject: [PATCH 56/81] 0056: Fix APK update download and install reliability
 
 - Switch APK storage from cacheDir to externalFilesDir (more persistent,
   not cleared by OS, more reliable with FileProvider)

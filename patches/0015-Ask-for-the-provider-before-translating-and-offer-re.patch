@@ -1,7 +1,7 @@
 From 01af9418739a0814a3def1546461a225b1c175d8 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 19:11:20 +0800
-Subject: [PATCH 15/76] Ask for the provider before translating and offer
+Subject: [PATCH 15/81] Ask for the provider before translating and offer
  re-translation
 
 Tapping the Bilingual control used to start translating immediately

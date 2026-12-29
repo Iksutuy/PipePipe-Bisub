@@ -1,0 +1,697 @@
+From b3d84d5f53b356be91363f9c73add2eeb2c275e8 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 11:39:04 +0000
+Subject: [PATCH 77/81] 0079: Add proofread/display-mode preferences and UI
+ state helpers
+
+---
+ app/build.gradle                              |   1 +
+ .../org/schabi/newpipe/bisub/BisubPrefs.java  |  48 +++-
+ .../schabi/newpipe/bisub/BisubUiState.java    | 266 ++++++++++++++++++
+ app/src/main/res/values-zh-rCN/strings.xml    |  31 +-
+ app/src/main/res/values/settings_keys.xml     |  10 +
+ app/src/main/res/values/strings.xml           |  31 +-
+ app/src/main/res/xml/bisub_settings.xml       |  18 ++
+ .../newpipe/bisub/BisubUiStateTest.java       | 157 +++++++++++
+ 8 files changed, 557 insertions(+), 5 deletions(-)
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java
+ create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java
+
+diff --git a/app/build.gradle b/app/build.gradle
+index 4af52f39f..758827f79 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -318,6 +318,7 @@ dependencies {
+ 
+ /** Instrumented integration tests **/
+     testImplementation 'junit:junit:4.13.2'
++    testImplementation 'org.json:json:20240303'
+     androidTestImplementation 'androidx.test:runner:1.7.0'
+     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+     androidTestImplementation 'junit:junit:4.13.2'
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
+index f7e1de073..4f3b3c5f1 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
+@@ -51,6 +51,8 @@ public final class BisubPrefs {
+         @Nullable public final String sourceLanguage;
+         public final int concurrency;
+         public final int batchSize;
++        /** Whether a completed translation is proofread before it is marked done. */
++        public final boolean autoProofread;
+ 
+         @SuppressWarnings("checkstyle:ParameterNumber")
+         private Config(final boolean enabled, @Nullable final String provider,
+@@ -58,7 +60,8 @@ public final class BisubPrefs {
+                        @Nullable final String apiKey,
+                        @Nullable final String model, @Nullable final String targetLanguage,
+                        @Nullable final String sourceLanguage,
+-                       final int concurrency, final int batchSize) {
++                       final int concurrency, final int batchSize,
++                       final boolean autoProofread) {
+             this.enabled = enabled;
+             this.provider = provider;
+             this.baseUrl = baseUrl;
+@@ -69,6 +72,7 @@ public final class BisubPrefs {
+             this.sourceLanguage = sourceLanguage;
+             this.concurrency = concurrency;
+             this.batchSize = batchSize;
++            this.autoProofread = autoProofread;
+         }
+ 
+         /**
+@@ -474,7 +478,45 @@ public final class BisubPrefs {
+                         Config.CONCURRENCY_MAX, Config.CONCURRENCY_DEFAULT),
+                 profile == null ? Config.BATCH_SIZE_DEFAULT
+                         : clampInt(profile.batchSize, Config.BATCH_SIZE_MIN,
+-                        Config.BATCH_SIZE_MAX, Config.BATCH_SIZE_DEFAULT));
++                        Config.BATCH_SIZE_MAX, Config.BATCH_SIZE_DEFAULT),
++                prefs.getBoolean(context.getString(R.string.bisub_auto_proofread_key), false));
++    }
++
++    /**
++     * @param context any context
++     * @return the persisted global subtitle display mode (never {@code null})
++     */
++    @NonNull
++    public static String getDisplayMode(@NonNull final Context context) {
++        final SharedPreferences prefs =
++                PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
++        return BisubUiState.normalizeDisplayMode(
++                prefs.getString(context.getString(R.string.bisub_display_mode_key), null));
++    }
++
++    /**
++     * Persists the global subtitle display mode. Unknown values fall back to
++     * bilingual.
++     *
++     * @param context any context
++     * @param mode    {@link BisubUiState#DISPLAY_MODE_BILINGUAL} or
++     *                {@link BisubUiState#DISPLAY_MODE_TRANSLATION_ONLY}
++     */
++    public static void setDisplayMode(@NonNull final Context context,
++                                      @Nullable final String mode) {
++        PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext())
++                .edit()
++                .putString(context.getString(R.string.bisub_display_mode_key),
++                        BisubUiState.normalizeDisplayMode(mode))
++                .apply();
++    }
++
++    /**
++     * @param context any context
++     * @return whether bisub subtitles should be rendered as translation only
++     */
++    public static boolean isTranslationOnly(@NonNull final Context context) {
++        return BisubUiState.DISPLAY_MODE_TRANSLATION_ONLY.equals(getDisplayMode(context));
+     }
+ 
+     /** Text translation tries the active LLM profile first, then free engines. */
+@@ -524,7 +566,7 @@ public final class BisubPrefs {
+         }
+         return new Config(true, provider, null, null, null, null,
+                 target.trim(), null,
+-                Config.CONCURRENCY_DEFAULT, Config.BATCH_SIZE_DEFAULT);
++                Config.CONCURRENCY_DEFAULT, Config.BATCH_SIZE_DEFAULT, false);
+     }
+ 
+     /**
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java
+new file mode 100644
+index 000000000..cc570c88f
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java
+@@ -0,0 +1,266 @@
++package org.schabi.newpipe.bisub;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++
++/**
++ * Android-free UI state and display-mode helpers for the bilingual subtitle
++ * controls.
++ *
++ * <p>Keeping these decisions in a plain Java class makes the button state
++ * machine, the option order and the display-mode normalization testable on
++ * the JVM without touching {@link BisubManager}'s Android static
++ * initialization.</p>
++ */
++public final class BisubUiState {
++
++    private BisubUiState() { }
++
++    /** Global subtitle display mode: original + translation. */
++    public static final String DISPLAY_MODE_BILINGUAL = "bilingual";
++    /** Global subtitle display mode: translation only. */
++    public static final String DISPLAY_MODE_TRANSLATION_ONLY = "translation_only";
++
++    /** Detail-page option order: translation only. */
++    public static final int OPTION_TRANSLATION_ONLY = 0;
++    /** Detail-page option order: bilingual. */
++    public static final int OPTION_BILINGUAL = 1;
++    /** Detail-page option order: full-text proofread. */
++    public static final int OPTION_PROOFREAD = 2;
++    /** Detail-page option order: re-translate. */
++    public static final int OPTION_RETRANSLATE = 3;
++    /** Number of detail-page options. */
++    public static final int OPTION_COUNT = 4;
++
++    /**
++     * @param mode stored display mode, may be {@code null} or unknown
++     * @return a valid display mode; unknown values fall back to bilingual
++     */
++    @NonNull
++    public static String normalizeDisplayMode(@Nullable final String mode) {
++        return DISPLAY_MODE_TRANSLATION_ONLY.equals(mode)
++                ? DISPLAY_MODE_TRANSLATION_ONLY : DISPLAY_MODE_BILINGUAL;
++    }
++
++    /** Visual state of the detail-page bilingual button. */
++    public enum ButtonState {
++        HIDDEN,
++        IDLE,
++        TRANSLATING,
++        PROOFREADING,
++        DONE_BILINGUAL,
++        DONE_TRANSLATION_ONLY,
++        FAILED
++    }
++
++    /**
++     * @param unavailable      the feature/profile/track is unusable
++     * @param hasTranslation   active profile already has a completed cache
++     * @param translating      a translation is in progress
++     * @param proofreading     a proofread is in progress (or auto-proofreading)
++     * @param failed           the last translation attempt failed
++     * @param translationOnly  the global display mode is translation-only
++     * @return the button state to render
++     */
++    public static ButtonState resolveButton(final boolean unavailable,
++                                            final boolean hasTranslation,
++                                            final boolean translating,
++                                            final boolean proofreading,
++                                            final boolean failed,
++                                            final boolean translationOnly) {
++        if (unavailable) {
++            return ButtonState.HIDDEN;
++        }
++        // Proofreading wins over translating: during automatic proofreading
++        // the translation is still in flight, but the button must show the
++        // proofread progress instead of the translation percentage.
++        if (proofreading) {
++            return ButtonState.PROOFREADING;
++        }
++        if (translating) {
++            return ButtonState.TRANSLATING;
++        }
++        if (failed) {
++            return ButtonState.FAILED;
++        }
++        if (hasTranslation) {
++            return translationOnly
++                    ? ButtonState.DONE_TRANSLATION_ONLY : ButtonState.DONE_BILINGUAL;
++        }
++        return ButtonState.IDLE;
++    }
++
++    /**
++     * @param observedTranslation the user observed translation activity
++     * @param observedProofread   the user observed proofread activity
++     * @return whether a successful completion should apply playback side
++     *         effects (select/reload the active bisub track); false for pure
++     *         attach replays
++     */
++    public static boolean shouldApplyCompletionSideEffects(
++            final boolean observedTranslation, final boolean observedProofread) {
++        return observedTranslation || observedProofread;
++    }
++
++    /**
++     * Mutable event state for the detail-page button. The controller feeds
++     * every callback into this object and renders from {@link #resolve}.
++     *
++     * <p>Every terminal event clears {@code busy}, {@code translating},
++     * {@code proofreading} and the observation flags, so a finished
++     * translation/proofread can never leave the button stuck in a progress
++     * state. {@link #onFinished(boolean)} and
++     * {@link #onProofreadFinished(boolean)} return whether the caller should
++     * apply playback side effects before the observation flags are cleared.</p>
++     */
++    public static final class ButtonFlags {
++        private boolean unavailable;
++        private boolean translating;
++        private boolean proofreading;
++        private boolean failed;
++        private boolean busy;
++        private boolean observedTranslation;
++        private boolean observedProofread;
++
++        /** Resets every flag, e.g. on a new attach/video or release. */
++        public void resetForAttach() {
++            unavailable = false;
++            translating = false;
++            proofreading = false;
++            failed = false;
++            busy = false;
++            observedTranslation = false;
++            observedProofread = false;
++        }
++
++        /** A translation was just requested. */
++        public void onStarting() {
++            failed = false;
++            translating = true;
++            proofreading = false;
++            observedTranslation = true;
++            busy = false;
++        }
++
++        /** A translation batch made progress. */
++        public void onProgress() {
++            translating = true;
++            observedTranslation = true;
++        }
++
++        /**
++         * The translation ended.
++         *
++         * @param success whether the cache was written
++         * @return whether the user observed translation or proofread activity
++         *         (side effects should be applied on a successful completion)
++         */
++        public boolean onFinished(final boolean success) {
++            final boolean observed = shouldApplyCompletionSideEffects(
++                    observedTranslation, observedProofread);
++            translating = false;
++            proofreading = false;
++            busy = false;
++            observedTranslation = false;
++            observedProofread = false;
++            failed = !success;
++            return observed;
++        }
++
++        /** A proofread was just requested/attached to. */
++        public void onProofreadStarting() {
++            proofreading = true;
++            translating = false;
++            failed = false;
++            observedProofread = true;
++            busy = false;
++        }
++
++        /** A proofread window made progress. */
++        public void onProofreadProgress() {
++            proofreading = true;
++            observedProofread = true;
++        }
++
++        /**
++         * The proofread ended. The translation itself always remains usable,
++         * so the button never switches to FAILED here.
++         *
++         * @param success whether the proofread completed and was committed
++         * @return whether the user observed proofread activity
++         */
++        public boolean onProofreadFinished(final boolean success) {
++            final boolean observed = observedProofread;
++            proofreading = false;
++            translating = false;
++            busy = false;
++            failed = false;
++            observedTranslation = false;
++            observedProofread = false;
++            return observed;
++        }
++
++        /** No translation/proofread is running. */
++        public void onIdle() {
++            unavailable = false;
++            translating = false;
++            proofreading = false;
++            failed = false;
++            busy = false;
++            observedTranslation = false;
++            observedProofread = false;
++        }
++
++        /** The feature cannot be used at all. */
++        public void onUnavailable() {
++            unavailable = true;
++            translating = false;
++            proofreading = false;
++            failed = false;
++            busy = false;
++            observedTranslation = false;
++            observedProofread = false;
++        }
++
++        /** @param value whether a start request is being issued synchronously */
++        public void setBusy(final boolean value) {
++            busy = value;
++        }
++
++        /** @return whether the controller should ignore clicks right now */
++        public boolean isBusy() {
++            return busy;
++        }
++
++        /** @return whether the feature is unavailable */
++        public boolean isUnavailable() {
++            return unavailable;
++        }
++
++        /** @return current translating flag (for tests/diagnostics) */
++        public boolean isTranslating() {
++            return translating;
++        }
++
++        /** @return current proofreading flag (for tests/diagnostics) */
++        public boolean isProofreading() {
++            return proofreading;
++        }
++
++        /** @return current failed flag (for tests/diagnostics) */
++        public boolean isFailed() {
++            return failed;
++        }
++
++        /**
++         * @param hasTranslation  active profile already has a completed cache
++         * @param translationOnly the global display mode is translation-only
++         * @return the button state to render
++         */
++        public ButtonState resolve(final boolean hasTranslation,
++                                   final boolean translationOnly) {
++            return resolveButton(unavailable, hasTranslation, translating,
++                    proofreading, failed, translationOnly);
++        }
++    }
++}
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 7d1d6d35b..b8e79fd25 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1423,7 +1423,36 @@
+     <string name="bisub_style_preview_original">The hardest problem ever set</string>
+     <string name="bisub_style_preview_translation">史上最难的题</string>
+     <string name="bisub_button_starting">准备中…</string>
+-    <string name="bisub_toast_ready">双语字幕已生成（%1$d/%2$d 句）。重新打开视频，在字幕菜单选择“%3$s”</string>
++    <string name="bisub_toast_ready">双语字幕已就绪（%1$d/%2$d）。点击按钮可选择显示方式、全文校对或重新翻译。</string>
++    <string name="bisub_auto_proofread_title">翻译完成后全文校对</string>
++    <string name="bisub_auto_proofread_summary" formatted="false">翻译完成后用同一 LLM 再通读校对全文（仅 LLM；耗时/费用约增加 50%～100%；失败保留初译；默认关闭）</string>
++    <string name="bisub_display_mode_title">双语字幕显示方式</string>
++    <string name="bisub_display_mode_summary">对所有双语字幕生效；切换后对正在显示的字幕在下次选轨或重进播放器时生效；只显示译文时不可点词查词</string>
++    <string name="bisub_display_mode_bilingual">双语（原文 + 译文）</string>
++    <string name="bisub_display_mode_translation_only">只显示译文</string>
++    <string name="bisub_options_title">双语字幕</string>
++    <string name="bisub_option_translation_only">只显示译文</string>
++    <string name="bisub_option_bilingual">双语</string>
++    <string name="bisub_option_proofread">全文校对</string>
++    <string name="bisub_option_proofread_done">全文校对（已校对）</string>
++    <string name="bisub_option_retranslate">重新翻译</string>
++    <string name="bisub_option_current_format">✓ %1$s</string>
++    <string name="bisub_button_bilingual">双语</string>
++    <string name="bisub_button_translation_only">译文</string>
++    <string name="bisub_button_proofreading">校对中 %1$d%%</string>
++    <string name="bisub_button_proofreading_starting">校对中…</string>
++    <string name="bisub_proofread_confirm_title">全文校对</string>
++    <string name="bisub_proofread_confirm_message" formatted="false">将再次调用 LLM 对全文校对一遍。耗时/费用约增加 50%～100%，长视频可能需要数分钟；开始后不可取消（最长约 10 分钟）；失败会保留原译文。是否继续？</string>
++    <string name="bisub_proofread_again_message" formatted="false">该字幕已校对过。再次校对会重新调用 LLM、增加耗时/费用；开始后不可取消（最长约 10 分钟）；失败会保留当前译文。是否继续？</string>
++    <string name="bisub_proofread_confirm_ok">开始校对</string>
++    <string name="bisub_retranslate_proofread_note">已开启「翻译完成后全文校对」，翻译完成后会自动再校对一遍，额外增加耗时/费用。</string>
++    <string name="bisub_toast_proofread_done">全文校对完成。</string>
++    <string name="bisub_toast_proofread_failed">全文校对失败，已保留当前译文。</string>
++    <string name="bisub_toast_proofread_auto_failed">全文校对未完成，已保留初译；可在双语菜单手动重试。</string>
++    <string name="bisub_toast_proofread_unsupported">全文校对仅支持 LLM 翻译服务。</string>
++    <string name="bisub_toast_proofread_busy">正在校对，请稍候。</string>
++    <string name="bisub_toast_display_mode_saved">已设置为所有双语字幕的显示方式；只显示译文时不可点词查词，选中双语字幕后生效。</string>
++    <string name="bisub_retranslate_picker_title">重新翻译：选择翻译服务</string>
+     <string name="bisub_button_idle">双语</string>
+     <string name="bisub_button_progress">%1$d%%</string>
+     <string name="bisub_picker_title">选择翻译服务</string>
+diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
+index 816d57f77..12eefebb7 100644
+--- a/app/src/main/res/values/settings_keys.xml
++++ b/app/src/main/res/values/settings_keys.xml
+@@ -1920,6 +1920,8 @@
+     <string name="bisub_text_priority_key">bisub_text_priority</string>
+     <string name="bisub_concurrency_key">bisub_concurrency</string>
+     <string name="bisub_batch_size_key">bisub_batch_size</string>
++    <string name="bisub_auto_proofread_key">bisub_auto_proofread</string>
++    <string name="bisub_display_mode_key">bisub_display_mode</string>
+     <string name="bisub_test_connection_key">bisub_test_connection</string>
+     <string name="bisub_caption_style_key">bisub_caption_style</string>
+     <string name="bisub_cached_list_key">bisub_cached_list</string>
+@@ -2027,6 +2029,14 @@
+         <item>20</item>
+     </string-array>
+ 
++    <string-array name="bisub_display_mode_entries">
++        <item>@string/bisub_display_mode_bilingual</item>
++        <item>@string/bisub_display_mode_translation_only</item>
++    </string-array>
++    <string-array name="bisub_display_mode_values">
++        <item>bilingual</item>
++        <item>translation_only</item>
++    </string-array>
+     <string-array name="bisub_provider_values">
+         <item>custom</item>
+         <item>openai</item>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 528fcbda4..d0e20cd65 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1433,7 +1433,36 @@ Only add repositories you trust.</string>
+     <string name="bisub_style_preview_original">The hardest problem ever set</string>
+     <string name="bisub_style_preview_translation">史上最难的题</string>
+     <string name="bisub_button_starting">Starting…</string>
+-    <string name="bisub_toast_ready">Bilingual subtitles ready (%1$d of %2$d lines). Reopen the video and pick “%3$s” in the subtitle menu.</string>
++    <string name="bisub_toast_ready">Bilingual subtitles ready (%1$d of %2$d lines). Tap the button for display modes, full-text proofread or re-translate.</string>
++    <string name="bisub_auto_proofread_title">Full-text proofread after translation</string>
++    <string name="bisub_auto_proofread_summary" formatted="false">Use the same LLM to review the whole subtitle after translation (LLM only; roughly +50–100% time/cost; failures keep the draft; default off)</string>
++    <string name="bisub_display_mode_title">Subtitle display mode</string>
++    <string name="bisub_display_mode_summary">Global for all bilingual subtitles; applies to a caption already on screen the next time you pick a track or reopen the player; translation-only disables word lookup</string>
++    <string name="bisub_display_mode_bilingual">Bilingual (original + translation)</string>
++    <string name="bisub_display_mode_translation_only">Translation only</string>
++    <string name="bisub_options_title">Bilingual subtitles</string>
++    <string name="bisub_option_translation_only">Translation only</string>
++    <string name="bisub_option_bilingual">Bilingual</string>
++    <string name="bisub_option_proofread">Full-text proofread</string>
++    <string name="bisub_option_proofread_done">Full-text proofread (reviewed)</string>
++    <string name="bisub_option_retranslate">Re-translate</string>
++    <string name="bisub_option_current_format">✓ %1$s</string>
++    <string name="bisub_button_bilingual">Bilingual</string>
++    <string name="bisub_button_translation_only">Translation</string>
++    <string name="bisub_button_proofreading">Proofreading %1$d%%</string>
++    <string name="bisub_button_proofreading_starting">Proofreading…</string>
++    <string name="bisub_proofread_confirm_title">Full-text proofread</string>
++    <string name="bisub_proofread_confirm_message" formatted="false">Run the LLM over the whole subtitle once more? This adds roughly 50–100% time and cost, can take minutes on long videos, cannot be cancelled once started (up to ~10 minutes), and keeps the current translation if it fails.</string>
++    <string name="bisub_proofread_again_message" formatted="false">This subtitle was already proofread. Running it again calls the LLM again, adds time/cost, cannot be cancelled once started (up to ~10 minutes), and keeps the current translation if it fails.</string>
++    <string name="bisub_proofread_confirm_ok">Start proofread</string>
++    <string name="bisub_retranslate_proofread_note">Full-text proofread is enabled and will run automatically after translation, adding more time/cost.</string>
++    <string name="bisub_toast_proofread_done">Full-text proofread complete.</string>
++    <string name="bisub_toast_proofread_failed">Proofread failed; the current translation was kept.</string>
++    <string name="bisub_toast_proofread_auto_failed">Full-text proofread did not finish; the draft was kept. Tap Bilingual to retry manually.</string>
++    <string name="bisub_toast_proofread_unsupported">Full-text proofread is only available for LLM translation.</string>
++    <string name="bisub_toast_proofread_busy">Proofread is already running; please wait.</string>
++    <string name="bisub_toast_display_mode_saved">Display mode set for all bilingual subtitles. Translation-only disables word lookup and applies when a bilingual track is shown.</string>
++    <string name="bisub_retranslate_picker_title">Re-translate with</string>
+     <string name="bisub_button_idle">Bilingual</string>
+     <string name="bisub_button_progress">%1$d%%</string>
+     <string name="bisub_picker_title">Translate with</string>
+diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
+index 5604caf54..402ad08a1 100644
+--- a/app/src/main/res/xml/bisub_settings.xml
++++ b/app/src/main/res/xml/bisub_settings.xml
+@@ -100,6 +100,24 @@
+         app:iconSpaceReserved="false"
+         app:singleLineTitle="false" />
+ 
++    <SwitchPreferenceCompat
++        android:defaultValue="false"
++        android:key="@string/bisub_auto_proofread_key"
++        android:summary="@string/bisub_auto_proofread_summary"
++        android:title="@string/bisub_auto_proofread_title"
++        app:iconSpaceReserved="false"
++        app:singleLineTitle="false" />
++
++    <ListPreference
++        android:defaultValue="bilingual"
++        android:entries="@array/bisub_display_mode_entries"
++        android:entryValues="@array/bisub_display_mode_values"
++        android:key="@string/bisub_display_mode_key"
++        android:summary="@string/bisub_display_mode_summary"
++        android:title="@string/bisub_display_mode_title"
++        app:iconSpaceReserved="false"
++        app:singleLineTitle="false" />
++
+     <Preference
+         android:key="@string/bisub_test_connection_key"
+         android:summary="@string/bisub_test_connection_summary"
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java b/app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java
+new file mode 100644
+index 000000000..cfb39f2fd
+--- /dev/null
++++ b/app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java
+@@ -0,0 +1,157 @@
++package org.schabi.newpipe.bisub;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++
++public class BisubUiStateTest {
++
++    @Test
++    public void resolvesButtonStatesByPriority() {
++        assertEquals(BisubUiState.ButtonState.HIDDEN,
++                BisubUiState.resolveButton(true, true, true, true, true, false));
++        assertEquals(BisubUiState.ButtonState.PROOFREADING,
++                BisubUiState.resolveButton(false, false, true, true, false, false));
++        assertEquals(BisubUiState.ButtonState.PROOFREADING,
++                BisubUiState.resolveButton(false, true, false, true, false, false));
++        assertEquals(BisubUiState.ButtonState.TRANSLATING,
++                BisubUiState.resolveButton(false, false, true, false, false, false));
++        assertEquals(BisubUiState.ButtonState.FAILED,
++                BisubUiState.resolveButton(false, true, false, false, true, false));
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL,
++                BisubUiState.resolveButton(false, true, false, false, false, false));
++        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY,
++                BisubUiState.resolveButton(false, true, false, false, false, true));
++        assertEquals(BisubUiState.ButtonState.IDLE,
++                BisubUiState.resolveButton(false, false, false, false, false, true));
++    }
++
++    @Test
++    public void optionOrderMatchesDialogOrder() {
++        assertEquals(0, BisubUiState.OPTION_TRANSLATION_ONLY);
++        assertEquals(1, BisubUiState.OPTION_BILINGUAL);
++        assertEquals(2, BisubUiState.OPTION_PROOFREAD);
++        assertEquals(3, BisubUiState.OPTION_RETRANSLATE);
++        assertEquals(4, BisubUiState.OPTION_COUNT);
++    }
++
++    @Test
++    public void normalizesDisplayMode() {
++        assertEquals(BisubUiState.DISPLAY_MODE_BILINGUAL,
++                BisubUiState.normalizeDisplayMode(null));
++        assertEquals(BisubUiState.DISPLAY_MODE_BILINGUAL,
++                BisubUiState.normalizeDisplayMode(""));
++        assertEquals(BisubUiState.DISPLAY_MODE_BILINGUAL,
++                BisubUiState.normalizeDisplayMode("unknown"));
++        assertEquals(BisubUiState.DISPLAY_MODE_BILINGUAL,
++                BisubUiState.normalizeDisplayMode("bilingual"));
++        assertEquals(BisubUiState.DISPLAY_MODE_TRANSLATION_ONLY,
++                BisubUiState.normalizeDisplayMode("translation_only"));
++    }
++
++    @Test
++    public void completionSideEffectsRequireObservedActivity() {
++        assertFalse(BisubUiState.shouldApplyCompletionSideEffects(false, false));
++        assertTrue(BisubUiState.shouldApplyCompletionSideEffects(true, false));
++        assertTrue(BisubUiState.shouldApplyCompletionSideEffects(false, true));
++        assertTrue(BisubUiState.shouldApplyCompletionSideEffects(true, true));
++    }
++
++    @Test
++    public void translationProgressAndSuccessClearAllTransientFlags() {
++        final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        flags.onStarting();
++        assertEquals(BisubUiState.ButtonState.TRANSLATING, flags.resolve(false, false));
++        assertTrue(flags.isTranslating());
++
++        flags.onProgress();
++        flags.setBusy(true);
++        assertTrue(flags.isBusy());
++        assertTrue(flags.onFinished(true));
++
++        assertFalse(flags.isTranslating());
++        assertFalse(flags.isProofreading());
++        assertFalse(flags.isFailed());
++        assertFalse(flags.isBusy());
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false));
++        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY, flags.resolve(true, true));
++    }
++
++    @Test
++    public void autoProofreadAttachToFinishStillAppliesSideEffects() {
++        final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        // Attach replay during automatic proofreading: only proofread progress
++        // is observed, the translation progress was never replayed.
++        flags.resetForAttach();
++        flags.onProofreadProgress();
++        assertEquals(BisubUiState.ButtonState.PROOFREADING, flags.resolve(false, false));
++
++        final boolean apply = flags.onFinished(true);
++        assertTrue(apply);
++        assertFalse(flags.isProofreading());
++        assertFalse(flags.isBusy());
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false));
++    }
++
++    @Test
++    public void failureThenRetryClearsFailedFlag() {
++        final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        flags.onStarting();
++        // The flag reports observed activity even on failure; callers only
++        // apply side effects when onFinished(true) succeeds.
++        assertTrue(flags.onFinished(false));
++        assertEquals(BisubUiState.ButtonState.FAILED, flags.resolve(false, false));
++        assertTrue(flags.isFailed());
++
++        flags.onStarting();
++        assertEquals(BisubUiState.ButtonState.TRANSLATING, flags.resolve(false, false));
++        assertFalse(flags.isFailed());
++        flags.onFinished(true);
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false));
++    }
++
++    @Test
++    public void proofreadTerminalStatesClearProgressAndBusy() {
++        final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        flags.onProofreadStarting();
++        flags.setBusy(true);
++        assertTrue(flags.onProofreadFinished(false));
++        assertFalse(flags.isProofreading());
++        assertFalse(flags.isBusy());
++        assertFalse(flags.isFailed());
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false));
++
++        flags.onProofreadStarting();
++        flags.onProofreadProgress();
++        assertTrue(flags.onProofreadFinished(true));
++        assertFalse(flags.isProofreading());
++        assertFalse(flags.isBusy());
++        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY, flags.resolve(true, true));
++    }
++
++    @Test
++    public void attachResetAndIdleClearStaleObservation() {
++        final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        flags.onStarting();
++        flags.onProgress();
++        flags.resetForAttach();
++        assertEquals(BisubUiState.ButtonState.IDLE, flags.resolve(false, false));
++        assertFalse(flags.onFinished(true));
++
++        flags.onUnavailable();
++        assertEquals(BisubUiState.ButtonState.HIDDEN, flags.resolve(true, false));
++        flags.onIdle();
++        assertEquals(BisubUiState.ButtonState.IDLE, flags.resolve(false, false));
++    }
++
++    @Test
++    public void busyFlagControlsOnlyStartWindow() {
++        final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        flags.setBusy(true);
++        assertTrue(flags.isBusy());
++        flags.onIdle();
++        assertFalse(flags.isBusy());
++    }
++}
+-- 
+2.47.3
+

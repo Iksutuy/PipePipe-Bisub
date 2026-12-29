@@ -1,7 +1,7 @@
 From 101dd57fb62014d9ee4c0e8dffd4de91406b2a60 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 12:08:52 +0800
-Subject: [PATCH 31/76] Fix WebDAV backup listing and add a backup confirmation
+Subject: [PATCH 31/81] Fix WebDAV backup listing and add a backup confirmation
 
 Uploading backups to WebDAV servers like NutStore worked, but the
 restore listing always came back empty. The multistatus parser
