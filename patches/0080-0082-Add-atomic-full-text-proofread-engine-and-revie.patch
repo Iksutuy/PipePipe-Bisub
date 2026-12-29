@@ -1,15 +1,15 @@
-From b9e900a95e656e9287f1d46c2781dadaf8e8afc4 Mon Sep 17 00:00:00 2001
+From 9a63827515accd0ba4b8644b8403e86b204a992b Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:55:22 +0000
 Subject: [PATCH 80/81] 0082: Add atomic full-text proofread engine and
  reviewed-state lifecycle
 
 ---
- .../schabi/newpipe/bisub/BisubManager.java    | 581 +++++++++++++++++-
- 1 file changed, 574 insertions(+), 7 deletions(-)
+ .../schabi/newpipe/bisub/BisubManager.java    | 592 +++++++++++++++++-
+ 1 file changed, 582 insertions(+), 10 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index a7c82a252..1cd2b0ba2 100644
+index a7c82a252..a43ee7585 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -137,6 +137,15 @@ public final class BisubManager {
@@ -143,7 +143,28 @@ index a7c82a252..1cd2b0ba2 100644
          if (isDone(target)) {
              listener.onFinished(true);
              return;
-@@ -544,14 +603,374 @@ public final class BisubManager {
+@@ -496,14 +555,17 @@ public final class BisubManager {
+         IN_FLIGHT.computeIfAbsent(target.cacheKey, key -> WORKER.submit(() -> {
+             try {
+                 generateAndCache(target);
+-            } catch (final Exception e) {
+-                Log.w(TAG, "Bilingual subtitle generation failed", e);
+-                BisubLog.e("Translation: video " + target.videoId + " failed", e);
++            } catch (final Throwable t) {
++                Log.w(TAG, "Bilingual subtitle generation failed", t);
++                BisubLog.e("Translation: video " + target.videoId + " failed", t);
+                 final File dump = BisubLog.persistLastFailure(appContext);
+                 if (dump != null) {
+                     BisubLog.i("Translation: failure log dumped to " + dump.getName());
+                 }
+                 notifyFinished(key, false);
++                if (t instanceof Error) {
++                    throw (Error) t;
++                }
+             } finally {
+                 IN_FLIGHT.remove(key);
+             }
+@@ -544,14 +606,376 @@ public final class BisubManager {
          if (target == null) {
              return false;
          }
@@ -271,8 +292,10 @@ index a7c82a252..1cd2b0ba2 100644
 +        if (outcome.changed > 0) {
 +            atomicWriteCache(target.cacheFile,
 +                    VttParser.composeBilingual(snapshot.cues, outcome.candidate));
-+            writeMetaQuietly(target, outcome.candidate.size(), snapshot.cues.size());
 +        }
++        // Refresh/create the sidecar even when no line changed, so a legacy
++        // cache without .meta gains its title/model/counts after a proofread.
++        writeMetaQuietly(target, outcome.candidate.size(), snapshot.cues.size());
 +        try {
 +            atomicWriteCache(target.reviewedFile, "");
 +        } catch (final Exception e) {
@@ -518,7 +541,7 @@ index a7c82a252..1cd2b0ba2 100644
      /**
       * Makes the given profile the active one and starts (or joins) the
       * background translation of a video with it. Activating the profile
-@@ -563,11 +982,22 @@ public final class BisubManager {
+@@ -563,11 +987,22 @@ public final class BisubManager {
       * @param listener the listener receiving progress and the final result
       * @param profile  the profile to translate with and to activate
       */
@@ -544,7 +567,7 @@ index a7c82a252..1cd2b0ba2 100644
      }
  
      /**
-@@ -765,6 +1195,7 @@ public final class BisubManager {
+@@ -765,6 +1200,7 @@ public final class BisubManager {
              if (file.getName().endsWith(".vtt") && sibling(file, ".done").exists()) {
                  if (!isCompleteCache(file)) {
                      sibling(file, ".done").delete();
@@ -552,7 +575,7 @@ index a7c82a252..1cd2b0ba2 100644
                      BisubLog.w("Cache: hiding incomplete entry " + file.getName());
                      continue;
                  }
-@@ -825,6 +1256,10 @@ public final class BisubManager {
+@@ -825,6 +1261,10 @@ public final class BisubManager {
              if (deleteCachedSubtitle(entries.get(i))) {
                  deleted++;
              } else {
@@ -563,7 +586,7 @@ index a7c82a252..1cd2b0ba2 100644
                  break;
              }
          }
-@@ -863,11 +1298,28 @@ public final class BisubManager {
+@@ -863,11 +1303,28 @@ public final class BisubManager {
       * @return whether the subtitle file is gone
       */
      public boolean deleteCachedSubtitle(@NonNull final CachedSubtitle entry) {
@@ -592,7 +615,7 @@ index a7c82a252..1cd2b0ba2 100644
      /**
       * Builds the description of one cache entry from its metadata sidecar,
       * with fallbacks for entries that have none.
-@@ -996,6 +1448,16 @@ public final class BisubManager {
+@@ -996,6 +1453,16 @@ public final class BisubManager {
          // otherwise it would receive every callback twice.
          list.remove(listener);
          list.add(listener);
@@ -609,7 +632,7 @@ index a7c82a252..1cd2b0ba2 100644
          final int[] progress = LAST_PROGRESS.get(target.cacheKey);
          if (progress != null) {
              MAIN.post(() -> listener.onProgress(progress[0], progress[1]));
-@@ -1013,6 +1475,10 @@ public final class BisubManager {
+@@ -1013,6 +1480,10 @@ public final class BisubManager {
       */
      private void generateAndCache(@NonNull final CacheTarget target) throws IOException {
          final long deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS;
@@ -620,7 +643,7 @@ index a7c82a252..1cd2b0ba2 100644
          // Embedded tracks (BiliBili SRT) already carry their content; only URL
          // tracks need the HTTP download (and its ReCaptcha handling).
          final String original = target.source.isUrl()
-@@ -1215,7 +1681,23 @@ public final class BisubManager {
+@@ -1215,7 +1686,23 @@ public final class BisubManager {
          if (!target.cacheFile.exists()) {
              atomicWriteCache(target.cacheFile, VttParser.composeBilingual(cues, translationMap));
          }
@@ -644,7 +667,7 @@ index a7c82a252..1cd2b0ba2 100644
          atomicWriteCache(target.doneFile, "");
          notifyFinished(target.cacheKey, true);
          Log.i(TAG, "Bilingual subtitles generated: " + translatedCount + "/"
-@@ -1226,6 +1708,57 @@ public final class BisubManager {
+@@ -1226,6 +1713,57 @@ public final class BisubManager {
          notifyReady(appContext, translatedCount, totalTarget);
      }
  
@@ -702,7 +725,7 @@ index a7c82a252..1cd2b0ba2 100644
      @NonNull
      private static List<String> missingTexts(@NonNull final List<String> targetTexts,
                                               @NonNull final Map<String, String> translations) {
-@@ -1319,6 +1852,41 @@ public final class BisubManager {
+@@ -1319,6 +1857,41 @@ public final class BisubManager {
          }
      }
  
@@ -744,7 +767,7 @@ index a7c82a252..1cd2b0ba2 100644
      /**
       * Merges adjacent cues that carry the same text and overlap (or touch)
       * in time into a single cue that spans both. Auto-generated tracks use
-@@ -1622,8 +2190,7 @@ public final class BisubManager {
+@@ -1622,8 +2195,7 @@ public final class BisubManager {
      private static void notifyReady(@NonNull final Context context,
                                      final int translated, final int total) {
          MAIN.post(() -> Toast.makeText(context,

@@ -1,4 +1,4 @@
-From b3d84d5f53b356be91363f9c73add2eeb2c275e8 Mon Sep 17 00:00:00 2001
+From 1fd0bf435eb719787e3f8d5c6f3092e83c3c1acb Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:39:04 +0000
 Subject: [PATCH 77/81] 0079: Add proofread/display-mode preferences and UI
@@ -8,12 +8,12 @@ Subject: [PATCH 77/81] 0079: Add proofread/display-mode preferences and UI
  app/build.gradle                              |   1 +
  .../org/schabi/newpipe/bisub/BisubPrefs.java  |  48 +++-
  .../schabi/newpipe/bisub/BisubUiState.java    | 266 ++++++++++++++++++
- app/src/main/res/values-zh-rCN/strings.xml    |  31 +-
+ app/src/main/res/values-zh-rCN/strings.xml    |  32 ++-
  app/src/main/res/values/settings_keys.xml     |  10 +
- app/src/main/res/values/strings.xml           |  31 +-
+ app/src/main/res/values/strings.xml           |  32 ++-
  app/src/main/res/xml/bisub_settings.xml       |  18 ++
  .../newpipe/bisub/BisubUiStateTest.java       | 157 +++++++++++
- 8 files changed, 557 insertions(+), 5 deletions(-)
+ 8 files changed, 559 insertions(+), 5 deletions(-)
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java
  create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java
 
@@ -389,10 +389,10 @@ index 000000000..cc570c88f
 +    }
 +}
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 7d1d6d35b..b8e79fd25 100644
+index 7d1d6d35b..a01f69c8f 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1423,7 +1423,36 @@
+@@ -1423,7 +1423,37 @@
      <string name="bisub_style_preview_original">The hardest problem ever set</string>
      <string name="bisub_style_preview_translation">史上最难的题</string>
      <string name="bisub_button_starting">准备中…</string>
@@ -422,6 +422,7 @@ index 7d1d6d35b..b8e79fd25 100644
 +    <string name="bisub_retranslate_proofread_note">已开启「翻译完成后全文校对」，翻译完成后会自动再校对一遍，额外增加耗时/费用。</string>
 +    <string name="bisub_toast_proofread_done">全文校对完成。</string>
 +    <string name="bisub_toast_proofread_failed">全文校对失败，已保留当前译文。</string>
++    <string name="bisub_toast_proofread_needs_translation">请先翻译字幕。</string>
 +    <string name="bisub_toast_proofread_auto_failed">全文校对未完成，已保留初译；可在双语菜单手动重试。</string>
 +    <string name="bisub_toast_proofread_unsupported">全文校对仅支持 LLM 翻译服务。</string>
 +    <string name="bisub_toast_proofread_busy">正在校对，请稍候。</string>
@@ -459,10 +460,10 @@ index 816d57f77..12eefebb7 100644
          <item>custom</item>
          <item>openai</item>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 528fcbda4..d0e20cd65 100644
+index 528fcbda4..6631a1e1b 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1433,7 +1433,36 @@ Only add repositories you trust.</string>
+@@ -1433,7 +1433,37 @@ Only add repositories you trust.</string>
      <string name="bisub_style_preview_original">The hardest problem ever set</string>
      <string name="bisub_style_preview_translation">史上最难的题</string>
      <string name="bisub_button_starting">Starting…</string>
@@ -492,6 +493,7 @@ index 528fcbda4..d0e20cd65 100644
 +    <string name="bisub_retranslate_proofread_note">Full-text proofread is enabled and will run automatically after translation, adding more time/cost.</string>
 +    <string name="bisub_toast_proofread_done">Full-text proofread complete.</string>
 +    <string name="bisub_toast_proofread_failed">Proofread failed; the current translation was kept.</string>
++    <string name="bisub_toast_proofread_needs_translation">Translate the subtitles first.</string>
 +    <string name="bisub_toast_proofread_auto_failed">Full-text proofread did not finish; the draft was kept. Tap Bilingual to retry manually.</string>
 +    <string name="bisub_toast_proofread_unsupported">Full-text proofread is only available for LLM translation.</string>
 +    <string name="bisub_toast_proofread_busy">Proofread is already running; please wait.</string>

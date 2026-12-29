@@ -1,18 +1,18 @@
-From 7c2ecf9a7817fb5516a92ce14a89e61f082f1cda Mon Sep 17 00:00:00 2001
+From 9fbbcc9c724bd9a0217e60b2e9278c8588d4ccde Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:55:22 +0000
 Subject: [PATCH 81/81] 0083: Add detail options menu, proofread UX and
  translation-only rendering
 
 ---
- .../newpipe/bisub/BisubDetailController.java  | 645 +++++++++++++++---
+ .../newpipe/bisub/BisubDetailController.java  | 650 +++++++++++++++---
  .../newpipe/bisub/BisubSubtitleView.java      |  65 +-
  .../org/schabi/newpipe/player/Player.java     |  26 +
  .../newpipe/player/PlayerTracksController.kt  |  20 +
- 4 files changed, 644 insertions(+), 112 deletions(-)
+ 4 files changed, 649 insertions(+), 112 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
-index 8ad5fe033..c3f94ab1d 100644
+index 8ad5fe033..ffa63afa0 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
 @@ -8,6 +8,7 @@ import android.widget.Toast;
@@ -139,7 +139,7 @@ index 8ad5fe033..c3f94ab1d 100644
      public BisubDetailController(@NonNull final Context context,
                                   @NonNull final TextView button,
                                   @NonNull final TextView titleView,
-@@ -145,16 +91,276 @@ public final class BisubDetailController {
+@@ -145,16 +91,280 @@ public final class BisubDetailController {
          this.titleTranslateButton = titleTranslateButton;
          this.playerSupplier = playerSupplier;
          this.currentInfoSupplier = currentInfoSupplier;
@@ -317,9 +317,13 @@ index 8ad5fe033..c3f94ab1d 100644
 +            return;
 +        }
 +        final BisubManager manager = BisubManager.getInstance(appContext);
++        // While proofreading, a completed translation necessarily exists;
++        // avoid reading/parsing the whole VTT on the main thread for every
++        // progress tick (isDone would otherwise re-check cache completeness).
++        final boolean hasTranslation = flags.isProofreading()
++                || manager.hasCompletedTranslation(info);
 +        final BisubUiState.ButtonState state = flags.resolve(
-+                manager.hasCompletedTranslation(info),
-+                BisubPrefs.isTranslationOnly(context));
++                hasTranslation, BisubPrefs.isTranslationOnly(context));
 +        if (state == BisubUiState.ButtonState.HIDDEN) {
 +            button.setVisibility(View.GONE);
 +            button.setEnabled(false);
@@ -421,7 +425,7 @@ index 8ad5fe033..c3f94ab1d 100644
          currentInfo = info;
          final String key = info.getServiceId() + ":" + info.getUrl();
          if (!key.equals(titleVideoKey)) {
-@@ -178,9 +384,18 @@ public final class BisubDetailController {
+@@ -178,9 +388,18 @@ public final class BisubDetailController {
              titleTranslateButton.setContentDescription(
                      context.getString(R.string.bisub_title_translate_desc));
          }
@@ -442,7 +446,7 @@ index 8ad5fe033..c3f94ab1d 100644
      }
  
      // BISUB-BEGIN: translate the title with the configured profile, then
-@@ -201,7 +416,7 @@ public final class BisubDetailController {
+@@ -201,7 +420,7 @@ public final class BisubDetailController {
          if (titleTranslated != null) {
              DeArrowBinder.INSTANCE.cancel(titleView);
              if (titleShowingTranslation) {
@@ -451,7 +455,7 @@ index 8ad5fe033..c3f94ab1d 100644
                      titleView.setText(titleOriginal);
                  }
                  titleShowingTranslation = false;
-@@ -215,9 +430,12 @@ public final class BisubDetailController {
+@@ -215,9 +434,12 @@ public final class BisubDetailController {
              }
              return;
          }
@@ -466,7 +470,7 @@ index 8ad5fe033..c3f94ab1d 100644
          }
          titleOriginal = original;
          titleTranslationPending = true;
-@@ -253,22 +471,175 @@ public final class BisubDetailController {
+@@ -253,22 +475,176 @@ public final class BisubDetailController {
      }
      // BISUB-END
  
@@ -573,7 +577,8 @@ index 8ad5fe033..c3f94ab1d 100644
 +            return;
 +        }
 +        if (!manager.hasCompletedTranslation(info)) {
-+            Toast.makeText(appContext, R.string.bisub_toast_proofread_failed,
++            Toast.makeText(appContext,
++                    R.string.bisub_toast_proofread_needs_translation,
 +                    Toast.LENGTH_SHORT).show();
 +            return;
 +        }
@@ -651,7 +656,7 @@ index 8ad5fe033..c3f94ab1d 100644
              return;
          }
          final BisubManager manager = BisubManager.getInstance(context);
-@@ -287,10 +658,15 @@ public final class BisubDetailController {
+@@ -287,10 +663,15 @@ public final class BisubDetailController {
                      + (cached[i] ? context.getString(R.string.bisub_picker_cached_suffix) : "")
                      + (!usable ? context.getString(R.string.bisub_picker_incomplete_suffix) : "");
          }
@@ -671,7 +676,7 @@ index 8ad5fe033..c3f94ab1d 100644
                      final BisubPrefs.ProviderProfile profile = profiles.get(which);
                      if (!BisubPrefs.configOf(context, profile).isUsable()) {
                          Toast.makeText(context, R.string.bisub_picker_incomplete_toast,
-@@ -300,34 +676,82 @@ public final class BisubDetailController {
+@@ -300,34 +681,82 @@ public final class BisubDetailController {
                      if (cached[which]) {
                          confirmRetranslate(info, profile);
                      } else {
@@ -766,7 +771,7 @@ index 8ad5fe033..c3f94ab1d 100644
          currentInfo = null;
          titleVideoKey = null;
          titleOriginal = null;
-@@ -336,6 +760,5 @@ public final class BisubDetailController {
+@@ -336,6 +765,5 @@ public final class BisubDetailController {
          titleTranslationPending = false;
          button.setOnClickListener(null);
          titleTranslateButton.setOnClickListener(null);
