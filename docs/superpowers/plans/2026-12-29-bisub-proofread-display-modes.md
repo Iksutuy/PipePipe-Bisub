@@ -1,38 +1,43 @@
-# ByPipe 双语字幕：全文校对、译文/双语显示与译注 实现计划
+# ByPipe 双语字幕：全文校对、译文/双语显示与译注 实现计划（rev.2）
 
 > **面向 AI 代理的工作者：** 必需子技能：使用 `subagent-driven-development`（推荐）或 `executing-plans` 逐任务实现此计划；步骤使用 `- [ ]` 复选框跟踪进度。本计划经独立 review 通过并交用户审阅后，才允许开始执行（当前状态：**仅计划，未改产品代码**）。
 
 **目标：** 在现有 LLM 双语字幕管线之后增加可选的全文校对，在详情页「双语」按钮上提供「只显示译文 / 双语 / 全文校对 / 重新翻译」选项，并让对争议词、专业名词、生僻词、双关语等必要内容带简短译注。
 
-**架构：** 不改变 VTT 两行结构（原文行 + 译文行）与按原文去重的缓存模型；译注内联在译文行末尾。新增 `.reviewed` sidecar 与「全文校对」第二遍（窗口 + 上下文 + 只返回改动行），默认关闭、LLM-only、失败回退初译。「只显示译文」作为全局显示偏好，由 `BisubSubtitleView` 跳过原文层，复用现有单条 bisub 字幕轨。详情页按钮根据是否存在译文切换「翻译服务选择」与「已翻译选项菜单」。
+**架构：** 不改变 VTT 两行结构（原文行 + 译文行）与按原文去重的缓存模型；译注内联在译文行末尾。新增 `.reviewed` sidecar 与「全文校对」第二遍（窗口 + 上下文 + 只返回改动行，**原子提交**）：默认关闭、LLM-only、失败时缓存与 `.reviewed` 完全不动（回退首译）。「只显示译文」是全局显示偏好，由 `BisubSubtitleView` 跳过原文层，复用现有单条 bisub 字幕轨；不强制切轨、不改 `caption_user_set_key`。纯逻辑放入无 Android 依赖的 `BisubProofreadLogic` / `BisubUiState` 以便 JVM 单测。
 
-**技术栈：** Android Java（`org.schabi.newpipe.bisub`）、Kotlin 播放器控制（`PlayerTracksController.kt`）、ExoPlayer 2.x、OkHttp、`org.json`、JUnit 4；构建/单测门禁为 GitHub Actions；patch 工程（`patches/` 为唯一事实来源）。
+**技术栈：** Android Java（`org.schabi.newpipe.bisub`）、Kotlin 播放器控制（`PlayerTracksController.kt`）、ExoPlayer 2.x、OkHttp、`org.json`、JUnit 4；构建/单测门禁为 GitHub Actions；patch 工程（`patches/` 为唯一持久事实来源）。
 
 **规格：** 本计划即规格；需求来自 2026-12-29 用户确认：选方案 A（LLM 可选开关、默认关、只校字幕、失败回退首译）；译文已存在时显示「只显示译文、双语、全文校对、重新翻译」；对争议词/专业名词/生僻词/双关语等加译注；先写计划、独立 review 后交用户审阅，再决定执行。
 
-**状态：** 待独立 review + 用户审阅；未开始实现；未生成新补丁；未发布。
+**状态：** 待第二轮独立 review + 用户审阅；未开始实现；未生成新补丁；未发布。rev.2 处理了首轮两位 reviewer 的全部 BLOCKER/MAJOR（见 §9）。
 
 ## 全局约束
 
 - 用户明确：全文校对采用 **方案 A**——LLM 专用、可选开关、**默认关**、首版只针对字幕；校对失败/超时不得破坏已完成的初译。
-- 不改变已有 `patches/0001`–`0076`；新功能以新提交/新补丁（`0079` 起）追加，最后重新 `format-patch`、验证干净 `git am` 并更新补丁计数。
-- 不改变 VTT 两行结构与按唯一原文去重的 `translationMap`；译注内联在译文行，不新增第三行/不改 `VttParser` 格式。
-- 免费/传统 MT 引擎（google/microsoft/deepl/libre/baidu/niutrans）不执行全文校对，也不生成译注；菜单点击时给出明确提示。
-- 现有缓存（`CACHE_VERSION = 7`）保持有效；不因加校对/显示模式而整库失效；`.reviewed` 只是新增 sidecar。
-- 所有新用户可见文案同时提供 `values/strings.xml`（英文）与 `values-zh-rCN/strings.xml`（中文）。
-- 本地环境无 JDK 25 / Android SDK / adb / emulator：编译、单测、签名校验由分支 CI 执行；不得声称本地 Gradle 通过。纯逻辑测试必须进入 `app/src/test/java/org/schabi/newpipe/bisub/` 并由 CI `testDebugUnitTest --tests "org.schabi.newpipe.bisub.*"` 执行。
-- 发布 `bypipe-5` 不在本计划自动执行范围；实现/CI/独立代码 review 通过后，发布需另行授权，且按已验证流程走 PR 合并（GitHub web-flow 签名）后 dispatch `publish_release=true`。
+- **原子校对**：校对只在缓存副本上执行；只有全部窗口成功才原子写回 `.vtt`/`.meta`/`.reviewed`。任何失败/部分成功/预算耗尽/解析异常都丢弃全部校对改动，原 `.vtt` 与 `.reviewed` 不变（B1）。
+- 既有 `patches/` 的补丁**内容**不变；新功能以新提交 `0079`–`0083` 追加。`git format-patch --start-number=1 994c63d..HEAD` 会重写所有补丁文件的序号前缀与 `[PATCH n/81]` 计数（新提交对应文件 `0077-0079-…` … `0081-0083-…`，总数 81）；这是预期行为，不手工改旧补丁内容。
+- 不改变 VTT 两行结构、按唯一原文去重的 `translationMap`、`CACHE_VERSION = 7`；`.reviewed` 只是新增 sidecar；旧缓存仍有效。
+- 免费/传统 MT 引擎（google/microsoft/deepl/libre/baidu/niutrans）不执行全文校对、不生成译注；菜单点击时明确提示。
+- **不写 `caption_user_set_key`**：显示模式选择/详情页完成回调都不修改播放器的字幕语言偏好；只有播放器自身的既有选轨流程会在用户/现有自动逻辑选 bisub 轨时写该 key（M1）。
+- 显示模式是全局偏好（A1）；模式选择**不强制切换播放器轨道、不重建 source**；只做 style-only 刷新（M2）。
+- 所有新用户可见文案同时提供 `values/strings.xml`（英文）与 `values-zh-rCN/strings.xml`（中文）；`bisub_toast_ready` 的参数个数变更与 `notifyReady` 调用点必须在同一提交内完成。
+- 本地环境无 JDK 25 / Android SDK / adb / emulator：编译、单测、签名校验由分支 CI 执行；不得声称本地 Gradle 通过。纯逻辑测试必须不依赖 Android 运行时/`Looper`/`org.json`（解析器单测除外，通过 testImplementation 引入真实 org.json）。
+- **发布门禁**：用户只批准「执行计划」不等于批准发布。由于合并实现 PR 会改变 `patches/**` 指纹、下一次 schedule 可能自动发 bypipe-5，**未获得发布授权前不要合并实现 PR 到 main**；合并实现 PR 即视为发布授权；合并后立即 dispatch `publish_release=true` 并取消任何抢跑的 schedule run。
 
 ## 审查重点（Review Focus）
 
-1. **长视频窗口边界**：全文校对按 60 行/6000 字符切窗并带 10 行前后上下文；跨窗句子可能被拆开，不能因窗口切分造成漏校或索引错位。期望：每个唯一行恰好被校一次，越界/空行/错位返回一律丢弃并保留初译。
-2. **校对失败不毁缓存**：429/5xx/超时/输出截断/JSON 损坏/模型返回空/预算耗尽时，`.done` 与初译仍可用；不得把「已校对」标错或把译文写空。期望：只有全部窗口成功才写 `.reviewed`；部分成功可落盘但不得标记已校对。
-3. **译文/双语切换与播放器状态**：选择「只显示译文」后，当前播放立即只显示译文；旋转/重建/重新进播放器仍保持模式；切回普通字幕/关闭字幕后不被 bisub 样式劫持；译注随译文显示且不破坏点词查词（只显示译文时查词禁用）。
-4. **菜单状态竞争**：翻译中、校对中、已校对、已缓存多 profile、播放器正在放本视频/别的视频时，按钮文案与可点击项必须一致；校对中不能同时删除/重翻缓存；重复点击不得启动第二个任务。
-5. **译注滥用与长度**：模型可能给普通词加注、把注写进原文或漏译；校对必须能补充/纠正/删除不必要译注。期望：每行最多 1 条、短注、只在必要时出现；超长/空/回退成源语言的「修订」被拒绝。
-6. **旧缓存与多 profile**：`bypipe-4` 已有缓存（无 `.reviewed`）可直接手动全文校对，不需重译；不同 profile 的缓存/active profile 切换后菜单行为正确；重译/删除缓存时 `.reviewed` 不残留。
+1. **原子校对与 `.reviewed`**：失败/部分成功/429/截断/坏 JSON/空响应/预算耗尽/写盘异常时，原缓存与 `.reviewed` 必须原封不动；不得把「空回复」当「无改动」并写 `.reviewed`；不得在已校对缓存重校失败时破坏原状态。
+2. **窗口/索引/解析**：每个唯一行恰好被校一次；单窗只在 ≤60 行且 ≤12000 字符时使用；严格解析器拒绝缺 `t`、别名键、顶层数组、缺 `i`、非整数/越界/重复 `i`、空 `r`、0-based 回退；窗口二分时索引偏移正确。
+3. **并发/生命周期**：`startProofread` 的 finally 必须清理 `REVIEW_IN_FLIGHT`/`LAST_REVIEW_PROGRESS` 并保证 `onProofreadFinished` 一定到达；不泄漏非 daemon 线程；`future.get`/中断/异常不杀死任务；完成顺序为写盘→移除 in-flight→移除 listener→回调；`attachButton` 在校对中/自动校对中重放正确状态。
+4. **重译/删除竞争**：`confirmRetranslate`、`startTranslationWithProfile` 在切换 active profile 前检查校对中/删除失败；`deleteCachedSubtitle` 能从文件名还原 cacheKey 并拒绝校对中的删除；校对中不残留 `.reviewed`。
+5. **显示模式**：不写 `caption_user_set_key`、不强制切轨/重建；只显示译文时用不透明 alpha（1f），点词查词禁用且提示；非 bisub 轨不被劫持；旋转/重进/切轨/播放器未打开时的行为明确。
+6. **译注约束**：长度/每行条数/首次出现/标记规范化有 prompt + 守卫；普通词不加注；「争议词语」含义在 §10 请用户确认；内联显示不破坏字幕长度/只显示译文。
+7. **可测试性与流程**：纯逻辑不触碰 `BisubManager`/`BisubPrefs` 的 Android 静态初始化；测试不依赖 `Config` 私有构造；严格解析器测试用真实 org.json；UI 状态矩阵有纯 helper 测试；补丁/CI/发布门禁与 schedule 竞争写清。
 
-## 1. 背景与现状（证据）
+## 1. 背景、现状与结论（证据）
+
+**结论：需要在翻译完成后增加「全文校对」第二遍。** 当前管线只保证**完整性**（缺失行修复），不保证**质量/一致性**；跨批上下文缺失是结构性的，不能靠调 prompt 解决。
 
 当前字幕管线（`/root/Projects/.cache/sync-571/PipePipeClient`，`bypipe-rebase` 0078；与 main 的 `patches/` 一致）：
 
@@ -40,11 +45,12 @@
 2. 分批翻译：默认 `BATCH_SIZE_DEFAULT = 40`、`CONCURRENCY_DEFAULT = 12`（`BisubPrefs.java:34`–`37`）；每批只把本批行传给 LLM（`SubtitleTranslator.buildPayload` `1592`，`buildSubtitlePrompt` `1616`）；prompt 第 2 条声称「用周围行做上下文」，实际跨批不可见。
 3. 缺失修复：仅对空译文行做 5 行/批、最多 2 轮的 `repair`（`BisubManager.java:1154`–`1191`），不做语义质量检查。
 4. 完成写入：全满后写 `.meta`、`.done`（`1218`–`1220`）；`isCompleteCache` 只检查每 cue 是否有非空译文（`411`–`436`）；缓存 key 只含 `CACHE_VERSION/videoId/源语言/auto/provider/model/targetLanguage`（`373`–`375`）。
-5. 现有缓存读取能力：`recoverCompletedTranslations` 能从双语 VTT 恢复 `source → translation`（`1247`–`1277`）；`VttParser.parse` 可用于读回缓存。
-6. 详情页：当前按钮点击始终 `showProfileDialog()`（`BisubDetailController.java:148`–`152`、`260`–`308`）；完成时直接 `refreshSourcesAndSelectBilingualTrack(activeBilingualTrackLanguage)`（`117`–`131`）；`confirmRetranslate` 已有「删除缓存并重译」流程（`310`–`324`）。
-7. 字幕轨：每个 profile 一条 `Bilingual（profile）` 轨（`BisubManager.listCompletedBilingualTracks` `599`–`649`）；`VideoPlaybackResolver` 把这些轨插在字幕区最前（`VideoPlaybackResolver.java:175`–`197`）；`PlayerTracksController.applyBisubStyleIfSelected` 对 `bilingual` 前缀切到自绘 `BisubSubtitleView`（`PlayerTracksController.kt:111`–`162`）。
-8. 渲染：`BisubSubtitleView` 固定把 cue 第一行当原文、第二行当译文（`BisubSubtitleView.java:432`–`445`）；当前无「只显示译文」模式，也无译注样式/字段。
+5. 缓存读取：`recoverCompletedTranslations` 能从双语 VTT 恢复 `source → translation`（`1247`–`1277`）；`VttParser.parse` 可读回缓存。
+6. 详情页：当前按钮点击始终 `showProfileDialog()`（`BisubDetailController.java:148`–`152`、`260`–`308`）；完成时直接 `refreshSourcesAndSelectBilingualTrack(activeBilingualTrackLanguage)`（`117`–`131`）；`confirmRetranslate` 已有「删除缓存并重译」流程（`310`–`324`），但忽略删除返回值且 `startTranslationWithProfile` 先切 active（M7）。
+7. 字幕轨：每个 profile 一条 `Bilingual（profile）` 轨（`BisubManager.listCompletedBilingualTracks` `599`–`649`）；`VideoPlaybackResolver` 插在字幕区最前（`VideoPlaybackResolver.java:175`–`197`）；`PlayerTracksController.applyBisubStyleIfSelected` 对 `bilingual` 前缀切到自绘 `BisubSubtitleView`（`PlayerTracksController.kt:111`–`162`）。
+8. 渲染：`BisubSubtitleView` 固定把 cue 第一行当原文、第二行当译文（`BisubSubtitleView.java:432`–`445`）；无「只显示译文」，无译注字段/样式。
 9. 文本翻译（标题/简介/评论）：`BisubTextTranslator` 3000 字分块顺序翻译（`BisubTextTranslator.java:238`–`255`），不在本次范围。
+10. 单测环境：`app/build.gradle` 仅 `testImplementation junit:4.13.2`，无 Robolectric/Mockito/testOptions；`BisubManager` 静态 `Handler MAIN = new Handler(Looper.getMainLooper())`（`BisubManager.java:206`）使任何触碰其静态成员的 JVM 单测在类初始化时失败；`BisubPrefs.Config` 构造器 private；`org.json` 未在 test runtime；现有 `SubtitleTranslatorTest`/`VttParserTest` 只测无 Android 依赖的静态方法。
 
 ## 2. 需求与决策
 
@@ -52,32 +58,37 @@
 
 1. **全文校对（方案 A）**
    - 设置项「翻译完成后全文校对」，默认关；仅 LLM profile 生效。
-   - 也可在译文已存在时从按钮菜单手动触发「全文校对」（包括对旧缓存升级校对，不重译）。
-   - 校对失败/超时/限流不阻塞、不破坏初译；可重试。
+   - 译文已存在时可在按钮菜单手动触发「全文校对」（含旧缓存升级校对，不重译）。
+   - 失败/超时/限流不阻塞、不破坏初译；可重试；不自动改变已校对状态。
 2. **已翻译后的详情按钮菜单**
-   - 无译文：按钮为「双语」，点击后弹出翻译服务选择（现有流程）。
-   - 译文已存在：按钮点击弹出选项：**只显示译文 / 双语 / 全文校对 / 重新翻译**。
-   - 「重新翻译」复用现有 profile 选择 + 缓存覆盖确认流程。
+   - 无译文：按钮「双语」，点击弹翻译服务选择（现有流程）。
+   - 译文已存在：按钮点击弹 **只显示译文 / 双语 / 全文校对 / 重新翻译**。
+   - 「重新翻译」复用现有 profile 选择 + 缓存覆盖确认流程；若开启自动校对，确认文案注明翻译后会再自动全文校对。
 3. **显示模式**
-   - 「只显示译文」：播放器内该 bisub 轨只显示译文行（含内联译注），原文层隐藏；点词查词禁用。
-   - 「双语」：原样显示原文 + 译文（含译注）。
-   - 选择后若播放器正在播放本视频：立即刷新并生效；否则写入偏好，下一次播放自动采用；按钮文案反映当前模式。
+   - 「只显示译文」：`BisubSubtitleView` 只绘译文行（含内联译注），alpha 1f；点词查词禁用并提示。
+   - 「双语」：原文 + 译文（含译注）。
+   - 全局偏好（默认双语），可在按钮菜单与设置页切换；切换只改绘制模式（style-only），不强制切换轨道/不重建 source；播放器未打开或当前未选 bisub 轨时保存偏好，选中 bisub 轨即生效。
 4. **译注**
-   - 在翻译 prompt 与校对 prompt 中增加约束：对有争议的译法、专业/技术名词、生僻词、双关/文字游戏、文化典故/习语等，在译文中内联一条简短译注。
-   - 格式：中文目标 `译文（译注：…）`；非中文目标 `translation (TN: …)`。
-   - 每行最多 1 条；只解释原文含义/取舍；不替代译文；普通词、清晰专名、上下文已说明的不加注。
-   - 首版内联显示（随译文同字号），不新增 VTT 第三行/独立注释字段；独立小字注留作后续增强。
+   - 翻译 prompt 与校对 prompt 增加约束：对有争议的译法/敏感争议术语、专业/技术名词、生僻词、双关/文字游戏、文化典故/习语等，在译文末尾内联一条简短译注。
+   - 格式：中文目标 `译文（译注：…）`；非中文 `translation (TN: …)`。
+   - 每行最多 1 条；单条注 ≤24 个汉字或 ≤60 个拉丁字符；同一术语/双关/典故只在首次出现时注，后续不重复；普通词、清晰专名、上下文已自明的不加注；注只解释原文含义/取舍，不站队、不添加新事实。
+   - 首版内联显示（随译文同字号）；不新增 VTT 第三行/独立注释字段。
+5. **流程**
+   - 计划先独立 review、修订，再交用户审阅；用户批准后才实现；实现后独立 code review + CI + APK 静态检查；发布另行授权。
 
 ### 2.2 关键设计假设（用户可在审阅时否决）
 
-- **A1 显示模式是全局偏好**（`bisub_display_mode`，默认 `bilingual`），不是逐视频/逐 profile 记忆；任一视频的按钮菜单切换后对所有 bisub 轨生效。
-- **A2 保留每个 profile 单条 bisub 轨**（`Bilingual（profile）`），不新增「译文（profile）」重复轨；显示模式只改变 `BisubSubtitleView` 的绘制。这样播放器字幕菜单不膨胀、不改 resolver。
-- **A3 菜单选项作用于当前 active profile 的缓存**；其他 profile 的缓存仍通过播放器字幕菜单选择；「重新翻译」可切到/覆盖所选 profile。
+- **A1 显示模式是全局偏好**（`bisub_display_mode`，默认 `bilingual`），不是逐视频/逐 profile；任一视频按钮菜单或设置页切换后对所有 bisub 轨生效。
+- **A2 保留每个 profile 单条 bisub 轨**（`Bilingual（profile）`），不新增「译文（profile）」轨；显示模式只改变 `BisubSubtitleView` 绘制。
+- **A3 菜单选项作用于当前 active profile 的缓存**；其他 profile 缓存仍通过播放器字幕菜单选择；「重新翻译」可切到/覆盖所选 profile。
 - **A4 自动校对只作用于启用后新完成的翻译**；已有完成缓存不自动后台重校，由用户点「全文校对」升级。
-- **A5 菜单的「全文校对」对已校对缓存允许再次校对**（点击时先确认）；`.reviewed` 仅表示最近一次完整校对成功。
-- **A6 校对使用当前 active LLM profile（与首译同一模型）；本次不做独立校对模型 profile。
-- **A7 本轮只做字幕；标题/简介/评论的文本翻译不校注、不校译。
+- **A5 「全文校对」对已校对缓存可再次校对**（菜单显示 `全文校对（已校对）`，点击先确认）；重校失败保持原缓存与原 `.reviewed`。
+- **A6 校对使用当前 active LLM profile（与首译同一模型）；不做独立校对模型配置。
+- **A7 本轮只做字幕；标题/简介/评论不校注、不校译。
 - **A8 译注内联显示，不改 `VttParser`/缓存 schema；「只显示译文」时译注随译文显示。
+- **A9 不自动把 bisub 轨设为下一次播放的默认字幕**（不写 `caption_user_set_key`）；用户仍通过播放器字幕菜单选择 bisub 轨。现有「翻译在播放器打开时完成 → 自动选 bisub 轨并写 caption key」行为保留（只在用户在场观察到完成时触发，不在 attach 时重放）。
+- **A10 「只显示译文」时不做译文点词查词**（字典查原文词）；toast/README 明示。后续可评估译文查词。
+- **A11 「争议词语」包含两类：译法有争议的词，以及敏感/争议性议题术语；译注只解释含义/背景，不站队。**
 
 ### 2.3 非目标（YAGNI）
 
@@ -86,495 +97,497 @@
 - 不做标题/简介/评论的全文校对或译注。
 - 不做独立校对模型 profile、术语表导入/导出、GLOSSARY 设置 UI。
 - 不做 VTT 第三行/小字号译注渲染、译注单独弹出查看。
-- 不做实时/流式校对、增量翻译中校对。
-- 不改播放器字幕轨选择 UI、不改 resolver 轨顺序、不改显示模式为逐视频。
+- 不做校对中途取消按钮（预启动确认 + 独立 10 分钟预算 + 失败回退；校对中按钮禁用；见 §7 限制）。
+- 不做逐视频/逐 profile 显示模式记忆；不做「只显示译文」下的译文查词。
+- 不改播放器字幕轨选择 UI、不改 resolver 轨顺序、不改 `caption_user_set_key` 语义。
 
 ## 3. 文件结构（锁定修改面）
 
 | 文件 | 职责 / 改动 |
 |---|---|
-| `app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java` | 新增 `Config.autoProofread`（读 `bisub_auto_proofread_key`）、显示模式常量/读写（`bisub_display_mode_key`）、`setPreferredCaptionLanguage` 辅助；`configOf`/`freeEngineConfig` 适配构造器。 |
-| `app/src/main/res/xml/bisub_settings.xml` | 新增「翻译完成后全文校对」SwitchPreference（默认关，summary 说明仅 LLM、成本、失败回退）。 |
-| `app/src/main/res/values/settings_keys.xml` | 新增 `bisub_auto_proofread_key`、`bisub_display_mode_key`。 |
-| `app/src/main/res/values/strings.xml`、`values-zh-rCN/strings.xml` | 新设置/菜单/按钮/toast/确认文案；更新 `bisub_toast_ready`（不再提示旧轨道名）。 |
-| `app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java` | 字幕 prompt 增加译注约束；新增校对 prompt/payload/响应解析/`proofreadBatch`；抽取共享 chat 请求执行 helper（不改翻译行为）；暴露包内可见纯 helper 供单测。 |
-| `app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java` | `.reviewed` sidecar；`hasCompletedTranslation`/`isProofread`/`isProofreading`/`isProofreadSupported`/`startProofread`；`runProofread` 窗口/并发/预算/守卫/落盘；自动校对 hook；`ButtonListener` 增加 `onProofreadStarting/Progress/Finished` 默认方法；`attachButton` 兼容校对中；`deleteTranslationCache`/`deleteCachedSubtitle` 删 `.reviewed`；`notifyReady` 文案适配。 |
-| `app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java` | 按钮状态机与菜单：无译文 → 服务选择；有译文 → 选项菜单；模式选择写偏好/刷新/按钮文案；全文校对启动/确认/进度/失败回退/刷新；重新翻译复用 profile picker；校对中禁止重译。 |
-| `app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java` | `setTranslationOnly(boolean)`；只绘译文层（fallback 原文）；禁用 hitLayers/点词；预览保持双语。 |
-| `app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt` | 选中 bisub 轨时按 `BisubPrefs.isTranslationOnly` 设置视图模式；诊断日志补充 mode；非 bisub 轨保持原逻辑。 |
-| `app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java` | 译注 prompt/标记/校对 prompt/payload 解析的单测。 |
-| `app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadTest.java`（新增） | 窗口切分、上下文、改动守卫、译注计数、缓存读回/重组的单测。 |
-| `README.md`、`docs/ARCHITECTURE.md` | 新功能、成本/限制、缓存 sidecar、显示模式、译注、文件/测试索引、补丁计数；计划执行记录。 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java` | 新增 `Config.autoProofread`（读 `bisub_auto_proofread_key`）；显示模式常量/读写（委托 `BisubUiState.normalizeDisplayMode`）；`configOf`/`freeEngineConfig` 适配；**不**提供 caption key 写入。 |
+| `app/src/main/res/xml/bisub_settings.xml` | 新增自动校对 SwitchPreference（默认关）与显示模式 ListPreference（双语/只显示译文，默认双语）；summary 说明成本/范围。 |
+| `app/src/main/res/values/settings_keys.xml` | 新增 `bisub_auto_proofread_key`、`bisub_display_mode_key` 及 entries/values 数组。 |
+| `app/src/main/res/values/strings.xml`、`values-zh-rCN/strings.xml` | 全部新设置/菜单/按钮/toast/确认文案；`bisub_toast_ready` 改为 2 参数中性文案（与 `notifyReady` 同提交）。 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java`（新增，Android-free） | 纯逻辑：常量、`ReviewWindow`、`ReviewSnapshot`、`buildReviewWindows`、`loadReviewSnapshot`、`applyReviewChanges`、译注标记/计数/长度 helper、目标语言判断。无 Android/`Log`/`Looper`/`JSONObject` 依赖。 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java`（新增，Android-free） | 纯 UI 状态：`ButtonState` 枚举、`resolveButton(...)`、`shouldApplyCompletionSideEffects(observed)`、菜单选项常量/顺序、显示模式常量与 `normalizeDisplayMode`。 |
+| `app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java` | 字幕 prompt 译注约束；`buildSubtitlePrompt(count, targetLanguage)` / `buildProofreadPrompt(count, targetLanguage)`、`buildProofreadUserMessage(ReviewWindow)`、`proofreadBatch(ReviewWindow, Config)`、严格 `parseProofreadChanges(content, count)`；抽取共享 chat 请求执行 helper；**不复用** `extractTranslations` 解析校对响应。 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java` | `.reviewed` sidecar 与失效清理；`hasCompletedTranslation/isProofread/isProofreading/isProofreadSupported/startProofread`；`REVIEW_IN_FLIGHT`/`LAST_REVIEW_PROGRESS`；`ReviewJob`/`runProofread`/`proofreadTarget`；自动 hook；`ButtonListener` 新默认回调；`attachButton`/`registerListener`/`startTranslation`/`startTranslationWithProfile`/`delete*` 适配；自动失败 toast；`notifyReady` 适配。 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java` | 按钮状态机（`BisubUiState`）与四选项菜单；模式选择（仅改偏好 + style-only 刷新 + toast，不写 caption key / 不切轨）；校对确认/启动/进度/成功刷新/失败回退；重新翻译守卫（校对中/删除返回值/`startTranslationWithProfile` 返回值）；attach 与完成副作用分离。 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java` | `setTranslationOnly(boolean)`；单层绘制译文（fallback 原文），alpha 1f；不建 hitLayers；`onTouchEvent` 返回 false；预览保持双语。 |
+| `app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt` | 选中 bisub 轨时按 `BisubPrefs.isTranslationOnly` 设 `setTranslationOnly`；新增 style-only `applyBisubDisplayMode(tracks)` 与 `getCurrentTextTrackLanguage(tracks)`（不重建字幕菜单）；诊断日志。 |
+| `app/src/main/java/org/schabi/newpipe/player/Player.java` | 新增 `refreshBisubDisplayMode()`（style-only，传当前 `Tracks` 给 `tracksController.applyBisubDisplayMode`，不调用完整 `onTextTracksChanged`）与 `getCurrentCaptionLanguage()`（查当前字幕轨语言，供校对完成后仅刷新匹配的 bisub 轨）；不改 `refreshSourcesAndSelectBilingualTrack` 行为。 |
+| `app/build.gradle` | 仅测试依赖新增 `testImplementation 'org.json:json:20240303'`，供严格解析器 JVM 单测使用；不改生产依赖。 |
+| `app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java`（新增） | Android-free 纯逻辑测试：窗口、上下文、守卫、译注规范化/长度、缓存快照 round-trip、模式归一化/状态矩阵。 |
+| `app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java`（新增） | `resolveButton` 全矩阵、选项顺序、完成副作用判定、显示模式归一化。 |
+| `app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java` | 译注 prompt、proofread prompt、`buildProofreadUserMessage`（Map，无 JSONObject）、`parseProofreadChanges` 严格解析（真实 org.json）与现有 4 项回归。 |
+| `README.md`、`docs/ARCHITECTURE.md` | 新功能、成本/限制、`.reviewed`、窗口/守卫、显示模式（全局/不切轨/不查词）、译注约束、测试/文件索引、补丁计数（81）。 |
 
-不改：`VttParser.java`、`VideoPlaybackResolver.java`、`Player.java`、`PlayerMenuController.kt`、`BisubTextTranslator.java`（除非实现时发现必要，需在计划修订中说明）。
+不改：`VttParser.java`、`VideoPlaybackResolver.java`、`PlayerMenuController.kt`、`BisubTextTranslator.java`；`BisubManager` 纯逻辑不得留任何需要 JVM 单测触碰的静态 helper。
 
 ## 4. 详细设计
 
-### 4.1 缓存与 `.reviewed` 标记
+### 4.1 缓存、`.reviewed` 与原子提交
 
-- 保持 `CACHE_VERSION = 7`、VTT 两行格式、`translationMap` 去重模型。
-- `CacheTarget` 增加 `File reviewedFile = sibling(cacheFile, ".reviewed")`；`isReviewed(target) = target.reviewedFile.exists()`。
-- 完成新翻译：
-  - 若 `cfg.autoProofread && LLM`：在缺失修复完成且 `translatedCount == totalTarget` 后、写 `.meta/.done` 前运行 `proofreadTranslations(...)`；全部窗口成功才写 `.reviewed`；校对失败/部分完成仍写 `.done`（初译/部分改进可用），不写或删除 `.reviewed`。
-  - 未启用自动校对：行为与现在一致（`.done`，无 `.reviewed`），旧缓存完全兼容。
-- 手动 `startProofread`：从已完成缓存读回（第 4.3 节），校对后原子重写 `.vtt`；全部窗口成功写 `.reviewed`；若部分改动落盘但未全部成功，删除 `.reviewed`；若失败且无改动，保留原 `.reviewed` 状态。
-- `deleteTranslationCache` 与 `deleteCachedSubtitle` 同时删除 `.reviewed`；`confirmRetranslate` 复用 `deleteTranslationCache`，无需另改删除逻辑。
-- 缓存列表/播放器只需 `.vtt` 与 `.done`；`.reviewed` 不影响 `isDone`/`isCompleteCache`/resolver 轨。
-- `recoverCompletedTranslations` 不需要改（`.reviewed` 不参与恢复）。
+- 保持 `CACHE_VERSION = 7`、VTT 两行格式、`translationMap` 去重模型、`isDone`/`isCompleteCache` 语义。
+- `CacheTarget` 增加 `File reviewedFile = sibling(cacheFile, ".reviewed")`。
+- **原子校对**：
+  - 自动校对在 `translationMap` 的副本上运行；只有全部窗口成功才用副本替换 `translationMap`、原子写 `.vtt`、写 `.meta`、写 `.reviewed`，最后写 `.done`。
+  - 手动校对从缓存读回 `ReviewSnapshot`，在副本上运行；只有全部窗口成功才原子写 `.vtt`、更新 `.meta`、写 `.reviewed`；失败/部分/预算耗尽/解析异常/写盘异常**不写任何文件**，原 `.vtt` 与原 `.reviewed` 保持原样。
+  - 校对成功且无改动：不重写 `.vtt`（或写回相同内容），写 `.reviewed`；`changed` 计数用于日志。
+  - 重校失败：原缓存与原 `.reviewed` 不动；`isProofread()` 仍为之前状态（若之前已校对），toast 明确「校对失败，已保留原译文」。
+- `.reviewed` **失效清理**（仅在缓存被替换/删除/判定无效时；校对失败绝不删除）：
+  1. `generateAndCache` 开头（任何新翻译/重译写缓存前）`target.reviewedFile.delete()`；
+  2. `isDone` 发现 `.vtt` 不完整时：删 `.done` 同时删 `.reviewed`；
+  3. `listCachedSubtitles` 发现不完整条目时：删 `.done` 同时删 `.reviewed`；
+  4. `deleteTranslationCache` 与 `deleteCachedSubtitle`：删 `.done/.meta/.reviewed/.vtt`；
+  5. 校对成功完成才 `atomicWriteCache(reviewedFile, "")`。
+- 手动校对读取现有缓存（包括 bypipe-4 旧缓存，无 `.reviewed`）：不改 cache key、不重译；完成即升级为已校对。
+- `deleteCachedSubtitle(CachedSubtitle)` 的 cacheKey 由文件名还原：`v7-<cacheKey>.vtt` → 去掉 `v` + `CACHE_VERSION` + `-` 与 `.vtt`；用该 key 检查 `REVIEW_IN_FLIGHT` 并拒绝删除（返回 false）。`pruneCachedSubtitles` 遇 false 会 break（现有逻辑），校对期间暂停该轮清理，属可接受，文档说明。
+- `isDone(target)` 在手动校对期间仍为 true（旧 `.done` 保留），播放器可继续播放旧译文；校对完成由 controller 触发刷新。
 
 ### 4.2 偏好与显示模式
 
+`BisubUiState`（纯）：
+- `DISPLAY_MODE_BILINGUAL = "bilingual"`、`DISPLAY_MODE_TRANSLATION_ONLY = "translation_only"`；`normalizeDisplayMode(@Nullable String)`：合法值原样，否则回退 `bilingual`。
+- 菜单选项常量：`OPTION_TRANSLATION_ONLY = 0`、`OPTION_BILINGUAL = 1`、`OPTION_PROOFREAD = 2`、`OPTION_RETRANSLATE = 3`、`OPTION_COUNT = 4`（controller 按此顺序构建 items）。
+- 按钮状态：
+  ```java
+  public enum ButtonState { HIDDEN, IDLE, TRANSLATING, PROOFREADING, DONE_BILINGUAL, DONE_TRANSLATION_ONLY, FAILED }
+  public static ButtonState resolveButton(boolean unavailable, boolean hasTranslation,
+          boolean translating, boolean proofreading, boolean failed, boolean translationOnly);
+  public static boolean shouldApplyCompletionSideEffects(boolean observedProgress);
+  ```
+  优先级：`unavailable → HIDDEN`；`proofreading → PROOFREADING`（即使 `hasTranslation=false`，覆盖自动校对中 attach）；`translating → TRANSLATING`；`failed → FAILED`；`hasTranslation → DONE_*`；否则 `IDLE`。`shouldApplyCompletionSideEffects` 仅在用户在场观察到进度（`onStarting/onProgress` 或 `onProofreadStarting/onProofreadProgress`）时返回 true，区分 attach 重放与真实完成。
+
 `BisubPrefs`：
-- `Config` 新增 `public final boolean autoProofread`；`configOf` 读取 `bisub_auto_proofread_key`（默认 false）；`freeEngineConfig` 传 false；`isUsable()` 不变。
-- 显示模式常量：
-  - `DISPLAY_MODE_BILINGUAL = "bilingual"`
-  - `DISPLAY_MODE_TRANSLATION_ONLY = "translation_only"`
-- `getDisplayMode(Context)`：读 `bisub_display_mode_key`，非法/缺失回退 `bilingual`。
-- `setDisplayMode(Context, String)`：只接受两值。
-- `isTranslationOnly(Context)` 便捷方法。
-- `setPreferredCaptionLanguage(Context, String language)`：写默认 SharedPreferences 的 `caption_user_set_key`（与 `Player`/`PlayerMenuController` 同一 prefs），用于「播放器未打开时提前选择 bisub 轨」；`Player.refreshSourcesAndSelectBilingualTrack` 已在播放时自行写该 key。
-- `normalizeDisplayMode(@Nullable String)` 包内可见纯 helper 供单测。
+- `Config` 新增 `public final boolean autoProofread`；`configOf` 读 `bisub_auto_proofread_key` 默认 false；`freeEngineConfig` 传 false；`isUsable()` 不变。`Config` 构造器保持 private；测试不构造 `Config`（见 §4.4/§4.5）。
+- `getDisplayMode(Context)` 读 `bisub_display_mode_key` 并用 `normalizeDisplayMode`；`setDisplayMode(Context, String)` 只接受合法值；`isTranslationOnly(Context)`。
+- **不提供** `setPreferredCaptionLanguage`；不写 `caption_user_set_key`（A9/M1）。
+- 设置页新增 ListPreference（`bisub_display_mode_key`，entries `双语`/`只显示译文`，values `bilingual`/`translation_only`，default `bilingual`）；`BisubSettingsFragment` 无需专门代码（若发现需绑定，在 Task 1 记录并补最小代码）。
+- 显示模式全局生效（A1）；toast 文案包含「对所有双语字幕生效」；设置页提供可发现/可恢复入口（m1）。
 
-说明：显示模式是全局偏好（A1）；不新增设置页控件，只由按钮菜单切换。按钮文案据 `isTranslationOnly` 显示「译文」或「双语」。
-
-### 4.3 校对引擎（BisubManager + SubtitleTranslator）
+### 4.3 校对编排（BisubManager）
 
 #### 4.3.1 API 与状态
 
-`BisubManager` 新增公开方法：
-
 ```java
-public boolean hasCompletedTranslation(@NonNull StreamInfo info);   // active profile 已 done
-public boolean isProofread(@NonNull StreamInfo info);                // done && .reviewed
-public boolean isProofreading(@NonNull StreamInfo info);             // REVIEW_IN_FLIGHT 含 cacheKey
-public boolean isProofreadSupported(@NonNull StreamInfo info);       // active cfg 非传统 MT
-public boolean startProofread(@NonNull StreamInfo info,
-                              @NonNull ButtonListener listener);
+public boolean hasCompletedTranslation(@NonNull StreamInfo info);
+public boolean isProofread(@NonNull StreamInfo info);
+public boolean isProofreading(@NonNull StreamInfo info);
+public boolean isProofreadSupported(@NonNull StreamInfo info);
+public boolean startProofread(@NonNull StreamInfo info, @NonNull ButtonListener listener);
+public boolean startTranslationWithProfile(@NonNull StreamInfo info,
+        @NonNull ButtonListener listener, @NonNull BisubPrefs.ProviderProfile profile);
 ```
 
-- `startProofread`：target 不存在/未完成/传统引擎 → 返回 false（不回调）；已有校对任务 → `registerListener` + replay 校对进度（无进度则 `onProofreadStarting`），返回 true；否则 `REVIEW_IN_FLIGHT.putIfAbsent`、`registerListener`、`MAIN.post(listener::onProofreadStarting)`、提交 `WORKER` 执行 `proofreadTarget`；完成后 `REVIEW_IN_FLIGHT.remove`、`notifyProofreadFinished(key, success)`；返回 true。
-- `REVIEW_IN_FLIGHT`：`ConcurrentHashMap<String, Boolean>`；键同 cacheKey。
-- `ButtonListener` 新增默认方法（不破坏现有实现）：
-  - `default void onProofreadStarting() {}`
-  - `default void onProofreadProgress(int done, int total) {}`
-  - `default void onProofreadFinished(boolean success) {}`
-- `notifyProofreadProgress`：更新 `LAST_REVIEW_PROGRESS` 并向 `LISTENERS` 发 `onProofreadProgress`（主线程）；`notifyProofreadFinished`：清 `LAST_REVIEW_PROGRESS`，向 listener 发 `onProofreadFinished(success)`，移除 listener 列表。
-- `registerListener`：若目标处于 `REVIEW_IN_FLIGHT`：`LAST_REVIEW_PROGRESS` 存在则重放 `onProofreadProgress`，否则投递 `onProofreadStarting`；否则重放 `LAST_PROGRESS` 的 `onProgress`；避免 attach 时误显示翻译百分比或按钮停留在错误状态。
+- `startProofread`：`target == null || !isDone(target) || isTraditionalEngine` → 返回 false（无回调）；已有校对任务 → `registerListener`（重放进度或 `onProofreadStarting`），返回 true；否则 `REVIEW_IN_FLIGHT.putIfAbsent(key, TRUE)` 成功 → `registerListener`、`MAIN.post(listener::onProofreadStarting)`、`WORKER.submit(...)`；返回 true。
+- 校对 worker 必须：
+  ```java
+  boolean ok = false;
+  try { ok = proofreadTarget(target, System.currentTimeMillis() + PROOFREAD_BUDGET_MS); }
+  catch (Exception e) { log; ok = false; }
+  finally { REVIEW_IN_FLIGHT.remove(key); LAST_REVIEW_PROGRESS.remove(key); }
+  notifyProofreadFinished(key, ok);
+  ```
+  任何 `RuntimeException`/`Error` 也保证 finally 清理并回调（`Error` 可记录后重抛；`finally` 仍执行）。
+- `notifyProofreadFinished(key, success)`：**先** `LISTENERS.remove(key)`，再 `MAIN.post` 分发 `onProofreadFinished(success)`；清 `LAST_REVIEW_PROGRESS`。顺序：写盘 → `REVIEW_IN_FLIGHT.remove` → `notifyProofreadFinished`（listener 先移除再回调）。
+- `notifyProofreadProgress`：存 `LAST_REVIEW_PROGRESS`，`MAIN.post` `onProofreadProgress(done,total)`。
+- `registerListener`：`LISTENERS` 去重后加入；若 `REVIEW_IN_FLIGHT` 含 key：`LAST_REVIEW_PROGRESS` 存在则 replay `onProofreadProgress`，否则 `MAIN.post(listener::onProofreadStarting)`；否则 replay `LAST_PROGRESS` 的 `onProgress`。
 - `attachButton`：
-  1. `isDone(target)` 且 `REVIEW_IN_FLIGHT` 含 key → `registerListener`（重放校对进度）并返回（不调用 `onFinished`）；
-  2. `isDone` → `onFinished(true)`；
-  3. 翻译 in-flight → `registerListener`；
+  1. target null → `onUnavailable`；
+  2. `isDone(target)`：若 `REVIEW_IN_FLIGHT` 含 key → `registerListener`（不调 `onFinished`）；否则 `onFinished(true)`；
+  3. 翻译 in-flight（`IN_FLIGHT` 含 key）→ `registerListener`；
   4. 否则 `onIdle`。
-- `startTranslation`：若 `REVIEW_IN_FLIGHT` 含 key → `listener.onUnavailable()` 或直接返回（controller 已禁止；manager 兜底返回不启动）。
-- `deleteTranslationCache` / `deleteCachedSubtitle`：若 `REVIEW_IN_FLIGHT` 含 key 则拒绝删除并返回 false（controller 已有提示）；否则删 `.done/.meta/.reviewed/.vtt`。
-- 自动校对期间：设置 `REVIEW_IN_FLIGHT`、发 `onProofreadProgress`；完成后移除；最终由 `notifyFinished(true)` 结束翻译会话（不调用 `onProofreadFinished`，避免在 `.done` 写入前刷新播放器）。若自动校对失败仍 `notifyFinished(true)`，初译可用。
+  注意自动校对期间：`isDone=false`、`IN_FLIGHT=true`、`REVIEW_IN_FLIGHT=true`；`registerListener` 优先重放校对进度 → controller 显示「校对中」而非翻译百分比（M5）。
+- `startTranslation`：target null → `onUnavailable`；若 `REVIEW_IN_FLIGHT` 含 key → **直接 return（不回调、保留当前按钮状态）**；`isDone` → `onFinished(true)`；其余不变。
+- `startTranslationWithProfile`：**先**检查 `REVIEW_IN_FLIGHT`（或 `isProofreading(info)`）；若校对中 → 返回 false（不切 active profile、不启动）；否则 `setActiveProfileId`、`startTranslation`、返回 true（M7）。
+- `deleteTranslationCache`：若 `REVIEW_IN_FLIGHT` 含 key → 返回 false；否则删 `.done/.meta/.reviewed/.vtt`。
+- `deleteCachedSubtitle`：由 `entry.file` 还原 cacheKey，若校对中 → 返回 false；否则删 `.done/.meta/.reviewed/.vtt`。
+- `ButtonListener` 新增默认方法：`onProofreadStarting()`、`onProofreadProgress(int done, int total)`、`onProofreadFinished(boolean success)`。
+- 自动校对 hook：在 `generateAndCache` 全部缺失修复完成且 `translatedCount == totalTarget` 后、`writeMetaQuietly/.done` 前；设置 `REVIEW_IN_FLIGHT`；try/catch/finally 与手动一致；失败时 `MAIN.post` Toast `bisub_toast_proofread_auto_failed`（「全文校对未完成，已保留初译；可在双语菜单手动重试」）；最终 `notifyFinished(true)` 照常（不调用 `onProofreadFinished`）。
 
-#### 4.3.2 从缓存读回（手动校对）
-
-新增包内可见纯逻辑（便于单测），例如：
+#### 4.3.2 从缓存读回（纯逻辑，`BisubProofreadLogic`）
 
 ```java
 static final class ReviewSnapshot {
     final List<VttParser.Cue> cues;          // 每 cue 只含原文一行，保留 start/end
     final List<String> sources;              // 唯一原文顺序
-    final Map<String, String> translations; // 原文 -> 当前译文
+    final Map<String,String> translations;   // 原文 -> 当前译文
 }
-
 @Nullable static ReviewSnapshot loadReviewSnapshot(@NonNull String vttContent);
 ```
 
-- 用 `VttParser.parse` 解析已完成缓存；每 cue 取 `lines.get(0)` 作原文，`lines.subList(1, ...)` 用空格连接作译文（内联译注保留）。
-- 空原文/空译文/source 重复但译文不同 → 视为损坏返回 `null`（调用方报错保留原缓存）。
-- `cues` 重组为只含原文一行的 `VttParser.Cue`（同时间戳），供 `VttParser.composeBilingual` 使用；不能直接把含两行的缓存 cue 传给 compose（否则 `joinedText()` 会把译文拼进原文）。
-- 手动校对成功/部分改动后：`atomicWriteCache(cacheFile, VttParser.composeBilingual(snapshot.cues, updatedMap))`；再 `writeMetaQuietly(target, updatedMap.size(), snapshot.cues.size())`。
+- 用 `VttParser.parse` 解析缓存；每 cue 取 `lines.get(0)` 原文，`lines.subList(1,…)` 空格连接译文（保留内联译注）。
+- 空原文/空译文/同 source 不同译文 → 返回 null；cues 重组为只含原文一行的 `VttParser.Cue`（同时间戳）；不能把两行缓存 cue 直接交给 `composeBilingual`。
+- 纯逻辑不含 `Handler`/Android；单测在 `BisubProofreadLogicTest` 中直接加载。
 
-#### 4.3.3 窗口、并发与预算
+#### 4.3.3 窗口、并发、预算与守卫（纯逻辑 + manager）
 
-常量（BisubManager）：
-
+`BisubProofreadLogic` 常量：
 ```java
-PROOFREAD_WINDOW_LINES = 60;
-PROOFREAD_WINDOW_CHARS = 6000;       // 单窗 source + draft 字符上限（至少 1 行）
-PROOFREAD_SINGLE_MAX_CHARS = 12000;  // 全片 source + draft 不超过此值则单请求
-PROOFREAD_CONTEXT_LINES = 10;        // 每窗前/后各送 10 行上下文
-PROOFREAD_BUDGET_MS = 10 * 60_000;   // 独立于翻译的 20 分钟预算
-PROOFREAD_MAX_ATTEMPTS = 2;
+WINDOW_LINES = 60; WINDOW_CHARS = 6000; SINGLE_MAX_CHARS = 12000; CONTEXT_LINES = 10;
+MAX_LINE_CHARS = 200; LINE_EXTRA_CHARS = 100; MAX_NOTE_CHARS = 60; MAX_NOTES_PER_LINE = 1;
 ```
-
-- 输入：`sources`、`translations`（唯一行顺序）、`title`。
-- 若总 `source.length + draft.length <= PROOFREAD_SINGLE_MAX_CHARS` → 单窗口（无上下文）；否则顺序切窗：每窗最多 60 行且累计字符 ≤ 6000（首行必进窗）；每窗上下文为前/后各最多 10 行（source + draft）。
-- 窗口互不重叠（只校一次），上下文仅作参考；`before`/`after` 不参与返回/写入。
-- 并发：`Executors.newFixedThreadPool(Math.min(cfg.concurrency, windows.size()))`，daemon 线程；窗口任务 `ReviewJob` 仿 `BatchJob`：
-  - 最多 `PROOFREAD_MAX_ATTEMPTS` 次；429/5xx 使用现有 `TranslationBusyException.pauseMs`/`Retry-After`；`TranslationTruncatedException` 时把当前窗口二分递归（最小 1 行，递归深度上限 3）；`TranslationConfigException` 设置共享 `reviewAborted` 并停止后续窗口。
-  - 每次请求前检查 `deadline`；超过则跳过并计为未完成。
-- 结果合并：按窗口提交顺序取 `Future`；每个窗口返回 `Map<Integer,String> changes`；用 `applyReviewChanges` 校验后写入 `translations`；进度按已处理窗口数 `notifyProofreadProgress(target.cacheKey, doneWindows, totalWindows)`。
-- 全部窗口成功（无异常/无 abort/deadline 未耗尽）→ `complete = true`；任一行失败/截断/预算耗尽 → `complete = false`，但已成功窗口的合法改动仍可应用并落盘；不写 `.reviewed`（若已有则删）。
-- 窗口全部成功且无改动 → `complete = true`，写 `.reviewed`，缓存可不变。
-- `ProofreadOutcome { boolean complete; int changed; }`；日志记录窗口数、改动行数、耗时、失败原因。
-
-#### 4.3.4 改动守卫（纯 helper，可单测）
-
-```java
-static int applyReviewChanges(@NonNull Map<String,String> translations,
-                              @NonNull List<String> sources,
-                              @NonNull Map<Integer,String> changes);
-```
-
-对每个 `i → r`（`i` 为窗口内 1-based 索引）：
-- 越界（`i < 1 || i > sources.size()`）→ 忽略。
-- `r = r.trim()`；空 → 忽略。
-- `r.equals(draft)` → 忽略（无变化）。
-- `r.equals(source)` 且 `draft` 不等于 `source` → 忽略（防止校对退化为原文）。
-- `r.length() > max(200, draft.length() * 2 + 80)` → 忽略（防止扩写/异常输出；译注额外长度已计入余量）。
-- 译注数量：`countTranslatorNotes(r) > 1` 或 `countTranslatorNotes(r) > countTranslatorNotes(draft) + 1` → 忽略（每行最多 1 条，单次最多补 1 条）。
-- 接受则 `translations.put(source, r)` 并计数；返回实际应用数。
-- 测试覆盖：合法改写、空、等值、回退源、超长、重复/多条译注、越界、多条混合。
-
-#### 4.3.5 自动校对 hook（generateAndCache）
-
-位置：缺失修复完成 + `translatedCount == totalTarget` 校验通过（`1202`–`1214`）之后、`writeMetaQuietly`/`.done`（`1218`–`1220`）之前：
-
-```java
-boolean reviewed = false;
-if (target.cfg.autoProofread && !SubtitleTranslator.isTraditionalEngine(target.cfg.provider)) {
-    REVIEW_IN_FLIGHT.put(target.cacheKey, Boolean.TRUE);
-    try {
-        final ProofreadOutcome out = runProofread(target, cues, targetTexts,
-                translationMap, System.currentTimeMillis() + PROOFREAD_BUDGET_MS);
-        reviewed = out.complete;
-        if (out.changed > 0) {
-            atomicWriteCache(target.cacheFile, VttParser.composeBilingual(cues, translationMap));
-        }
-    } catch (Exception e) {
-        BisubLog.w("Proofread: auto review failed, keeping draft", e);
-    } finally {
-        REVIEW_IN_FLIGHT.remove(target.cacheKey);
-        LAST_REVIEW_PROGRESS.remove(target.cacheKey);
-    }
-}
-// meta/done 照旧；reviewed && 无部分失败 => atomicWriteCache(reviewedFile, "")
-```
-
-- 自动校对失败/部分不改变 `generateAndCache` 的成功语义：仍写 `.done`、`notifyFinished(true)`；日志/`BisubLog` 记录；用户可手动重校。
-- 若自动校对部分改动落盘但 `complete=false`，不写 `.reviewed`。
-- 若 `translatedCount` 不满足、aborted、抛 IOException 等原有失败路径，不进入校对。
-- `runProofread` 与手动校对共用窗口/守卫/进度逻辑；自动模式传原始 `cues`、`targetTexts`、`translationMap`；手动模式传 `ReviewSnapshot` 的 cues/sources/map。
+- `buildReviewWindows(List<String> sources, Map<String,String> drafts, @Nullable String title)`：
+  - **仅当** `sources.size() <= WINDOW_LINES && totalChars <= SINGLE_MAX_CHARS` 返回 1 个无上下文窗口；否则始终按 60 行/6000 字符切窗（至少 1 行/窗），并在每窗前/后送最多 10 行上下文（source+draft）；上下文不参与返回/写入。
+  - 每窗 `ReviewWindow` 字段：`sources/drafts`（本窗，1-based 局部索引）、`beforeSources/beforeDrafts`、`afterSources/afterDrafts`、`title`；显式构造器（`@SuppressWarnings("checkstyle:ParameterNumber")`）。
+  - 测试：30 行/500 字 → 1 窗；1200 行短句 → 多窗且每窗 ≤60 行；61 行短句 → 2 窗；100 行 >6000 字 → 多窗；上下文 ≤10；首行必进；每行只出现在一个窗的 `sources`。
+- `applyReviewChanges(Map<String,String> candidate, List<String> windowSources, Map<Integer,String> changes)`：对 `i → r`：
+  - 越界（`i<1 || i>size`）忽略；`r=trim` 空忽略；`r.equals(draft)` 忽略；
+  - `r.equals(source)` 且 `draft` 不等于 `source` → 忽略（防退化源语言）；
+  - 长度：`r.length() > min(MAX_LINE_CHARS, draft.length() + LINE_EXTRA_CHARS)` → 忽略；
+  - 译注：`countTranslatorNotes(r) > 1` → 忽略；`maxTranslatorNoteLength(r) > 60` → 忽略；若 `draft` 无注而 `r` 有 >1 注同样拒绝；接受则 `candidate.put(source, r)` 并计数。
+  - 返回实际接受数；测试覆盖合法、空、等值、回退源、超长（短/长 draft）、越界、多条注、半/全角注、超长注、混合。
+- 译注 helper（纯）：
+  - `noteMarker(targetLanguage)`：目标 token 匹配 `chinese`、`zh`（含 `zh-`/`zh_`）、`cmn`、`yue`（大小写不敏感、trim；不误伤 "Zhuang"）→ `（译注：`；否则 `(TN:`。
+  - `countTranslatorNotes(text)`：规范化 `（`→`(`、`）`→`)`、`：`→`:`、lowercase 后匹配 `(译注:` 与 `(tn:`；覆盖半角/全角/大小写变体。
+  - `maxTranslatorNoteLength(text)`：从每个 marker 到下一个 `)` 或结尾的内容长度；未闭合按到结尾计；超 60 拒绝。
+- 并发/预算（BisubManager，`ReviewJob`）：
+  - `PROOFREAD_BUDGET_MS = 10 * 60_000`；窗口 pool 使用 daemon `ThreadFactory`；`try/finally { pool.shutdownNow(); }`（M-5）。
+  - `ReviewJob`（仿 `BatchJob`）：最多 `PROOFREAD_MAX_ATTEMPTS = 2`；429/5xx 用 `TranslationBusyException.pauseMs` 退避；`TranslationTruncatedException` 将窗口二分递归（最小 1 行，最大深度 3），子结果局部索引按偏移合并回父窗口；`TranslationConfigException` 设共享 `reviewAborted` 并失败；每次尝试前查 deadline；`InterruptedException` 恢复中断并失败。
+  - `runProofread(target, sources, baseMap, title, deadline)`：创建 `candidate = new LinkedHashMap<>(baseMap)`；构建窗口；顺序提交；按提交顺序 `future.get()` 合并（`ExecutionException` → 该窗失败并继续/记录；`InterruptedException` → 恢复中断、complete=false、break）；每个 future 后 `notifyProofreadProgress(key, done++, total)`；全部 `success` 且未 abort/deadline 才 `complete=true`；返回 `ProofreadOutcome { complete, changed, candidate }`；**不修改 baseMap**（原子性）。
+- 自动校对（`generateAndCache`）：
+  ```java
+  if (target.cfg.autoProofread && !SubtitleTranslator.isTraditionalEngine(target.cfg.provider)) {
+      REVIEW_IN_FLIGHT.put(target.cacheKey, Boolean.TRUE);
+      try {
+          ProofreadOutcome out = runProofread(target, targetTexts, translationMap,
+                  target.title, System.currentTimeMillis() + PROOFREAD_BUDGET_MS);
+          if (out.complete) {
+              translationMap.clear(); translationMap.putAll(out.candidate);
+              if (out.changed > 0) atomicWriteCache(target.cacheFile,
+                      VttParser.composeBilingual(cues, translationMap));
+              reviewed = true;
+          } else {
+              notifyAutoProofreadFailed();
+          }
+      } catch (Exception e) { log; notifyAutoProofreadFailed(); }
+      finally { REVIEW_IN_FLIGHT.remove(key); LAST_REVIEW_PROGRESS.remove(key); }
+  }
+  // 原有 meta/done 写入；若 reviewed 写 .reviewed；失败则保留初译、无 .reviewed
+  ```
+- 手动校对（`proofreadTarget`）：
+  ```java
+  ReviewSnapshot snap = loadReviewSnapshot(read(cacheFile));
+  if (snap == null) return false;
+  ProofreadOutcome out = runProofread(target, snap.sources, snap.translations, target.title, deadline);
+  if (!out.complete) return false;            // 原子：不写任何文件
+  if (out.changed > 0) atomicWriteCache(cacheFile, VttParser.composeBilingual(snap.cues, out.candidate));
+  writeMetaQuietly(target, out.candidate.size(), snap.cues.size());
+  atomicWriteCache(target.reviewedFile, "");
+  return true;
+  ```
+- 预算/并发：单窗/多窗均发进度；校对中 `REVIEW_IN_FLIGHT` 阻止删除/重译；无中途取消（见 §7）。
 
 ### 4.4 翻译 prompt：译注约束
 
-修改 `SubtitleTranslator.buildSubtitlePrompt`（LLM 路径）：
+修改 `SubtitleTranslator.buildSubtitlePrompt(int count, String targetLanguage)`（包内可见，接收 String 而非 Config，便于 JVM 测试；`translateBatch` 传 `cfg.targetLanguage`）：
 
-- 在第 4 条「短到一行…」后补充/调整：译文保持简洁，译注仅在必要时附加，不要把注写进原文。
-- 新增第 7 条（示意，执行时精简为英文 prompt）：
-  - 当一行包含**有争议的译法 / 专业或技术名词 / 生僻词 / 双关或文字游戏 / 文化典故或习语**，直译会让目标语言观众误解或丢失含义时，在译文末尾附一条简短译注。
-  - 中文目标格式 `（译注：…）`；其他目标 `(TN: …)`。
-  - 每行最多 1 条；注只解释原文含义/翻译取舍，不添加新事实/评论，不替代译文；普通词、清晰专名、上下文已自明的不加注。
-  - 例：`（译注：原文双关“…”）`，不要长段落。
-- 规则 6「Every r must be a real translation」保留，并明确允许在译文后带译注。
-- `proofread` prompt 复用同样的译注规则：补充缺失的合格译注、修正不准确译注、删除多余/重复译注；仍最多 1 条/行、同格式。
-- 标记 helper（包内可见，单测）：
-  - `static String translatorNoteMarker(@Nullable String targetLanguage)`：目标语言含 `chinese` 或 `zh` → `（译注：`；否则 `(TN:`。
-  - `static int countTranslatorNotes(@Nullable String text)`：统计 `（译注：` 与 `(TN:` 出现次数（大小写不敏感匹配 `(TN:`）。
-- 翻译 prompt 测试：中文目标含 `（译注：`；英文目标含 `(TN:`；包含「最多一条/仅必要时」语义关键词；普通 prompt 规则仍在。
+- 规则 4 改写：保留名字/数字/URL 不变；**技术术语按目标语言正常翻译**，需要时按规则 7 加注（消除原规则 4「technical terms unchanged」与规则 7 的冲突）。
+- 新增规则 7（英文 prompt，要点）：
+  - 仅当出现**有争议的译法/敏感争议术语、专业或技术名词、生僻词、双关/文字游戏、文化典故/习语**，且直译会让观众误解或丢失含义时，在译文末尾附一条简短译注。
+  - 标记：中文目标 `（译注：…）`；其他目标 `(TN: …)`（由 `BisubProofreadLogic.noteMarker(targetLanguage)` 计算后拼入 prompt）。
+  - 每行最多 1 条；单条注 ≤24 个汉字或 ≤60 个拉丁字符；同一术语/双关/典故**只在首次出现时注**，后续不重复；只解释原文含义/翻译取舍，不站队、不添加新事实/评论；不替代译文；普通词、清晰专名、上下文已自明的不加注。
+  - 例：`（译注：原文双关“…”）`。
+- 规则 6「Every r must be a real translation」保留，明确允许译文后带译注。
+- 测试 `SubtitleTranslatorTest`：中文/英文目标 prompt 含正确 marker、每行 1 条/首次出现/长度/不站队/不替代译文等约束；规则 6/JSON/count 仍在。
 
-### 4.5 校对 prompt、payload 与响应
+### 4.5 校对 prompt、用户消息与严格解析（`SubtitleTranslator`）
 
-`SubtitleTranslator` 新增（包内/静态）：
-
+纯数据与纯 helper：
 ```java
-static final class ProofreadWindow {
-    final List<String> sources;        // 本窗源行（索引 i 从 1 开始）
-    final List<String> drafts;         // 本窗初译
-    final List<String> beforeSources;  // 上文源行（仅上下文）
-    final List<String> beforeDrafts;
-    final List<String> afterSources;   // 下文源行（仅上下文）
-    final List<String> afterDrafts;
-    @Nullable final String title;
-}
-
-static Map<Integer,String> proofreadBatch(@NonNull ProofreadWindow window,
-                                          @NonNull Config cfg)
+// SubtitleTranslator
+static String buildProofreadPrompt(int count, @Nullable String targetLanguage); // 包内可见
+static Map<String,Object> buildProofreadUserMessage(BisubProofreadLogic.ReviewWindow window); // 纯 Map/List，无 JSONObject
+static Map<Integer,String> parseProofreadChanges(@Nullable String content, int count) throws JSONException; // 严格
+static Map<Integer,String> proofreadBatch(BisubProofreadLogic.ReviewWindow window, Config cfg)
         throws IOException, JSONException;
 ```
 
-- 单次 HTTP 请求；重试/窗口拆分由 `ReviewJob` 负责（与 `BatchJob` 一致）；内部复用抽取出的 chat 请求执行 helper（现有 `translateBatchLlm` 改用它，保持错误类型/日志/`finish_reason` 检查不变）。`ProofreadWindow` 同时用于 `buildProofreadPayload`/单测，避免 8 参数方法（checkstyle `ParameterNumber`）。
-- `buildProofreadPrompt(int count, Config cfg)`（包内可见）：
-  - 角色：字幕译文校对者；收到源行、初译、前后上下文、视频标题。
-  - 逐行对照原文与上下文，只修：错译/漏译/增译、数字/人名/否定错误、残留源语言/空/乱码、术语/人名前后不一致、影响理解的语法或生硬表达、缺失或不准确的译注；**不要重写正确行、不改语气、不增删内容、不合并/拆分/调序**。
-  - 译注规则同 4.4；确保注准确、简短、只在必要时存在，删除多余注。
-  - 只返回有改动的行：`{"t":[{"i":1,"r":"..."}]}`；无改动 `{"t":[]}`；`i` 是本窗口 `lines` 的索引（1..count）；不要把上下文行放进返回。
-- `buildProofreadPayload(ProofreadWindow window, Config cfg)`（包内可见，JSON 结构，便于单测）：
+- `buildProofreadUserMessage` 返回 `LinkedHashMap`：`title`（可能省略/空）、`before`（`List<Map>` 每项 `src/dst`）、`lines`（`List<Map>` 每项 `i` 1..count、`src`、`dst`）、`after`；纯 Java，无需 `org.json`，单测直接断言字段/索引/顺序。
+- `buildProofreadPayload(window, cfg)`（private）：`system = buildProofreadPrompt(count, cfg.targetLanguage)`；`user = new JSONObject(buildProofreadUserMessage(window)).toString()`（或等价逐项 put）；`messages`、`model`、`temperature = 0.2`；`proofreadBatch` 调共享 `executeChat` 后取 content 调 `parseProofreadChanges(content, window.sources.size())`。
+- 共享 transport：从 `translateBatchLlm` 抽出 `executeChat(cfg, payload, logLabel)`（HTTP/错误分类/`finish_reason`/content 提取）；`translateBatchLlm` 与 `proofreadBatch` 共用；`translateBatchLlm` 仍用 `extractTranslations`，行为/日志/异常不变。
+- `buildProofreadPrompt` 要点：角色字幕校对者；输入含视频标题、前后上下文、本窗源行与初译；只修错译/漏译/增译、数字/人名/否定、残留源语言/空/乱码、术语/人名不一致、影响理解的语法/生硬表达、缺失或不准确译注；不重写正确行/不改语气/不增删内容/不合并拆分调序；译注规则同 §4.4（补/修/删，仍每行最多 1 条/≤长度/首次出现）；只返回改动行 `{"t":[{"i":1,"r":"..."}]}`，无改动 `{"t":[]}`；`i` 是本窗 `lines` 的 1-based 索引；上下文行不返回。
+- **严格解析 `parseProofreadChanges`（不复用 `extractTranslations`，BL-4）**：
+  - 允许 content 为空? 不：blank → 抛 `JSONException`；
+  - 仅允许 markdown code fence 包裹后 trim 为 `{...}` 的对象；顶层数组 → 抛；preamble/trailing 文本 → 抛；
+  - 必须含 `t` 数组；别名 `translations/items/lines/result` 不认；`t` 缺失/非数组 → 抛；
+  - 每个 item 必须是对象且 `has("i")`、`i` 为整数（`get("i")` 是 Number 且整数值）；缺 `i`/非整数/0/负数/`> count`/重复 `i` → 抛；不做按位置或 0-based 修正；
+  - `r` 必须是非空字符串（trim 后非空），否则抛；
+  - `{"t":[]}` → 空 Map（合法，无改动）；
+  - 返回 `LinkedHashMap<Integer,String>`。
+- 单测（`SubtitleTranslatorTest`，使用 `testImplementation org.json` 真实 `JSONObject`）：blank、缺失 `t`、别名键、顶层数组、item 缺 `i`、非整数 `i`、`i=0`、`i=count+1`、重复 `i`、空 `r`、`{"t":[]}`、合法改动、0-based（`i:0` 或 `i:2` on count 3）拒绝；prompt/message 测试无 JSONObject。
 
-```json
-{
-  "title": "视频标题或省略",
-  "before": [{"src": "...", "dst": "..."}],
-  "lines": [{"i": 1, "src": "...", "dst": "..."}],
-  "after": [{"src": "...", "dst": "..."}]
-}
-```
-
-  - system = `buildProofreadPrompt(count, cfg)`；user content 为上述 JSON 字符串；请求体 `model`、`messages`、`temperature = 0.2`（低于翻译的 0.3）；复用 `normalizeEndpoint`/auth header。
-- 响应解析复用 `extractTranslations(extractContent(body))`；返回 `Map<Integer,String>`；空/损坏/缺 `t` → 抛 `JSONException`（ReviewJob 重试/失败）；不要求返回全部行。
-- 单测：payload 包含 title/before/lines/after、索引从 1 连续；prompt 含 changed-only、译注、不改写正确行；`translatorNoteMarker`/`countTranslatorNotes`；空响应解析行为。
-
-### 4.6 显示模式与 `BisubSubtitleView`
+### 4.6 显示模式、渲染与播放器刷新
 
 `BisubSubtitleView`：
-- 新字段 `private boolean translationOnly;` + `public void setTranslationOnly(boolean translationOnly)`（invalidate）。
-- 绘制：
-  - `translationOnly == false`：完全保持现有双行布局/绘制/hitLayers/点词。
-  - `translationOnly == true`：从 cue 原文行/译文行中取 `shown = translation != null && !translation.isEmpty() ? translation : original`；单层 `fitTextSize/layout`，按现有 style 的背景/字号/宽度/位置/`translationAlpha` 绘制；不加入 `hitLayers`；不绘制原文、不留 gap；总高只含一层。
-  - `onTouchEvent`：`translationOnly` 时直接 `return false`（不消费点击，点词查词禁用）。
-  - 预览（`isPreview()`）默认保持双语；不因全局偏好改变设置页预览。
-- `PlayerTracksController.applyBisubStyleIfSelected`：
-  - 选中轨满足 `BisubManager.isBilingualTrackLanguage(selected)` 时：`binding.bisubSubtitleView.setTranslationOnly(BisubPrefs.isTranslationOnly(context))`，再 `setBisubStyle`、显示 bisub 视图、隐藏系统 `subtitleView`。
-  - 非 bisub 轨：隐藏 bisub 视图，恢复系统字幕视图（现有逻辑）；不改变模式。
-  - 诊断日志补充 `translationOnly` 值。
-- 不需要改 resolver / 轨道列表 / `CachedBilingualTrack`（A2）。
-- 模式切换即时刷新：`BisubDetailController` 改偏好后，若播放器正在播放本视频，调用 `Player.refreshSourcesAndSelectBilingualTrack(activeTrackLanguage)`（已有方法；重建 source 触发 `onTextTracksChanged` → 重新应用视图模式）；否则只写偏好 + `setPreferredCaptionLanguage`，下次播放生效。
+- 新字段 `translationOnly` + `setTranslationOnly(boolean)`（invalidate）。
+- `translationOnly == false`：完全保持现有双行布局/绘制/hitLayers/点词。
+- `translationOnly == true`：
+  - 取 `shown = translation != null && !translation.isEmpty() ? translation : original`；
+  - 单层 `fitTextSize/layout`；按现有 style 背景/字号/宽度/位置绘制；
+  - **alpha = 1f**（不使用 `translationAlpha`，避免唯一字幕被调暗；M3）；不绘制原文、不留 gap、不加入 `hitLayers`；
+  - `onTouchEvent` 直接 `return false`（不消费、不查词）；`isPreview()` 时保持双语（不因偏好改变设置页预览）。
+- 译注内联在译文行，单层/双层都随译文显示。
 
-### 4.7 详情页按钮、菜单与状态机
+`PlayerTracksController.kt`：
+- `applyBisubStyleIfSelected`：bisub 轨时先 `binding.bisubSubtitleView.setTranslationOnly(BisubPrefs.isTranslationOnly(context))`，再设 style/show；非 bisub 轨隐藏 bisub 视图、恢复系统字幕（不改模式）；日志加 `translationOnly`。
+- 新增 `fun applyBisubDisplayMode(currentTracks: Tracks?)`：仅调用 `applyBisubStyleIfSelected(currentTracks)`，**不**重建 caption menu、不写 `caption_user_set_key`（M2）。
+- 新增 `fun getCurrentTextTrackLanguage(currentTracks: Tracks?): String?`（或把 `getSelectedTextTrackLanguage` 提升为可调用），供 `Player.getCurrentCaptionLanguage()` 使用。
+
+`Player.java`：
+- `public void refreshBisubDisplayMode()`：`if (exoPlayerIsNull()) return; tracksController.applyBisubDisplayMode(simpleExoPlayer.getCurrentTracks());`（style-only，不调 `onTextTracksChanged`）。
+- `public String getCurrentCaptionLanguage()`：`if (exoPlayerIsNull()) return null; return tracksController.getCurrentTextTrackLanguage(simpleExoPlayer.getCurrentTracks());`。
+- 保持 `refreshSourcesAndSelectBilingualTrack` 现有行为（仅用于真实完成且需要重载 VTT 时）。
+
+模式切换（`BisubDetailController`）：
+- 写 `BisubPrefs.setDisplayMode(mode)`；若播放器正在播放本视频 → `player.refreshBisubDisplayMode()`（当前选中 bisub 轨立即切换；非 bisub 轨不被强制切轨、不重建 source）；若未播放/非 bisub 轨 → 仅保存偏好；toast 明确「对所有双语字幕生效；选中双语字幕后应用」；按钮文案更新。**不调用 `refreshSourcesAndSelectBilingualTrack`、不写 caption key**。
+- 播放器未打开时模式仍持久；下次选中 bisub 轨即按偏好渲染。
+
+### 4.7 详情页按钮、菜单、状态机与副作用分离
 
 `BisubDetailController`：
-- 按钮点击：
+- 纯状态来自 `BisubUiState.resolveButton(...)`；controller 维护 `unavailable`、`translating`、`proofreading`、`failed`、`observedTranslationProgress`、`observedProofreadProgress`、`busy`。
+- `busy` 在点击启动/打开对话框前同步置位，回调/取消时清除，避免同帧双击启动两个任务（tech minor）。
+- 点击：
   ```java
   if (currentInfo == null || !alive || busy) return;
-  final BisubManager manager = BisubManager.getInstance(appContext);
-  if (manager.hasCompletedTranslation(currentInfo)) {
-      showTranslationOptionsDialog();
-  } else {
-      showProfileDialog(R.string.bisub_picker_title);
-  }
+  if (manager.hasCompletedTranslation(currentInfo)) showTranslationOptionsDialog();
+  else showProfileDialog(R.string.bisub_picker_title);
   ```
-- 状态（controller 字段或按回调推导）：
-  - 翻译中：`onStarting`/`onProgress` 禁用按钮，文案「准备中…」/「xx%」；点击忽略。
-  - 校对中：`onProofreadStarting`/`onProofreadProgress` 禁用，文案「校对中…」/「校对中 xx%」；点击忽略。
-  - 完成/空闲：启用；文案：若 `hasCompletedTranslation` → `isTranslationOnly ? 「译文」 : 「双语」`；否则 `onIdle` → 「双语」。
-  - 翻译失败：`Retry`（沿用现有）；点击进入 profile picker。
-  - 校对失败：恢复完成态文案；toast `bisub_toast_proofread_failed`；不把按钮变 Retry（译文仍可用）。
-- `onFinished(true)`（翻译完成/重译完成）：
-  - `setDoneLabel()`；
-  - 记住首选字幕轨：`manager.activeBilingualTrackLanguage(info)` 非空则 `BisubPrefs.setPreferredCaptionLanguage(appContext, track)`（保证下次播放自动选 bisub 轨）；
-  - 若播放器正在放本视频：`player.refreshSourcesAndSelectBilingualTrack(track)`（沿用现有检查）；否则不打断其他播放；
-  - 现有 `bisub_toast_ready` 更新为简短提示（由 manager `notifyReady` 发；不再硬编码旧 `Bilingual（双语）` 轨道名）。
-- `onFinished(false)`：沿用现有 toast/按钮重试；不写偏好。
-- `onProofreadFinished(true)`：`setDoneLabel()`；若播放器正在放本视频：用当前 preferred track language 刷新（`activeBilingualTrackLanguage`）使新 VTT 生效；toast `bisub_toast_proofread_done`。
-- `onProofreadFinished(false)`：`setDoneLabel()`；toast `bisub_toast_proofread_failed`；不刷新（缓存可能部分更新；下次播放/重进会读最新；若当前播放器正在放，可选择刷新但保持当前画面；计划：仅在成功时刷新，失败不打断）。
+- 按钮文案（`BisubUiState`）：
+  - `IDLE`：`双语`；`TRANSLATING`：准备中/xx%；`PROOFREADING`：校对中…/校对中 xx%；`DONE_BILINGUAL`：`双语`；`DONE_TRANSLATION_ONLY`：`译文`；`FAILED`：`重试`；`HIDDEN`：隐藏。
+- 完成副作用分离（M1）：
+  - `onStarting`/`onProgress` 置 `translating=true`、`observedTranslationProgress=true`；`onProofreadStarting/Progress` 置 `proofreading=true`、`observedProofreadProgress=true`；
+  - `onFinished(true)`：若 `shouldApplyCompletionSideEffects(observedTranslationProgress)` 且播放器正在放本视频：`track = manager.activeBilingualTrackLanguage(info)`；非空才调用 `player.refreshSourcesAndSelectBilingualTrack(track)` + `player.refreshBisubDisplayMode()`；否则仅 `setDoneLabel()`。**不在 attach 重放时刷新/切轨/写 caption key**；不写 caption key。
+  - `onFinished(false)`：失败态 + 现有 toast；`onIdle`：空闲态；清理 flags/busy。
+  - `onProofreadFinished(true)`：`setDoneLabel()`；若播放器正在放本视频：`activeTrack = manager.activeBilingualTrackLanguage(info)`、`selected = player.getCurrentCaptionLanguage()`；仅当 `activeTrack != null && selected != null && selected.equalsIgnoreCase(activeTrack)` 时 `player.refreshSourcesAndSelectBilingualTrack(activeTrack)`（重载新 VTT），否则只 `player.refreshBisubDisplayMode()`；绝不使用 `null` fallback 到 legacy track（M-8）；toast done。
+  - `onProofreadFinished(false)`：`setDoneLabel()`；toast failed；不刷新、不删 `.reviewed`。
+  - `attach` 调用 `attachButton`：已 Done 且非校对中 → `onFinished(true)`（observed=false → 仅设 label，无副作用）；校对中 → `onProofreadProgress`（`proofreading=true`）；自动校对中 → `registerListener` 重放 `onProofreadProgress`（`PROOFREADING` 优先于 `TRANSLATING`）；翻译中 → 进度。
 - `showTranslationOptionsDialog()`：
-  - `AlertDialog.Builder(context).setTitle(R.string.bisub_options_title).setItems(items, ...)`；items 顺序固定：`只显示译文`、`双语`、`全文校对`、`重新翻译`。
-  - 当前模式项加前缀 `✓ `（`bisub_option_current_format` = `"✓ %1$s"` 或直接在代码拼接；用字符串资源）。
-  - 选项行为：
-    1. **只显示译文 / 双语**：
-       - 目标模式：`translation_only` / `bilingual`；
-       - `BisubPrefs.setDisplayMode(appContext, mode)`；
-       - `track = manager.activeBilingualTrackLanguage(info)`；null → toast 失败并 return；
-       - `BisubPrefs.setPreferredCaptionLanguage(appContext, track)`；
-       - 若播放器正在放本视频 → `player.refreshSourcesAndSelectBilingualTrack(track)`；否则 toast `bisub_toast_display_mode_saved`（已设置，播放时生效）；
-       - `setDoneLabel()`。
-    2. **全文校对**：
-       - `!manager.isProofreadSupported(info)` → toast `bisub_toast_proofread_unsupported`；return。
-       - `!manager.hasCompletedTranslation(info)` → toast 需先翻译；return（正常菜单不会出现）。
-       - `manager.isProofreading(info)` → toast `bisub_toast_proofread_busy`；return。
-       - 若 `manager.isProofread(info)` → 确认框 `bisub_proofread_again_title/message`；确认后启动；否则直接启动。
-       - `manager.startProofread(info, buttonListener)`；成功启动后由回调进入校对中状态；返回 false → toast 失败。
-    3. **重新翻译**：
-       - `manager.isProofreading(info)` → toast `bisub_toast_proofread_busy`；return。
-       - `showProfileDialog(R.string.bisub_retranslate_picker_title)`（复用现有 picker：已缓存 profile → `confirmRetranslate` 确认后删缓存并启动；未缓存 profile → 直接启动并切 active）；`confirmRetranslate` 前无需额外删除（`deleteTranslationCache` 已含 `.reviewed`）。
-- `showProfileDialog(@StringRes int titleRes)`：参数化标题，默认行为与原实现一致；现有无译文入口调用传 `bisub_picker_title`。
-- `onProofreadStarting/Progress/Finished` 加入 `buttonListener` 实现。
-- `attachButton` 在 fragment 重建/旋转后：若完成但正在校对，manager 回调 `onProofreadProgress` → 按钮「校对中 xx%」；若完成未校对 → `onFinished(true)` → 完成态文案；若翻译中 → 现有进度；若空闲 → 「双语」。
-- 多 profile：菜单只针对 active profile 的缓存；若 active 无缓存而其他 profile 有缓存，按钮仍是未翻译态（现有 `attachButton` 语义），用户通过服务选择/播放器字幕菜单处理；不在本计划扩展。
+  - items 顺序严格按 `BisubUiState.OPTION_*`：只显示译文、双语、全文校对、重新翻译；当前模式项前缀 `✓ `；标题 `双语字幕`。
+  - **只显示译文 / 双语**：写偏好；若播放器正在放本视频 → `player.refreshBisubDisplayMode()`；toast 全局提示（只显示译文时附「点词查词仅双语模式可用」）；`setDoneLabel()`；不切轨/不重建/不写 caption key。
+  - **全文校对**：
+    * `!manager.isProofreadSupported(info)` → toast `bisub_toast_proofread_unsupported`（仅 LLM）；return；
+    * `!manager.hasCompletedTranslation(info)` → toast 需先翻译；return；
+    * `manager.isProofreading(info)` → toast busy；return；
+    * 始终弹确认框（标题 `全文校对`；若 `isProofread(info)` 用「已校对过，是否再次校对？」文案；否则说明会再次调用 LLM、耗时/费用约增加、长视频可能数分钟、失败保留原译文）；确认后 `busy=true`、`manager.startProofread(info, buttonListener)`；返回 false → toast 失败并恢复；成功由回调进入 `PROOFREADING`（M6/M7）。
+  - **重新翻译**：
+    * `manager.isProofreading(info)` → toast busy；return；
+    * `showProfileDialog(R.string.bisub_retranslate_picker_title)`；现有 cached→`confirmRetranslate`、uncached→`startTranslationWithProfile` 逻辑保留；
+    * `confirmRetranslate` 正按钮：先 `manager.isProofreading(info)` → toast busy；`if (!manager.deleteTranslationCache(info, profile))` → toast busy/失败并 return；再 `startTranslationWithProfile`（返回 false → toast busy）；不忽略返回值；`startTranslationWithProfile` 在切 active 前已检查（M7）。
+    * 确认文案：若 `BisubPrefs.load(appContext).autoProofread` 为真，在 `bisub_retranslate_message` 后追加 `bisub_retranslate_proofread_note`（翻译完成后将自动全文校对，额外耗时/费用）（M6）。
+- 多 profile：菜单只针对 active profile 缓存；active 无缓存而其他 profile 有缓存时按钮行为同现状（未翻译态 → 服务选择；选择已缓存 profile 走现有确认/重译或使用流程），不扩展。
+- `showProfileDialog(@StringRes int titleRes)`：参数化标题；无译文入口传 `bisub_picker_title`；重新翻译传 `bisub_retranslate_picker_title`；uncached 分支 `startTranslationWithProfile` 返回 false 时 toast busy。
 
 ### 4.8 文案清单（新增/修改）
 
-默认英文 + `values-zh-rCN` 中文；至少包含：
+默认英文 + `values-zh-rCN`；Task 1 一次性加入（与使用同提交；`bisub_toast_ready` 与 `notifyReady` 同提交）：
 
-- 设置：`bisub_auto_proofread_title` / `_summary`（默认关、仅 LLM、约 +50%–100% 成本/耗时、失败保留初译）。
-- 菜单：`bisub_options_title`、`bisub_option_translation_only`（只显示译文）、`bisub_option_bilingual`（双语）、`bisub_option_proofread`（全文校对）、`bisub_option_retranslate`（重新翻译）、`bisub_option_current_format`（"✓ %1$s"）。
+- 设置：`bisub_auto_proofread_title` / `_summary`（默认关、仅 LLM、约 +50%–100% 成本/耗时、失败保留初译）；`bisub_display_mode_title` / `_summary`；entries/values arrays 文案。
+- 菜单：`bisub_options_title`（双语字幕）、`bisub_option_translation_only`（只显示译文）、`bisub_option_bilingual`（双语）、`bisub_option_proofread`（全文校对）、`bisub_option_proofread_done`（全文校对（已校对））、`bisub_option_retranslate`（重新翻译）、`bisub_option_current_format`（"✓ %1$s"）。
 - 按钮：`bisub_button_bilingual`（双语）、`bisub_button_translation_only`（译文）、`bisub_button_proofreading`（校对中 %1$d%%）、`bisub_button_proofreading_starting`（校对中…）。
-- 确认：`bisub_proofread_again_title`、`bisub_proofread_again_message`。
-- Toast：`bisub_toast_proofread_done`、`bisub_toast_proofread_failed`、`bisub_toast_proofread_unsupported`、`bisub_toast_proofread_busy`、`bisub_toast_display_mode_saved`。
+- 确认：`bisub_proofread_confirm_title`、`_message`（成本/耗时/失败回退）、`bisub_proofread_again_message`（已校对过再次校对）、`bisub_proofread_confirm_ok`（开始校对）；`bisub_retranslate_proofread_note`。
+- Toast：`bisub_toast_proofread_done`、`bisub_toast_proofread_failed`、`bisub_toast_proofread_unsupported`、`bisub_toast_proofread_busy`、`bisub_toast_proofread_auto_failed`、`bisub_toast_display_mode_saved`（含全局/点词提示）。
 - Picker：`bisub_retranslate_picker_title`（重新翻译：选择翻译服务）。
-- `bisub_toast_ready`：改为「双语字幕已就绪（%1$d/%2$d）。点击「双语」可切换只显示译文/全文校对/重新翻译。」；`notifyReady` 调用相应调整（移除 `%3$s` 旧轨道名）。
-- 现有 `bisub_button_done` 可保留不删（避免影响其它引用），但按钮完成态改用新文案。
+- `bisub_toast_ready`：改为 2 参数中性文案「双语字幕已就绪（%1$d/%2$d）。点击按钮可选择显示方式、全文校对或重新翻译。」；`notifyReady` 调用去掉第三参数。
+- 现有 `bisub_button_done` 保留不删（可不再使用）。
+
+### 4.9 测试与状态矩阵
+
+| 测试类 | 覆盖 |
+|---|---|
+| `BisubUiStateTest`（纯，Android-free） | `resolveButton`：hidden、idle、translating、**自动校对中**（hasTranslation=false, translating=true, proofreading=true → PROOFREADING）、手动校对中、done bilingual/translation-only、failed；`shouldApplyCompletionSideEffects(true/false)`；`OPTION_*` 顺序/COUNT；`normalizeDisplayMode(null/bilingual/translation_only/非法)`。 |
+| `BisubProofreadLogicTest`（纯，Android-free） | `buildReviewWindows`：30 行/500 字→1 窗；61 行短句→2 窗；1200 行短句→多窗每窗≤60；100 行>6000 字→多窗；上下文≤10；首行必进；每行只在校一次；`applyReviewChanges`：合法/空/等值/回退源/短/长 draft 超长/越界/多条注/半全角注/超长注/混合；`loadReviewSnapshot`：round-trip、时间戳、原文隔离、内联译注、坏缓存 null；译注 marker/count/length/目标语言 token（Chinese/zh/zh-CN/Zhuang）。 |
+| `SubtitleTranslatorTest`（JVM；parser 用 org.json test dep） | 译注 prompt（中/英 marker、首次出现、长度、不站队、规则 4/6 不冲突）；proofread prompt（changed-only、译注、不改写正确行）；`buildProofreadUserMessage`（Map：title/before/lines/after、i 从 1、顺序）；`parseProofreadChanges`：blank、缺 `t`、别名键、顶层数组、缺 `i`、非整数 `i`、`i=0`、越界、重复、空 `r`、`{"t":[]}`、合法改动、0-based 拒绝；现有 4 项 Retry-After/context-limit 回归。 |
+
+> 说明：`BisubProofreadLogic`/`BisubUiState` 无 Android 依赖，保证 JVM 单测不触发 `BisubManager` 的 `Looper` 静态初始化（BL-2）；`SubtitleTranslator` 现有测试已能在 JVM 加载（无 Handler 静态初始化）；`org.json` test dep 仅用于 parser 单测（BL-3）。
 
 ## 5. 任务分解
 
-> 环境：本地无 JDK 25/Android SDK，无法运行 Gradle；每个任务在 `/root/Projects/.cache/sync-571/PipePipeClient`（`bypipe-rebase`）按 TDD 写测试与实现，本地做 `git diff --check`/静态检查；编译与单测由分支 CI 验证。测试文件与实现同一提交；若 CI 失败按日志修复。每个任务结束提交并记录；全部任务完成后统一重新 `format-patch` 并更新 `patches/`、验证 `git am`。
+> 环境：本地无 JDK 25/Android SDK，无法运行 Gradle；每个任务在 `/root/Projects/.cache/sync-571/PipePipeClient`（`bypipe-rebase`）按 TDD 写测试与实现，本地做 `git diff --check`/静态检查；编译与单测由分支 CI 验证。测试文件与实现同一提交；若 CI 失败按日志修复。每个任务结束提交（`0079`–`0083`）；全部完成后统一重新 `format-patch` 并更新 `patches/`、验证 `git am`。
 
-### Task 1：配置、偏好、文案与设置开关
+### Task 1：配置、纯 UI 状态、显示模式偏好、设置页与文案
 
-**交付物：** 新设置项可保存/读取；显示模式偏好可读写；默认关；所有新文案 default + zh-rCN。
+**交付物：** 新设置项可保存/读取；显示模式偏好/归一化；按钮状态/选项顺序纯 helper；所有新文案 default + zh-rCN；`testImplementation org.json`。
 
-**文件：** `BisubPrefs.java`、`bisub_settings.xml`、`settings_keys.xml`、`strings.xml`（两套）。
+**文件：** `BisubPrefs.java`、`BisubUiState.java`（新增）、`bisub_settings.xml`、`settings_keys.xml`、`strings.xml`（两套）、`app/build.gradle`、`BisubUiStateTest.java`（新增）。
 
 **步骤：**
-- [ ] 在 `settings_keys.xml` 增加 `bisub_auto_proofread_key`、`bisub_display_mode_key`；`bisub_settings.xml` 增加 switch（`defaultValue=false`、title/summary、`app:iconSpaceReserved=false`、`singleLineTitle=false`）。
-- [ ] `BisubPrefs.Config` 增加 `autoProofread` 字段与构造参数；`configOf` 读开关；`freeEngineConfig` 传 false；检查所有 `new Config(` 调用点。
-- [ ] 增加显示模式常量、`normalizeDisplayMode`（包内纯 helper）、`getDisplayMode/setDisplayMode/isTranslationOnly`、`setPreferredCaptionLanguage`。
-- [ ] 增加 4.8 全部字符串（英文 + zh-rCN）；确认 XML 解析通过。
-- [ ] 新增 `BisubPrefsTest`（或放 `BisubProofreadTest`）：`normalizeDisplayMode(null/"bilingual"/"translation_only"/非法)` 断言；不依赖 Context。
-- [ ] 静态检查：`python3` XML parse 两套 strings/settings；`git diff --check`；提交 `0079: Add proofread and display-mode preferences`。
-- [ ] 验收：默认 `autoProofread=false`；显示模式默认 `bilingual`；无资源编译缺失（由 CI 验证）。
+- [ ] 写 `BisubUiState`（Android-free）：`ButtonState`、`resolveButton` 优先级、`shouldApplyCompletionSideEffects`、`OPTION_*`、`DISPLAY_MODE_*`、`normalizeDisplayMode`。
+- [ ] 写 `BisubUiStateTest`（TDD）：状态矩阵（含自动校对中/attach done/failed）、选项顺序、归一化。
+- [ ] `settings_keys.xml` 增加 `bisub_auto_proofread_key`、`bisub_display_mode_key` 及 entries/values 数组；`bisub_settings.xml` 增加 Switch（默认 false）与 ListPreference（默认 bilingual，含 summary/成本说明）。
+- [ ] `BisubPrefs.Config` 增加 `autoProofread`；`configOf` 读取；`freeEngineConfig` 传 false；检查所有 `new Config(` 调用点；`getDisplayMode/setDisplayMode/isTranslationOnly` 委托 `BisubUiState`；**不添加 caption key 写入方法**。
+- [ ] 增加 §4.8 全部字符串（英文 + zh-rCN）；`app/build.gradle` 加 `testImplementation 'org.json:json:20240303'`（确认 Maven 可用；CI 验证）。
+- [ ] 静态检查：XML parse 两套 strings/settings；`git diff --check`；提交 `0079: Add proofread/display-mode preferences and UI state helpers`。
+- [ ] 验收：CI 编译 + `BisubUiStateTest` 绿；默认 `autoProofread=false`、模式 `bilingual`；无资源缺失。
 
-### Task 2：翻译 prompt 译注约束 + 校对 prompt/payload/解析
+### Task 2：纯校对逻辑（窗口/快照/守卫/译注）与测试
 
-**交付物：** LLM 字幕翻译 prompt 带译注规则；校对 prompt/payload/单请求 API 与纯 helper 完成；单测覆盖。
+**交付物：** `BisubProofreadLogic`（Android-free）全部纯逻辑与 `BisubProofreadLogicTest`；不触碰 `BisubManager` 静态初始化。
+
+**文件：** `BisubProofreadLogic.java`（新增）、`BisubProofreadLogicTest.java`（新增）。
+
+**步骤：**
+- [ ] 写失败测试（`BisubProofreadLogicTest`）：§4.9 中 `BisubProofreadLogicTest` 全部用例（窗口、上下文、单窗条件、守卫、译注 normalize/length、快照 round-trip、目标语言 token）。
+- [ ] 实现常量与 `ReviewWindow`（显式构造器、checkstyle suppress）、`buildReviewWindows`（单窗仅 ≤60 行且 ≤12000 字符；否则 60/6000 + 上下文 10）、`ReviewSnapshot` + `loadReviewSnapshot`（读回两行 VTT、原文隔离、坏缓存返回 null）。
+- [ ] 实现 `applyReviewChanges`（越界/空/等值/回退源/长度 `min(200, draft+100)`/译注条数/译注长度 ≤60）；实现 `noteMarker`（中文 token 判定）、`countTranslatorNotes`（半/全角/大小写归一）、`maxTranslatorNoteLength`。
+- [ ] 静态检查/测试引用核对；提交 `0080: Add Android-free proofread logic and tests`。
+- [ ] 验收：CI `BisubProofreadLogicTest` 全绿；不加载 `BisubManager`/`BisubPrefs`。
+
+### Task 3：翻译译注 prompt、校对 prompt/消息/严格解析与传输 helper
+
+**交付物：** LLM 字幕 prompt 带译注规则；校对 prompt、`buildProofreadUserMessage`、严格 `parseProofreadChanges`、`proofreadBatch`；共享 chat 请求 helper；测试。
 
 **文件：** `SubtitleTranslator.java`、`SubtitleTranslatorTest.java`。
 
 **步骤：**
-- [ ] 先写测试（`SubtitleTranslatorTest`）：
-  - `subtitlePromptRequiresTranslatorNotes`：中文/英文目标 prompt 分别含对应标记与限制关键词；仍含原规则/JSON 格式/count。
-  - `translatorNoteMarkerAndCount`：`translatorNoteMarker("Simplified Chinese")` → `（译注：`；`"English"` → `(TN:`；`countTranslatorNotes` 统计中英文标记（含 0/1/2）。
-  - `proofreadPromptRequestsOnlyChangedLines`：含 changed-only JSON 示例、译注规则、不重写正确行、count。
-  - `proofreadPayloadCarriesContextTitleAndLines`：构造 payload JSON，断言 `title`/`before`/`lines`（i 从 1）/`after`/`temperature` 0.2/用户 content 为 JSON。
-- [ ] 修改 `buildSubtitlePrompt`：增加译注规则 7；调整规则 4/6 兼容内联注；`buildSubtitlePrompt` 改包内可见（或抽 `buildSubtitlePromptForTest`）以便测试。
-- [ ] `SubtitleTranslator` 增加 `translatorNoteMarker`、`countTranslatorNotes`、`buildProofreadPrompt`、`buildProofreadPayload`、`proofreadBatch`；抽取共享 chat 请求执行 helper，`translateBatchLlm` 行为/错误类型/日志保持不变。
-- [ ] 运行静态检查/检查测试引用的方法签名；提交 `0080: Add translator notes and full-text proofread request support`（测试同提交；CI 验证）。
-- [ ] 验收：CI 中 `SubtitleTranslatorTest` 全绿；现有 4 个 retry/context-limit 测试仍绿；无 `translateBatch` 行为回归。
+- [ ] 写测试：译注 prompt（中/英 marker、首次出现、长度、不站队、规则 4/6 不冲突）；proofread prompt；`buildProofreadUserMessage`（纯 Map）；`parseProofreadChanges` 严格矩阵（真实 org.json）；现有 4 项回归。
+- [ ] 修改 `buildSubtitlePrompt(int count, String targetLanguage)`：规则 4 改写 + 规则 7；`translateBatch` 传 `cfg.targetLanguage`。
+- [ ] 新增 `buildProofreadPrompt(int count, String targetLanguage)`、`buildProofreadUserMessage(ReviewWindow)`、`buildProofreadPayload`（private，JSONObject + temperature 0.2）、`parseProofreadChanges`（严格：blank/缺 t/别名/顶层数组/缺 i/非整数/越界/重复/空 r 抛 JSONException；`{"t":[]}` 合法；无位置/0-based 修正）、`proofreadBatch`。
+- [ ] 抽取 `executeChat` 共享 helper；`translateBatchLlm` 改用它且行为不变；`extractTranslations` 仅保留给翻译，校对不复用。
+- [ ] 静态检查；提交 `0081: Add translator notes prompt and strict proofread request/parser`。
+- [ ] 验收：CI `SubtitleTranslatorTest` 全绿；现有翻译行为无回归。
 
-### Task 3：校对引擎、缓存 `.reviewed`、自动/手动校对
+### Task 4：校对引擎、`.reviewed` 生命周期与自动/手动校对（BisubManager）
 
-**交付物：** 手动 `startProofread` + 自动校对 hook；窗口/并发/守卫/预算/失败回退；`.reviewed` sidecar；测试纯逻辑；manager 状态与 listener 扩展。
+**交付物：** 原子校对编排、窗口并发/预算/重试/二分、`.reviewed` 清理、自动 hook、手动 `startProofread`、listener/状态清理、删除/重译守卫、自动失败 toast。
 
-**文件：** `BisubManager.java`、`BisubProofreadTest.java`（新增）。
+**文件：** `BisubManager.java`、`strings.xml`（两套，`bisub_toast_ready`/`bisub_toast_proofread_auto_failed` 与调用同提交）、`README/ARCH` 暂不改。
 
 **步骤：**
-- [ ] 先写测试（`BisubProofreadTest`，纯逻辑）：
-  - `buildReviewWindows`：短文本 ≤12000 → 1 窗；长文本按 60 行/6000 字符切分；首行必进；上下文每侧 ≤10 行；索引/顺序正确。
-  - `applyReviewChanges`：合法改动应用；空/等值/回退源/超长/越界/多条译注/新增 >1 注被拒；混合场景返回正确计数。
-  - `loadReviewSnapshot` + `composeBilingual`：两行 VTT 读回 → 原文/译文/时间戳正确；重组后原文不被译文污染；坏缓存返回 null；带内联译注的译文保留。
-  - `countTranslatorNotes` 已测于 Task 2；如放 BisubManager 则此处测。
-- [ ] `BisubManager` 增加 `CacheTarget.reviewedFile`、`.reviewed` 读写/删除；`hasCompletedTranslation`、`isProofread`、`isProofreading`、`isProofreadSupported`、`startProofread`；`REVIEW_IN_FLIGHT`/`LAST_REVIEW_PROGRESS`；`ButtonListener` 默认方法；`notifyProofreadProgress/Finished`；`registerListener`/`attachButton`/`startTranslation`/`delete*` 适配。
-- [ ] 实现 `ReviewJob`（重试/Retry-After/窗口二分/abort/deadline）与 `runProofread`（窗口并发、进度、按序合并、改动落盘、`.reviewed` 标记、部分失败语义）。
-- [ ] 实现 `loadReviewSnapshot`、`proofreadTarget`（手动读缓存→校对→compose→写回→meta/reviewed）。
-- [ ] 自动校对 hook：`generateAndCache` 满足完成条件后按 `cfg.autoProofread && LLM` 执行，失败/部分不写 reviewed、不阻挡 done；`notifyReady` 调用更新；`deleteTranslationCache`/`deleteCachedSubtitle` 删 `.reviewed`。
-- [ ] 静态检查（`git diff --check`、XML/字符串引用、方法调用点）；提交 `0081: Add full-text proofread engine and reviewed cache state`。
-- [ ] 验收（CI）：`BisubProofreadTest` 全绿；既有缓存路径不受影响（编译/已有测试）；`.reviewed` 不影响 `isDone`；手动/自动失败不抛到按钮失败（静态审查 + 代码路径核对）。
+- [ ] `CacheTarget.reviewedFile`、`cacheKeyOf(File)`、`hasCompletedTranslation/isProofread/isProofreading/isProofreadSupported`；`ButtonListener` 默认回调；`REVIEW_IN_FLIGHT`/`LAST_REVIEW_PROGRESS`；`notifyProofreadProgress/Finished`；`registerListener`/`attachButton`/`startTranslation`/`startTranslationWithProfile`（返回 boolean，切 active 前查校对中）/`deleteTranslationCache`/`deleteCachedSubtitle`（cacheKey 还原+拒绝校对中）适配。
+- [ ] 实现 `ReviewJob`（daemon window pool、最大 2 次、Retry-After、Truncated 二分+索引偏移、Config abort、deadline、InterruptedException/ExecutionException 处理、finally shutdownNow）与 `runProofread`（副本、按序合并、进度、原子 outcome）。
+- [ ] 实现 `proofreadTarget`（读 snapshot→副本校对→仅 complete 时写 VTT/meta/reviewed；失败不写任何文件）。
+- [ ] 自动 hook：`generateAndCache` 开头删 `.reviewed`；完成后按 `autoProofread && LLM` 运行；仅 complete 时替换 map/写 VTT/写 reviewed；失败保留初译 + auto-failed toast；`isDone` stale 与 `listCachedSubtitles` 不完整分支删 `.reviewed`；`notifyReady` 改 2 参数中性文案（两 locale 同步）。
+- [ ] `startProofread` worker `try/catch/finally` 清理 + 必然回调；完成顺序写盘→remove in-flight→notify（listener 先 remove 再 post）；`busy` 状态不在此层。
+- [ ] 静态检查/编译错误排查；提交 `0082: Add atomic full-text proofread engine and reviewed-state lifecycle`。
+- [ ] 验收：CI 编译通过；`BisubProofreadLogicTest`/`SubtitleTranslatorTest` 回归；静态审查原子性/清理/顺序/并发路径。
 
-### Task 4：详情页按钮菜单、重新翻译与校对交互
+### Task 5：详情页菜单、校对/重译交互与显示模式渲染（Controller + View + Player）
 
-**交付物：** 无译文→服务选择；有译文→四选项菜单；校对/重译/模式选择/进度/失败/确认/按钮文案完整；`BisubDetailController` 状态机。
+**交付物：** 四选项菜单、确认/toast、重新翻译守卫、完成副作用分离、style-only 显示模式刷新、只显示译文渲染（alpha 1f）、点词禁用。
 
-**文件：** `BisubDetailController.java`（可能新增 helper）。
+**文件：** `BisubDetailController.java`、`BisubSubtitleView.java`、`PlayerTracksController.kt`、`Player.java`、`BisubUiStateTest.java`（若新增 helper 补测）。
 
 **步骤：**
-- [ ] 参数化 `showProfileDialog(@StringRes int titleRes)`；现有行为保持。
-- [ ] 点击路由：`hasCompletedTranslation` → `showTranslationOptionsDialog()`；否则 profile picker。
-- [ ] 实现 `showTranslationOptionsDialog`：四项顺序、当前模式 ✓、模式选择（写 display mode + preferred caption + 刷新/ toast + 按钮文案）、全文校对（支持性/已校对确认/启动）、重新翻译（校对中阻止、profile picker、确认覆盖）。
-- [ ] 实现 `ButtonListener` 新回调：`onProofreadStarting/Progress/Finished`；`onFinished(true)` 写 preferred caption、按模式刷新；`setDoneLabel`（双语/译文）；失败恢复；`onIdle` 文案。
-- [ ] `confirmRetranslate` 继续用 `deleteTranslationCache`（已删 `.reviewed`）；校对中不进入。
-- [ ] 静态检查（对话框字符串、回调、按钮状态转换）；提交 `0082: Add detail-page translation options, proofread and retranslate actions`。
-- [ ] 验收（CI 编译 + 手动/静态审查）：菜单四选项可达；校对中按钮禁用且不能重译；完成/失败状态文案正确；旋转重建后 `attachButton` 路径正确。
-
-### Task 5：只显示译文渲染
-
-**交付物：** 全局显示模式在播放器生效；译注随译文显示；双语模式不变；点词查词在译文模式禁用。
-
-**文件：** `BisubSubtitleView.java`、`PlayerTracksController.kt`；`BisubPrefs`（Task 1）。
-
-**步骤：**
-- [ ] `BisubSubtitleView` 增加 `translationOnly` + `setTranslationOnly`；绘制分支只渲染译文（fallback 原文），背景/字号/宽度/位置/alpha 沿用 style；不加入 hitLayers；`onTouchEvent` 译文模式返回 false；预览保持双语。
-- [ ] `PlayerTracksController.applyBisubStyleIfSelected`：bisub 轨时设 `setTranslationOnly(BisubPrefs.isTranslationOnly(context))`；非 bisub 轨原逻辑；日志加 mode。
-- [ ] 静态审查：`BisubSubtitleView` 所有布局/高度/绘制路径在单层下正确；`hitLayers` clear；无空指针（无译文时 fallback）。
-- [ ] 提交 `0083: Render bisub subtitles in translation-only mode`。
-- [ ] 验收（CI 编译 + 手动 smoke）：只显示译文无原文残留；双语切换不串；点词仅双语模式可用；旋转/全屏保持模式。
+- [ ] `BisubSubtitleView`：`setTranslationOnly`；单层译文（fallback 原文）alpha 1f；无 hitLayers；`onTouchEvent` false；预览双语。
+- [ ] `PlayerTracksController`：`applyBisubStyleIfSelected` 设 mode；新增 style-only `applyBisubDisplayMode(tracks)` 与 `getCurrentTextTrackLanguage(tracks)`；`Player.refreshBisubDisplayMode()`、`getCurrentCaptionLanguage()`（不调完整 `onTextTracksChanged`、不写 caption key）。
+- [ ] `BisubDetailController`：
+  - 使用 `BisubUiState.resolveButton` 设置按钮文案/启用/可见；`busy` 同步置位/清除；观察进度 flags 与完成副作用分离；
+  - 无译文→`showProfileDialog(bisub_picker_title)`；有译文→`showTranslationOptionsDialog` 四项顺序/当前 ✓；
+  - 模式选择：写偏好 + `refreshBisubDisplayMode()`（仅播放中本视频）+ toast（全局/点词提示）+ 更新 label；不切轨/不写 caption key；
+  - 全文校对：支持性/已缓存/校对中检查 → 始终确认（已校对用再校文案）→ `startProofread`；`onProofreadStarting/Progress/Finished` 与 `onFinished` 刷新规则（§4.7；仅匹配 selected active bisub 轨刷新；否则 style-only；无 legacy fallback）；
+  - 重新翻译：校对中阻止；profile picker；`confirmRetranslate` 查校对中/删除返回值/`startTranslationWithProfile` 返回值；自动校对开启时确认文案追加提示；
+  - `attach` 重放不触发完成副作用；不写 caption key；`onFinished(true)` 仅 observed 时刷新；`onProofreadFinished(true)` 按 §4.7。
+- [ ] 静态检查（菜单顺序、字符串、回调、状态矩阵 helper）；提交 `0083: Add detail options menu, proofread UX and translation-only rendering`。
+- [ ] 验收：CI 编译 + 全部单测；独立 code review；手动 smoke 清单（§6.3）待真机。
 
 ### Task 6：补丁生成、文档、CI 与验收
 
-**交付物：** `patches/` 新增 0079–0083 对应文件（重新 format-patch）；`git am` 干净；README/ARCH 更新；分支 CI 绿；独立 code review；计划执行记录；APK 静态检查（验证构建）。
+**交付物：** `patches/` 重新生成（81 个；新提交对应 `0077-0079-…` … `0081-0083-…`）；`git am` 干净；README/ARCH 更新；分支 CI 绿；独立 code review PASS；APK 静态检查；计划执行记录。
 
 **步骤：**
-- [ ] 在 `bypipe-rebase` 上确认提交顺序/编号；`git format-patch --start-number=1 994c63d..HEAD -o new-client-patches`；替换 `patches/`；在干净 `994c63d` 上 `git am patches/*.patch` 验证成功且树一致。
-- [ ] 更新 `README.md`（功能、设置、显示模式、译注、成本/限制、补丁计数）与 `docs/ARCHITECTURE.md`（管线图、`.reviewed`、校对窗口、显示模式、测试索引）；更新补丁数量（76 + 新补丁数）与文件名。
-- [ ] 提交 patch 仓库改动到功能分支；push 触发分支 validation CI；修复所有编译/单测/lint/资源错误。
-- [ ] 独立 code review（功能保留/边界/并发/提示词/UI 状态），按意见修复并复评 PASS。
-- [ ] 下载 validation APK 静态检查：包名/版本/签名/关键类/布局资源；记录结果。
-- [ ] 更新计划执行记录；提交文档（如 main 已有改动，按 PR 流程）。
-- [ ] 验收：CI 绿、单测全绿、独立 review PASS、APK 静态检查通过；未验证项（真机、真实 LLM 质量/译注、播放器交互）明确列出。
+- [ ] 确认 `bypipe-rebase` 提交顺序 0079–0083；`git format-patch --start-number=1 994c63d..HEAD -o new-client-patches`；替换 `patches/`；在干净 `994c63d` 上 `git am patches/*.patch` 成功且树与 `bypipe-rebase` HEAD 一致；确认 `patches-extractor/` 4 个不变。
+- [ ] 更新 `README.md`：功能（全文校对/显示模式/译注/重译/只显示译文）、默认关/成本/只 LLM/旧缓存可手动校对、显示模式全局与不查词限制、补丁计数 81；`docs/ARCHITECTURE.md`：管线、`.reviewed`、窗口/守卫/原子性、显示模式/Player 刷新、测试索引、补丁计数。
+- [ ] 提交 `patches/` 与 docs 到功能分支；push 触发 CI validation；修复编译/单测/资源错误直至全绿。
+- [ ] 独立 code review（功能/并发/缓存/提示词/UI 状态/边界）→ 修复 → 复评 PASS。
+- [ ] 下载 validation APK 静态检查（包名/版本/签名/关键类/资源）；记录结果。
+- [ ] 更新计划执行记录/checkboxes；提交文档。
+- [ ] 验收：CI 绿、单测全绿、独立 review PASS、APK 静态检查通过；明确未验证项（真机、真实 LLM 译注/校对质量、播放器交互、旋转）。
 
-### Task 7（需另行授权）：发布 bypipe-5
+### Task 7（需另行授权）：合并与发布 bypipe-5
 
-- [ ] 用户确认后再执行：PR 合并（GitHub web-flow 签名）→ 在 merge commit 上 dispatch `publish_release=true` → 验证 release/APK/`.upstream-state`；发布说明包含全文校对/显示模式/译注及已知限制。
-- 本计划**不自动**创建/推送 tag 或发布。
+- [ ] 用户明确批准执行并另行批准发布后：
+  - 合并实现 PR 到 main（GitHub 网页/API "Create a merge commit" → web-flow 签名，绿色 ✅）；**合并即视为发布授权**（因会改动 `patches/**` 指纹触发 schedule 自动发布）；合并前检查 queued/in-progress schedule；合并后立即 dispatch `publish_release=true` 并取消抢跑 run。
+  - 验证 release/APK/签名/`.upstream-state`；发布说明包含全文校对/显示模式/译注、默认关/成本、已知限制。
+- 未获发布授权前**只保留功能分支与 CI 产物**，不合并 main、不发布。
 
 ## 6. 验收标准与测试矩阵
 
-### 6.1 自动测试（CI 执行）
+### 6.1 自动测试（CI 执行，`testDebugUnitTest --tests "org.schabi.newpipe.bisub.*"`）
 
 | 测试 | 覆盖 |
 |---|---|
-| `SubtitleTranslatorTest.subtitlePromptRequiresTranslatorNotes` | 中/英文目标译注标记与约束；原规则/JSON 格式/数量要求仍在 |
-| `SubtitleTranslatorTest.translatorNoteMarkerAndCount` | 中/英文标记选择；0/1/2 条计数 |
-| `SubtitleTranslatorTest.proofreadPromptRequestsOnlyChangedLines` | changed-only JSON、不改写正确行、译注规则 |
-| `SubtitleTranslatorTest.proofreadPayloadCarriesContextTitleAndLines` | title/before/lines/after、索引、temperature、用户 content JSON |
-| `SubtitleTranslatorTest` 现有 4 项 | Retry-After/context-limit 行为不回归 |
-| `BisubProofreadTest.buildReviewWindows` | 短/长文本窗口、60 行/6000 字符、上下文、索引、首行必进 |
-| `BisubProofreadTest.applyReviewChanges` | 合法/空/等值/回退源/超长/越界/译注守卫 |
-| `BisubProofreadTest.loadReviewSnapshotRoundTrip` | 缓存读回、时间戳、原文隔离、内联译注、坏缓存 |
-| `BisubProofreadTest.normalizeDisplayMode`（或 BisubPrefsTest） | 默认/非法回退 |
+| `BisubUiStateTest` | 按钮状态全矩阵（hidden/idle/translating/auto-proofread/manual-proofread/done×2/failed）、完成副作用 observed true/false、选项顺序/COUNT、显示模式归一化 |
+| `BisubProofreadLogicTest` | 窗口（短/61 行/1200 短行/长字符/上下文/首行/唯一校）、守卫（合法/空/等值/回退源/超长/越界/译注多条/半全角/超长注）、快照 round-trip/坏缓存、译注 marker/count/length/目标语言 token |
+| `SubtitleTranslatorTest` | 译注 prompt 中/英、proofread prompt、`buildProofreadUserMessage` Map、`parseProofreadChanges` 严格矩阵（blank/缺 t/别名/顶层数组/缺 i/非整数/0/越界/重复/空 r/空 t/合法/0-based 拒绝）、现有 4 项回归 |
 
-> 说明：本地没有 Gradle/JDK25；上表由分支 CI 的 `testDebugUnitTest --tests "org.schabi.newpipe.bisub.*"` 执行。若编译期发现 Android 依赖导致纯 JUnit 不可用，应把纯逻辑进一步抽到无 Android 依赖的静态 helper，而不是删除测试；计划修订需记录。
+> 本地无 Gradle/JDK25；以上由分支 CI 执行。若测试发现新的 Android 依赖，按“把纯逻辑抽到 Android-free helper”处理并在计划修订记录，不删除测试、不伪造本地通过。
 
 ### 6.2 CI/构建门禁
 
-1. 分支 validation run：`check-upstream`、`build`（编译 release）、`Verify release APK signature`、`Run bisub unit tests`、`Upload APK artifact` 全部 success；不发布（`publish_release=false`）。
-2. 干净 `git am`：`994c63d` + `patches/0001…` = `bypipe-rebase` HEAD；`patches-extractor/` 4 个不变。
-3. XML/资源检查：所有 `app/src/main/res/**/*.xml` 解析；新字符串 default + zh-rCN 均有；无重复 `</resources>`。
+1. 分支 validation run：`check-upstream`、`build`、`Verify release APK signature`、`Run bisub unit tests`、`Upload APK artifact` 全 success；`publish_release=false`。
+2. 干净 `git am`：`994c63d` + `patches/*.patch`（81 个）= `bypipe-rebase` HEAD；`patches-extractor/` 4 个不变。
+3. XML/资源：全部 `app/src/main/res/**/*.xml` 解析；新字符串 default + zh-rCN 均存在；无重复 `</resources>`；`bisub_toast_ready` 参数个数与 `notifyReady` 匹配。
 4. 独立 code review PASS（无 BLOCKER/MAJOR）。
 
 ### 6.3 手工 smoke（需用户真机/模拟器；本环境无 adb/emulator）
 
-1. 无译文：按钮「双语」→ 点击弹服务选择；选 LLM 开始翻译 → 进度 → 完成；按钮「双语」。
-2. 完成态点击：菜单四项；当前模式打勾；「只显示译文」→ 播放只显示译文（含译注）；「双语」→ 两行；旋转全屏保持；点词查词仅双语可用。
-3. 译注：挑选含双关/术语/生僻词的行，确认译文带简短 `（译注：…）`（中文目标）且不泛滥；校对能补/修/删注。
-4. 手动「全文校对」：显示进度；成功后缓存/`reviewed` 标记；播放器加载新译文；重复点击有确认；429/断网失败保留初译并 toast。
-5. 自动校对开关（默认关）：开启后新翻译出现校对进度；失败保留初译、不标 reviewed；关闭后无额外调用。
-6. 「重新翻译」：选缓存 profile → 确认 → 删除旧缓存（含 `.reviewed`）→ 重译；选未缓存 profile → 直接启动并切 active；校对中点击被阻止。
-7. 免费引擎：翻译可用；「全文校对」提示不支持；无译注。
-8. 旧缓存：bypipe-4 的缓存直接手动全文校对，不重译；`.reviewed` 正确；删除/重译后不残留。
-9. 多 profile/播放器其他视频：菜单作用于 active profile；播放器不误刷新其他视频；`caption_user_set_key` 使下一次播放自动选 bisub 轨（若用户未手动改选字幕）。
+1. 无译文：按钮「双语」→ 点击弹服务选择；选 LLM 翻译 → 进度 → 完成；按钮「双语」；**不**因 attach 重放而自动切轨。
+2. 完成态点击：菜单四项顺序与当前 ✓；「只显示译文」→（若正在放本视频且选中 bisub 轨）立即只显示译文，alpha 正常不暗；不强制切轨；无 bisub 轨时仅保存偏好并 toast；「双语」切回。
+3. 译注：含双关/术语/生僻词/争议术语的行有简短 `（译注：…）`/`(TN: …)`，每行最多 1 条、同一术语只首次出现、不泛滥、不长篇；只显示译文时译注仍显示；点词查词在只显示译文时禁用且有提示，双语模式可用。
+4. 手动「全文校对」：先确认（成本/耗时；已校对用再校文案）→ 进度 → 成功后菜单显示已校对、播放器（若选中 active bisub 轨）重载新译文；断网/429/坏 JSON/空回复后原译文与 `.reviewed` 不变、toast 失败；已校对缓存重校失败仍保留原 `.reviewed`。
+5. 自动校对开关（默认关）：开启后新翻译显示校对进度；失败保留初译 + toast「已保留初译，可手动重试」；无 `.reviewed`；关闭后无额外调用。
+6. 「重新翻译」：选缓存 profile → 确认（开启自动校对时注明追加校对）→ 删除 `.vtt/.done/.meta/.reviewed` → 重译；选未缓存 profile → 直接启动并切 active；校对中点击被阻止；`startTranslationWithProfile` 返回 false 时 toast busy 且 active 不变；删除失败不启动。
+7. 免费引擎：翻译可用；「全文校对」提示仅 LLM；无译注。
+8. 旧缓存（bypipe-4，无 `.reviewed`）：直接手动全文校对，不重译；成功后 `.reviewed` 写入；重译/删除缓存后无 `.reviewed` 残留；不完整缓存被清理时 `.reviewed` 同步删除。
+9. 多 profile/播放器其他视频：菜单作用于 active profile；模式切换只 style-only 刷新，不切轨/不重载；校对完成只在播放器正放本视频且选中 active bisub 轨时重载，其余仅刷新样式；不写 `caption_user_set_key`；旋转/重进后状态正确（attach 不触发副作用）。
+10. 自动校对中旋转/重进：按钮显示校对中（不是翻译百分比），完成后正确恢复；校对中不能重译/删除缓存。
 
 ### 6.4 静态/产物检查
 
-- 包名 `com.bypipe.app`；版本按发布任务推导；签名证书 `8B:53:F9:…:9E:05`；dex 含 `BisubDetailController`/`SubtitleTranslator`/`BisubManager`/`BisubSubtitleView`/`BisubCacheFragment`；MainActivity 无 `configChanges`。
+- 包名 `com.bypipe.app`；版本按发布任务推导；签名证书 `8B:53:F9:…:9E:05`；dex 含 `BisubDetailController`/`BisubProofreadLogic`/`BisubUiState`/`SubtitleTranslator`/`BisubManager`/`BisubSubtitleView`/`BisubCacheFragment`；MainActivity 无 `configChanges`。
 
 ## 7. 风险与回滚
 
 | 风险 | 缓解 |
 |---|---|
-| 校对模型改坏正确译文/扩写 | changed-only 输出；只应用合法改动；空/回退源/超长/译注过多拒绝；失败保留初译；默认关 |
-| 校对成本/耗时翻倍 | 默认关 + summary 明确提示；窗口/单请求阈值；独立 10 分钟预算；手动可按需 |
-| 长视频窗口边界/索引错位 | 每行只校一次 + 前后 10 行上下文；索引越界丢弃；单测覆盖窗口 |
-| 校对中删缓存/重译竞争 | `REVIEW_IN_FLIGHT` 阻止删除/重译；按钮禁用；重复点击幂等 |
-| 回退重建丢失进度 | `attachButton` 识别校对中并重放进度；`LAST_REVIEW_PROGRESS`；`onProofreadFinished` 恢复 |
-| 显示模式影响所有 bisub 轨/旧偏好 | 全局偏好明示；默认双语；按钮文案/菜单勾选；`caption_user_set_key` 复用既有自动选轨机制 |
-| 只显示译文时点词/触控异常 | 单层绘制不建 hitLayers；`onTouchEvent` 返回 false；预览不受影响 |
-| 译注过长破坏字幕 | prompt 限制每条/每行；守卫允许额外字符但拒绝异常长度；内联可换行；后续可做小字注 |
-| 旧缓存/多 profile 不兼容 | 不 bump CACHE_VERSION；`.reviewed` 仅 sidecar；旧缓存可手动校对；删除路径统一清 `.reviewed` |
-| 本地无法编译 | 所有任务经 CI validation；独立 review；纯逻辑测试先行；不伪造“本地通过” |
+| 校对改坏正确译文/扩写/退化成源语言 | 严格 changed-only 解析（无位置/0-based 修正）；只应用合法改动；空/回退源/超长/注过多/注超长拒绝；失败原子回退；默认关 |
+| 空/坏回复被当「无改动」写 `.reviewed` | 不用 `extractTranslations`；严格 parser：blank/缺 t/别名/顶层数组/缺 i/越界/重复均抛错；只有显式 `{"t":[]}` 才无改动 |
+| 部分窗口成功导致半套改动/状态不一致 | 只在 `complete` 时原子写 VTT/meta/reviewed；失败丢弃副本；原 `.reviewed` 不动 |
+| 校对中任务异常导致状态卡死/线程泄漏 | worker `try/catch/finally` 清理并发回调；daemon 窗口 pool + `shutdownNow`；future 异常/中断处理；完成顺序写盘→remove→notify |
+| 校对中删除/重译竞争/active 错位 | `REVIEW_IN_FLIGHT` 阻止；`delete*` 返回 false；`startTranslationWithProfile` 返回 boolean 且切 active 前检查；controller 检查返回值并 toast |
+| 校对完成刷新到错误/legacy 轨 | `getCurrentCaptionLanguage()` 比对 active 轨；仅匹配时刷新该轨；否则 style-only；绝不依赖 null→legacy fallback |
+| 自动校对失败静默/已校对不可见 | 自动失败 toast；菜单显示「全文校对（已校对）」；README 说明 |
+| 显示模式副作用（写 caption key/强制切轨/重建 source） | 不写 caption key；只 style-only `refreshBisubDisplayMode`；不调用 `refreshSourcesAndSelect...`；非 bisub 轨不劫持；设置页可切换 |
+| 只显示译文变暗/点词异常 | alpha 1f；单层不建 hitLayers；`onTouchEvent` false；toast/README 说明查词限制；预览不受影响 |
+| 译注泛滥/超长/变体绕过 | prompt 限制首次/条数/长度/不站队；守卫规范化半全角/大小写/长度 ≤60/每行 ≤1；测试覆盖 |
+| 旧缓存/旧 `.reviewed` 残留 | 不 bump CACHE_VERSION；`.reviewed` 在重译开始/不完整清理/删除时清除；校对失败不删；只读旧缓存可手动校对 |
+| 窗口切分/索引错位 | 单窗仅 ≤60 行且 ≤12000 字；否则 60/6000；二分偏移合并；每行只校一次；测试 |
+| 本地无法编译 | CI-only 门禁；纯逻辑无 Android 依赖；严格测试；独立 review；不伪造本地通过 |
+| 校对启动后无取消/10 分钟阻塞 | 启动前确认含成本/耗时/失败回退；长视频可能数分钟；10 分钟预算；列非目标；后续可加取消 |
+| 合并即触发 schedule 自动发 bypipe-5 | 未获发布授权不合并 main；合并即视为发布授权；合并后立即 dispatch 并取消失控 schedule run |
 
-回滚：功能按新补丁（0079–0083）追加；如需撤回，可 revert 对应补丁/提交并重新生成 `patches/`；缓存 `.reviewed` 与显示模式偏好在旧版本被忽略（未知 key 无害），不会破坏旧缓存/旧行为。
+回滚：新增补丁 `0079`–`0083` 可整体 revert 并重新生成 `patches/`；`.reviewed`/显示模式偏好为新增 sidecar/key，旧版本忽略且不影响旧缓存；失败校对不破坏旧缓存；可关闭自动校对/改回双语。
 
 ## 8. 执行与发布流程（门禁）
 
-1. 计划 review：两位独立 reviewer（技术/架构 + 功能/UX/提示词）→ 修复 → 复评 PASS。
-2. 交用户审阅本计划；用户明确批准后才开始 Task 1–6；若用户修改 A1–A8/范围，先更新计划再执行。
-3. 实现分支：基于当前 `main`（含 verified merge 流程）；在 `bypipe-rebase` 追加提交；重新生成 `patches/`；push 功能分支触发 CI validation；独立 code review；修复至 PASS。
-4. 用户另行授权合并 PR（GitHub 网页/API 创建 merge commit，带绿色 Verified）与发布（`publish_release=true`）；发布前检查 `bypipe-5` 未被 schedule 抢占。
-5. 发布后复核 release/APK/`.upstream-state`，更新计划执行记录与 README/ARCH。
+1. 计划 rev.2 独立 review（技术 + 功能/UX）→ 修复 → 复评 PASS。
+2. 交用户审阅本计划；用户明确批准后才开始 Task 1–6；若修改 A1–A11/范围，先更新计划再执行。
+3. 实现分支基于当前 main；在 `bypipe-rebase` 追加提交 0079–0083；重新生成 `patches/`（81 个）；push 功能分支触发 CI validation；独立 code review；修复至 PASS；APK 静态检查。
+4. **未获发布授权不合并实现 PR**；发布授权后按 Task 7：PR 合并（web-flow 签名）→ 立即 dispatch `publish_release=true` → 验证 release/APK/`.upstream-state`。
+5. 发布后更新计划执行记录与 README/ARCH；说明未真机验证项。
 
 ## 9. 评审记录
 
-| 轮次 | Reviewer | 结果 | 关键意见 | 处理 |
-|---|---|---|---|---|
-| — | 待 review | — | — | — |
+### 第一轮（rev.1，commit ca389e6）
+
+| Reviewer | 结果 | 关键意见 | rev.2 处理 |
+|---|---|---|---|
+| proofread-plan-ux | **BLOCK**（1 BLOCKER、7 MAJOR、4 MINOR） | B1 部分写盘破坏「失败回退首译」且 `.reviewed` 规则矛盾；M1 写 `caption_user_set_key` 全局副作用；M2 模式切换强制切轨/重建；M3 只显示译文用 `translationAlpha` 变暗；M4 译注无有效长度/重复限制；M5 UI 状态机不可测；M6 成本/确认不足；M7 已校对不可见/自动失败静默；minors：m1 全局模式不可发现、m2 文案不一致、m3 缺结论、m4 查词提示 | 全部采纳：原子校对；不写 caption key、不切轨、style-only 刷新；alpha 1f；译注≤60/每行 1/首次出现/规范化守卫 + 争议词澄清；新增 `BisubUiState` + 测试；校对启动确认/重译追加提示；菜单显示已校对 + 自动失败 toast；设置页显示模式 + toast/查词提示；§1 结论；中性 ready 文案 |
+| proofread-plan-tech | **BLOCK**（4 BLOCKER、6 MAJOR、若干 MINOR） | BL-1 Config 私有导致 Task 2 测试不可编译；BL-2 `BisubManager` 静态 `Handler` 使 JVM 测试类初始化失败；BL-3 org.json 不在 test runtime；BL-4 复用 `extractTranslations` 对 changed-only 解析不严谨（空=无改动、缺 t、位置/0-based 回退）；M-5 startProofread 无 finally/pool 非 daemon；M-6 完成顺序/deleteCachedSubtitle key；M-7 重译守卫层/忽略删除返回；M-8 校对完成 legacy fallback/错轨刷新；M-9 单窗破坏 60 行不变量；M-10 旧 `.reviewed` 残留；minors 补丁命名/计数、schedule 竞争、字符串 arity、构造器/checkstyle、marker 归一化、规则 4 冲突、prune、startTranslation 行为、busy、ready 文案 | 全部采纳：prompt 改 String targetLanguage 不构造 Config；纯逻辑移入 Android-free `BisubProofreadLogic` + `BisubUiState`；`buildProofreadUserMessage` 纯 Map、parser 用真实 org.json 测试依赖；严格 `parseProofreadChanges`；daemon pool/finally/异常处理；写盘→remove→notify、cacheKey 还原；`startTranslationWithProfile` 返回 boolean 并先检查；校对完成比对当前 caption 轨、无 legacy fallback；单窗仅 ≤60 行；`.reviewed` 全失效路径清理；补丁 81 与 `0077-0079` 命名、schedule/合并授权、字符串同提交、构造器/checkstyle、marker token、规则 4 改写、prune 文档、startTranslation 不回调、busy 同步、ready 文案 |
+
+### 第二轮（rev.2，待 review）
+
+| Reviewer | 结果 | 关键意见 | 处理 |
+|---|---|---|---|
+| 待 review | — | — | — |
 
 ## 10. 待用户确认（审阅时）
 
-1. 设计假设 A1–A8 是否接受（尤其 A1 显示模式为全局偏好、A2 不新增 `译文（profile）` 轨、A5 已校对本可再校、A6 同模型校对、A8 内联译注）。
-2. 方案 A 的自动校对默认关 + 手动「全文校对」是否符合预期；成本提示是否够清楚。
-3. 译注格式（中文 `（译注：…）` / 其他 `(TN: …)`、每行最多 1 条、内联显示）是否接受；是否需要独立小字注（会增加渲染/VTT 改动，本次列为非目标）。
-4. 是否确认按本计划执行；发布 bypipe-5 仍需另行确认。
+1. 设计假设 A1–A11（尤其 A1 显示模式全局偏好、A2 不新增译文轨、A5/A9 不自动写 caption key/不自动选轨、A8 内联译注、A10 只显示译文禁用点词、A11 争议词含敏感/争议性术语）是否接受。
+2. 方案 A：自动校对默认关 + 手动「全文校对」+ 预启动确认（成本/耗时/失败回退）是否符合预期。
+3. 译注格式/上限/首次出现/内联显示是否接受；是否需要独立小字注（非目标）。
+4. 是否批准按本计划执行（Task 1–6）；发布 bypipe-5 另行确认。
