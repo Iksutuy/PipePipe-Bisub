@@ -274,8 +274,6 @@ jobs:
       - name: Inject bisub version number
         id: version
         working-directory: src/PipePipeClient
-        env:
-          RUN_NUM: ${{ github.run_number }}
         run: |
           set -euo pipefail
           # Read the real upstream version (e.g. 5.6.2) instead of hardcoding it;
@@ -290,34 +288,32 @@ jobs:
             echo "::error::Unexpected upstream version string: $UPSTREAM_VERSION"
             exit 1
           fi
-          # Build number must be unique and monotonic even if this workflow's
-          # run_number resets (renamed workflow) or another workflow already
-          # published bisub-* tags. Never reuse an existing tag number.
-          MAX_TAG=$(timeout 30 git -C "$GITHUB_WORKSPACE" ls-remote --tags origin 'refs/tags/bisub-*' 2>/dev/null \
-            | sed -n -E 's#.*refs/tags/bisub-([0-9]+)(\^\{\})?$#\1#p' \
+          # Build number is derived from the published bypipe-* tags (not the
+          # workflow run number, which is noisy and resets in forks). Start at
+          # 1 for the first ByPipe release and never reuse a tag number.
+          MAX_TAG=$(timeout 30 git -C "$GITHUB_WORKSPACE" ls-remote --tags origin 'refs/tags/bypipe-*' 2>/dev/null \
+            | sed -n -E 's#.*refs/tags/bypipe-([0-9]+)(\^\{\})?$#\1#p' \
             | sort -n | tail -n1 || true)
-          BUILD_NUM=$RUN_NUM
+          BUILD_NUM=1
           if [ -n "$MAX_TAG" ]; then
             if ! printf '%s' "$MAX_TAG" | grep -Eq '^[0-9]{1,8}$'; then
-              echo "::error::Existing bisub tag number '$MAX_TAG' is out of supported range"
+              echo "::error::Existing bypipe tag number '$MAX_TAG' is out of supported range"
               exit 1
             fi
-            if [ "$MAX_TAG" -ge "$BUILD_NUM" ]; then
-              BUILD_NUM=$((MAX_TAG + 1))
-            fi
+            BUILD_NUM=$((MAX_TAG + 1))
           fi
           # Fork-safe versionCode: baseVersionCode = 100000 + build number, so
           # APK versionCode = 100 * base + ABI offset (10,000,101..10,000,104 for
-          # bisub1). That is far above legacy 1110+run builds (bisub-112 ends at
-          # 122,204), so a fresh fork build installs over existing releases, and
-          # stays below the 2.1B Android/Play versionCode cap.
+          # bypipe1). That is far above legacy 1110+run builds (bisub-112 ends
+          # at 122,204), so a fresh ByPipe build installs over existing releases,
+          # and stays below the 2.1B Android/Play versionCode cap.
           BASE_VC=$((100000 + BUILD_NUM))
           MAX_APK_VC=$((100 * BASE_VC + 4))
           if [ "$MAX_APK_VC" -gt 2100000000 ]; then
             echo "::error::Build number $BUILD_NUM overflows the versionCode cap (max APK versionCode $MAX_APK_VC > 2100000000)"
             exit 1
           fi
-          VERSION_NAME="${UPSTREAM_VERSION}-bisub${BUILD_NUM}"
+          VERSION_NAME="${UPSTREAM_VERSION}-ByPipe${BUILD_NUM}"
           sed -i -E "s/^([[:space:]]*def baseVersionCode = )[0-9]+/\1${BASE_VC}/" app/build.gradle
           sed -i -E "s/^([[:space:]]*def appVersionName = )[\"'][^\"']*[\"']/\1\"${VERSION_NAME}\"/" app/build.gradle
           # Fail loudly if upstream changed those lines: a silently un-injected
@@ -335,24 +331,73 @@ jobs:
             echo "version_name=$VERSION_NAME"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build debug APK
+      - name: Prepare release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BYPIPE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.BYPIPE_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.BYPIPE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BYPIPE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/bypipe-release.jks"
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            # Fork PRs do not receive repository secrets. Such runs still build
+            # a release APK for validation, but the publishable path below
+            # refuses to continue without a real signing key.
+            echo "::warning::BYPIPE_KEYSTORE_BASE64 is not available; building an unsigned release APK for validation"
+            rm -f "$KEYSTORE_PATH"
+          else
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            {
+              echo "KEY_PATH=$KEYSTORE_PATH"
+              echo "KEY_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$KEYSTORE_ALIAS"
+              echo "KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          fi
+          if [ "${{ needs.check-upstream.outputs.publish_release }}" = "true" ] \
+              && [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::A publishable build requires the BYPIPE_KEYSTORE_* secrets"
+            exit 1
+          fi
+
+      - name: Build release APK
         id: build
         working-directory: src/PipePipeClient
-        # KEY_PATH makes app/build.gradle sign the debug APK with the committed
-        # keystore instead of the random per-machine debug key AGP would generate
-        # (patch 0061). Ephemeral CI runners otherwise produce a new signature on
-        # every build, which breaks in-app updates.
-        env:
-          KEY_PATH: ${{ github.workspace }}/debug.keystore
-          KEY_STORE_PASSWORD: android
-          KEY_ALIAS: androiddebugkey
-          KEY_PASSWORD: android
         run: |
           # Keep the in-app update checker pointed at the repository that built
           # this APK (fork builds must not offer the parent/upstream releases).
-          ./gradlew assembleDebug --stacktrace -DskipFormatKtlint \
+          ./gradlew assembleRelease --stacktrace -DskipFormatKtlint \
             "-PbisubUpdateRepo=${{ github.repository }}"
           echo "apk_built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release APK signature
+        if: needs.check-upstream.outputs.publish_release == 'true'
+        working-directory: src/PipePipeClient
+        run: |
+          set -euo pipefail
+          APKS=$(find app/build/outputs/apk/release -name '*.apk' -type f | sort)
+          if [ -z "$APKS" ]; then
+            echo "::error::No release APK was produced"
+            exit 1
+          fi
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f 2>/dev/null \
+            | sort -V | tail -n1)
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDK/build-tools"
+            exit 1
+          fi
+          EXPECTED="8b53f9a03df6e25a814a108cb85f230bee3635619734052a2278653666449e05"
+          for apk in $APKS; do
+            echo "Verifying $apk"
+            "$APKSIGNER" verify --print-certs "$apk" | tee "$RUNNER_TEMP/apksigner.txt"
+            if ! grep -qi "SHA-256 digest: $EXPECTED" "$RUNNER_TEMP/apksigner.txt"; then
+              echo "::error::Unexpected signing certificate for $apk"
+              exit 1
+            fi
+          done
 
       - name: Run bisub unit tests
         working-directory: src/PipePipeClient
@@ -363,8 +408,8 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: pipepipe-bisub-apk
-          path: src/PipePipeClient/app/build/outputs/apk/debug/*.apk
+          name: bypipe-release-apk
+          path: src/PipePipeClient/app/build/outputs/apk/release/*.apk
           # Releases keep the published APKs; validation artifacts only need to
           # survive long enough to inspect a failed/PR build.
           retention-days: 7
@@ -373,7 +418,7 @@ jobs:
       - name: Verify release tag is unused
         if: needs.check-upstream.outputs.publish_release == 'true'
         env:
-          TAG: bisub-${{ steps.version.outputs.build_num }}
+          TAG: bypipe-${{ steps.version.outputs.build_num }}
         run: |
           # Never let action-gh-release overwrite or move an existing tag/release.
           if REMOTE=$(timeout 30 git ls-remote --tags origin "refs/tags/$TAG" 2>&1); then
@@ -391,18 +436,18 @@ jobs:
         if: needs.check-upstream.outputs.publish_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: bisub-${{ steps.version.outputs.build_num }}
-          name: PipePipe ${{ steps.version.outputs.version_name }}
+          tag_name: bypipe-${{ steps.version.outputs.build_num }}
+          name: ByPipe ${{ steps.version.outputs.version_name }}
           # Tag the exact patch-tree revision that was built, not a tip that
           # may have moved while the build ran.
           target_commitish: ${{ needs.check-upstream.outputs.head_sha }}
           body: |
-            PipePipe ${{ steps.version.outputs.upstream_version }} + bisub patches.
+            ByPipe ${{ steps.version.outputs.version_name }} — PipePipe ${{ steps.version.outputs.upstream_version }} + bisub patches.
 
             - PipePipeClient: ${{ steps.resolved.outputs.client_sha }} (ref: ${{ steps.refs.outputs.client_ref }})
             - PipePipeExtractor: ${{ steps.resolved.outputs.extractor_sha }} (ref: ${{ steps.refs.outputs.extractor_ref }})
             - Version: ${{ steps.version.outputs.version_name }} (baseVersionCode ${{ steps.version.outputs.base_version_code }}; APK versionCode = 100 x base + ABI offset)
-          files: src/PipePipeClient/app/build/outputs/apk/debug/*.apk
+          files: src/PipePipeClient/app/build/outputs/apk/release/*.apk
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

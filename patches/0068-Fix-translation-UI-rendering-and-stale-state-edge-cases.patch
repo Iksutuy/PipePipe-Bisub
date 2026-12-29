@@ -1,0 +1,364 @@
+From a59d0d99ef9308c4944eb9b9581ba12382171339 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 03:34:16 +0000
+Subject: [PATCH] 0068: Fix translation UI rendering and stale-state edge cases
+
+---
+ .../fragments/detail/DescriptionFragment.java | 48 ++++++++++++++-----
+ .../newpipe/fragments/detail/DetailActions.kt | 26 ++++++++--
+ .../holder/CommentsMiniInfoItemHolder.java    | 36 +++++++++++---
+ .../newpipe/util/dearrow/DeArrowBinder.kt     | 11 +++++
+ .../main/res/layout/fragment_description.xml  |  7 ++-
+ .../main/res/layout/video_detail_content.xml  | 12 ++---
+ 6 files changed, 109 insertions(+), 31 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DescriptionFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/DescriptionFragment.java
+index c4141a8..2029d2e 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DescriptionFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DescriptionFragment.java
+@@ -93,6 +93,12 @@ public class DescriptionFragment extends StateSaverFragment {
+         return binding.getRoot();
+     }
+ 
++    @Override
++    public void onDestroyView() {
++        descriptionViewAlive = false;
++        super.onDestroyView();
++    }
++
+     @Override
+     public void onDestroy() {
+         descriptionViewAlive = false;
+@@ -150,18 +156,18 @@ public class DescriptionFragment extends StateSaverFragment {
+             return;
+         }
+         if (descriptionTranslated != null) {
+-            disableDescriptionSelection();
+-            binding.detailDescriptionView.setText(descriptionTranslated);
+-            descriptionShowingTranslation = true;
+-            binding.detailBisubTranslateDescription.setText(
+-                    R.string.bisub_text_show_original);
++            showTranslatedDescription(descriptionTranslated);
++            return;
++        }
++        final String original = plainDescriptionText(description);
++        if (original.trim().isEmpty()) {
+             return;
+         }
+         final Context context = requireContext();
+         descriptionTranslationPending = true;
+         binding.detailBisubTranslateDescription.setEnabled(false);
+         binding.detailBisubTranslateDescription.setText(R.string.bisub_text_translating);
+-        BisubTextTranslator.translate(context, description.getContent(),
++        BisubTextTranslator.translate(context, original,
+                 new BisubTextTranslator.Listener() {
+                     @Override
+                     public void onSuccess(@NonNull final String translation) {
+@@ -170,12 +176,8 @@ public class DescriptionFragment extends StateSaverFragment {
+                         }
+                         descriptionTranslationPending = false;
+                         descriptionTranslated = translation;
+-                        descriptionShowingTranslation = true;
+-                        disableDescriptionSelection();
+-                        binding.detailDescriptionView.setText(translation);
+                         binding.detailBisubTranslateDescription.setEnabled(true);
+-                        binding.detailBisubTranslateDescription.setText(
+-                                R.string.bisub_text_show_original);
++                        showTranslatedDescription(translation);
+                     }
+ 
+                     @Override
+@@ -192,6 +194,30 @@ public class DescriptionFragment extends StateSaverFragment {
+                 });
+     }
+ 
++    /**
++     * Strips HTML tags/entities before sending the description to the LLM.
++     * YouTube descriptions are HTML, and translating raw markup produces
++     * translated tags and shows entities literally.
++     */
++    @NonNull
++    private static String plainDescriptionText(@NonNull final Description description) {
++        final String content = description.getContent();
++        if (description.getType() == Description.HTML) {
++            return HtmlCompat.fromHtml(content, HtmlCompat.FROM_HTML_MODE_LEGACY)
++                    .toString().trim();
++        }
++        return content.trim();
++    }
++
++    private void showTranslatedDescription(@NonNull final String translation) {
++        descriptionShowingTranslation = true;
++        disableDescriptionSelection();
++        TextLinkifier.createLinksFromPlainText(binding.detailDescriptionView,
++                translation, streamInfo, descriptionDisposables);
++        binding.detailBisubTranslateDescription.setText(
++                R.string.bisub_text_show_original);
++    }
++
+     private void enableDescriptionSelection() {
+         binding.detailDescriptionNoteView.setVisibility(View.VISIBLE);
+         binding.detailDescriptionView.setTextIsSelectable(true);
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
+index b743d9d..3d6bfc1 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
+@@ -30,6 +30,7 @@ import org.schabi.newpipe.player.VideoDetailPlayerCrasher
+ import org.schabi.newpipe.sleep.SleepTimerService
+ import org.schabi.newpipe.util.DeviceUtils
+ import org.schabi.newpipe.util.NavigationHelper
++import org.schabi.newpipe.util.dearrow.DeArrowBinder
+ import org.schabi.newpipe.util.PermissionHelper
+ import org.schabi.newpipe.util.external_communication.ShareUtils
+ 
+@@ -70,6 +71,7 @@ class DetailActions(
+     private var titleVideoKey: String? = null
+     private var titleOriginal: String? = null
+     private var titleTranslated: String? = null
++    private var titleShowingTranslation = false
+     private var titleTranslationPending = false
+     private var titleViewAlive = true
+     private val bisubButtonListener = object : BisubManager.ButtonListener {
+@@ -266,15 +268,23 @@ class DetailActions(
+         if (!bisubButtonViewAlive) {
+             return
+         }
+-        val key = info.serviceId.toString() + ":" + info.id
++        val key = info.serviceId.toString() + ":" + info.url
+         if (titleVideoKey != key) {
+             titleVideoKey = key
+             titleOriginal = null
+             titleTranslated = null
++            titleShowingTranslation = false
+             titleTranslationPending = false
+             content.detailBisubTranslateTitle.isEnabled = true
+             content.detailBisubTranslateTitle.contentDescription =
+                 fragment.getString(R.string.bisub_title_translate_desc)
++        } else if (titleTranslated != null && titleShowingTranslation) {
++            // Header re-rendering (same video) resets the title view; reapply
++            // the translation the user was looking at.
++            DeArrowBinder.cancel(content.detailVideoTitleView)
++            content.detailVideoTitleView.text = titleTranslated
++            content.detailBisubTranslateTitle.contentDescription =
++                fragment.getString(R.string.bisub_text_show_original)
+         }
+         BisubManager.getInstance(appContext).attachButton(info, bisubButtonListener)
+     }
+@@ -283,21 +293,25 @@ class DetailActions(
+     // toggle between the original and the translation on further taps.
+     private fun translateTitle() {
+         val info = host.currentInfo ?: return
+-        val key = info.serviceId.toString() + ":" + info.id
++        val key = info.serviceId.toString() + ":" + info.url
+         if (titleVideoKey != key) {
+             titleVideoKey = key
+             titleOriginal = null
+             titleTranslated = null
++            titleShowingTranslation = false
+             titleTranslationPending = false
+         }
+         val translated = titleTranslated
+         if (translated != null) {
+-            if (content.detailVideoTitleView.text.toString() == translated) {
++            DeArrowBinder.cancel(content.detailVideoTitleView)
++            if (titleShowingTranslation) {
+                 titleOriginal?.let { content.detailVideoTitleView.text = it }
++                titleShowingTranslation = false
+                 content.detailBisubTranslateTitle.contentDescription =
+                     fragment.getString(R.string.bisub_title_translate_desc)
+             } else {
+                 content.detailVideoTitleView.text = translated
++                titleShowingTranslation = true
+                 content.detailBisubTranslateTitle.contentDescription =
+                     fragment.getString(R.string.bisub_text_show_original)
+             }
+@@ -314,13 +328,15 @@ class DetailActions(
+         BisubTextTranslator.translate(appContext, original, object : BisubTextTranslator.Listener {
+             override fun onSuccess(translation: String) {
+                 if (!titleViewAlive || host.currentInfo?.let {
+-                        it.serviceId.toString() + ":" + it.id
++                        it.serviceId.toString() + ":" + it.url
+                     } != key) {
+                     return
+                 }
+                 titleTranslationPending = false
+                 content.detailBisubTranslateTitle.isEnabled = true
+                 titleTranslated = translation
++                titleShowingTranslation = true
++                DeArrowBinder.cancel(content.detailVideoTitleView)
+                 content.detailVideoTitleView.text = translation
+                 content.detailBisubTranslateTitle.contentDescription =
+                     fragment.getString(R.string.bisub_text_show_original)
+@@ -328,7 +344,7 @@ class DetailActions(
+ 
+             override fun onError(message: String) {
+                 if (!titleViewAlive || host.currentInfo?.let {
+-                        it.serviceId.toString() + ":" + it.id
++                        it.serviceId.toString() + ":" + it.url
+                     } != key) {
+                     return
+                 }
+diff --git a/app/src/main/java/org/schabi/newpipe/info_list/holder/CommentsMiniInfoItemHolder.java b/app/src/main/java/org/schabi/newpipe/info_list/holder/CommentsMiniInfoItemHolder.java
+index 2e85f2c..fa0d98e 100644
+--- a/app/src/main/java/org/schabi/newpipe/info_list/holder/CommentsMiniInfoItemHolder.java
++++ b/app/src/main/java/org/schabi/newpipe/info_list/holder/CommentsMiniInfoItemHolder.java
+@@ -182,7 +182,11 @@ public class CommentsMiniInfoItemHolder extends InfoItemHolder {
+         }
+ 
+         itemView.setOnClickListener(view -> {
+-            toggleEllipsize();
++            // While the translated block is shown, clicking must not silently
++            // replace it with the original comment via expand/ellipsize.
++            if (!showingTranslation) {
++                toggleEllipsize();
++            }
+             if (itemBuilder.getOnCommentsSelectedListener() != null) {
+                 itemBuilder.getOnCommentsSelectedListener().selected(item);
+             }
+@@ -193,7 +197,8 @@ public class CommentsMiniInfoItemHolder extends InfoItemHolder {
+             if (DeviceUtils.isTv(itemBuilder.getContext())) {
+                 openCommentAuthor(item);
+             } else {
+-                ShareUtils.copyToClipboard(itemBuilder.getContext(), commentText);
++                ShareUtils.copyToClipboard(itemBuilder.getContext(),
++                        itemContentView.getText().toString());
+             }
+             return true;
+         });
+@@ -226,10 +231,7 @@ public class CommentsMiniInfoItemHolder extends InfoItemHolder {
+         }
+         final Context context = itemView.getContext();
+         if (showingTranslation) {
+-            showingTranslation = false;
+-            itemContentView.setText(commentContent, TextView.BufferType.SPANNABLE);
+-            itemContentView.setMinLines(COMMENT_DEFAULT_LINES);
+-            itemContentTranslateButton.setText(R.string.bisub_comment_translate_action);
++            showOriginalComment();
+             return;
+         }
+         if (translatedComment != null) {
+@@ -269,11 +271,31 @@ public class CommentsMiniInfoItemHolder extends InfoItemHolder {
+ 
+     private void showTranslatedComment(final Context context) {
+         showingTranslation = true;
++        itemContentView.setMinLines(COMMENT_DEFAULT_LINES);
+         itemContentView.setText(commentText + "\n\n"
+                 + context.getString(R.string.bisub_translation_label) + translatedComment);
+-        itemContentView.setMinLines(COMMENT_DEFAULT_LINES);
++        linkify();
+         itemContentTranslateButton.setText(R.string.bisub_text_show_original);
+     }
++
++    /** Restores the original Spannable comment, links and collapse state. */
++    private void showOriginalComment() {
++        showingTranslation = false;
++        itemContentView.setMinLines(COMMENT_DEFAULT_LINES);
++        itemContentView.setMaxLines(COMMENT_EXPANDED_LINES);
++        itemContentView.setText(commentContent, TextView.BufferType.SPANNABLE);
++        linkify();
++        if (shouldEllipsize) {
++            if (itemContentView.getLineCount() == 0) {
++                itemContentView.post(this::ellipsize);
++            } else {
++                ellipsize();
++            }
++        } else {
++            determineLinkFocus();
++        }
++        itemContentTranslateButton.setText(R.string.bisub_comment_translate_action);
++    }
+     // BISUB-END
+ 
+     private void openCommentAuthor(final CommentsInfoItem item) {
+diff --git a/app/src/main/java/org/schabi/newpipe/util/dearrow/DeArrowBinder.kt b/app/src/main/java/org/schabi/newpipe/util/dearrow/DeArrowBinder.kt
+index bed05c6..8306673 100644
+--- a/app/src/main/java/org/schabi/newpipe/util/dearrow/DeArrowBinder.kt
++++ b/app/src/main/java/org/schabi/newpipe/util/dearrow/DeArrowBinder.kt
+@@ -50,6 +50,17 @@ object DeArrowBinder {
+         Binding(row, titleView, thumbnailView).attach()
+     }
+ 
++    /**
++     * Cancels an in-flight DeArrow title/thumbnail binding for the given view.
++     * A caller replacing the title itself (e.g. the one-click translation
++     * button) uses this so a late DeArrow response cannot overwrite it.
++     */
++    @JvmStatic
++    fun cancel(titleView: TextView) {
++        (titleView.getTag(R.id.dearrow_binding) as? Binding)?.cancel()
++        titleView.setTag(R.id.dearrow_binding, null)
++    }
++
+     /**
+      * Whether text on screen is the DeArrow title this stream is already showing.
+      *
+diff --git a/app/src/main/res/layout/fragment_description.xml b/app/src/main/res/layout/fragment_description.xml
+index 37f5e93..40cacee 100644
+--- a/app/src/main/res/layout/fragment_description.xml
++++ b/app/src/main/res/layout/fragment_description.xml
+@@ -39,7 +39,7 @@
+             android:contentDescription="@string/description_select_enable"
+             android:focusable="true"
+             android:padding="5dp"
+-            app:layout_constraintBottom_toTopOf="@+id/barrier"
++            app:layout_constraintBottom_toBottomOf="@+id/detail_upload_date_view"
+             app:layout_constraintDimensionRatio="1"
+             app:layout_constraintEnd_toEndOf="parent"
+             app:layout_constraintTop_toTopOf="parent"
+@@ -50,13 +50,16 @@
+             style="?android:attr/borderlessButtonStyle"
+             android:layout_width="wrap_content"
+             android:layout_height="wrap_content"
+-            android:layout_marginStart="12dp"
++            android:layout_marginStart="16dp"
+             android:layout_marginTop="2dp"
+             android:background="?attr/selectableItemBackgroundBorderless"
++            android:contentDescription="@string/bisub_description_translate_desc"
+             android:minHeight="0dp"
+             android:paddingHorizontal="8dp"
+             android:paddingVertical="4dp"
+             android:text="@string/bisub_text_translate_action"
++            android:textAllCaps="false"
++            android:textColor="?attr/colorAccent"
+             android:textSize="14sp"
+             app:layout_constraintStart_toStartOf="parent"
+             app:layout_constraintTop_toBottomOf="@+id/detail_upload_date_view" />
+diff --git a/app/src/main/res/layout/video_detail_content.xml b/app/src/main/res/layout/video_detail_content.xml
+index 3d70d76..ae76855 100644
+--- a/app/src/main/res/layout/video_detail_content.xml
++++ b/app/src/main/res/layout/video_detail_content.xml
+@@ -23,7 +23,7 @@
+             android:id="@+id/detail_video_title_view"
+             android:layout_width="match_parent"
+             android:layout_height="match_parent"
+-            android:layout_marginEnd="60dp"
++            android:layout_marginEnd="68dp"
+             android:ellipsize="end"
+             android:maxLines="1"
+             android:paddingTop="12dp"
+@@ -34,17 +34,17 @@
+ 
+         <ImageView
+             android:id="@+id/detail_bisub_translate_title"
+-            android:layout_width="20dp"
+-            android:layout_height="20dp"
++            android:layout_width="32dp"
++            android:layout_height="32dp"
+             android:layout_gravity="top|end"
+-            android:layout_marginTop="11dp"
+-            android:layout_marginEnd="36dp"
++            android:layout_marginTop="5dp"
++            android:layout_marginEnd="32dp"
+             android:background="?attr/selectableItemBackgroundBorderless"
+             android:clickable="true"
+             android:contentDescription="@string/bisub_title_translate_desc"
+             android:focusable="true"
+             android:foreground="?attr/focused_selector"
+-            android:padding="2dp"
++            android:padding="6dp"
+             app:srcCompat="@drawable/ic_bisub_translate" />
+ 
+         <ImageView
+-- 
+2.47.3
+

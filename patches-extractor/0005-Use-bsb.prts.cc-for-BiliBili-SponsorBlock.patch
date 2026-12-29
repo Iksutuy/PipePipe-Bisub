@@ -1,0 +1,91 @@
+From a0eafd83316f410a5a5611a7dcb9dc52bf99ff2f Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 03:21:17 +0000
+Subject: [PATCH] 0005: Use bsb.prts.cc for BiliBili SponsorBlock
+
+---
+ .../SponsorBlockExtractorHelper.java          | 32 +++++++++++++------
+ 1 file changed, 23 insertions(+), 9 deletions(-)
+
+diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/sponsorblock/SponsorBlockExtractorHelper.java b/extractor/src/main/java/org/schabi/newpipe/extractor/sponsorblock/SponsorBlockExtractorHelper.java
+index 0d49b94..9d95d84 100644
+--- a/extractor/src/main/java/org/schabi/newpipe/extractor/sponsorblock/SponsorBlockExtractorHelper.java
++++ b/extractor/src/main/java/org/schabi/newpipe/extractor/sponsorblock/SponsorBlockExtractorHelper.java
+@@ -86,17 +86,20 @@ public final class SponsorBlockExtractorHelper {
+         }
+ 
+         final String apiUrl = getApiUrl(extractor.getServiceId());
+-        // bsbsb.top (BiliBili SponsorBlock) rejects unknown query parameters,
+-        // while sponsor.ajay.app requires the userAgent one.
++        // BiliBili mirrors reject unknown query parameters, while
++        // sponsor.ajay.app (YouTube) requires the userAgent one.
++        final boolean biliBiliServer = isBiliBiliSponsorServer(apiUrl);
+         final String url = apiUrl + "skipSegments/" + videoIdHash.substring(0, 4)
+                 + "?categories=" + categoryParams
+                 + "&actionTypes=" + actionParams
+-                + (apiUrl.contains("bsbsb.top") ? "" : "&userAgent=Mozilla/5.0");
++                + (biliBiliServer ? "" : "&userAgent=Mozilla/5.0");
+ 
+         JsonArray responseArray = null;
+ 
+         try {
+-            final String responseBody = NewPipe.getDownloader().get(url, url.contains("bsbsb.top")? BilibiliService.getSponsorBlockHeaders(): null).responseBody();
++            final String responseBody = NewPipe.getDownloader()
++                    .get(url, biliBiliServer ? BilibiliService.getSponsorBlockHeaders() : null)
++                    .responseBody();
+ 
+             responseArray = JsonParser.array().from(responseBody);
+         } catch (AntiBotException | IOException | JsonParserException e) {
+@@ -171,16 +174,19 @@ public final class SponsorBlockExtractorHelper {
+                 ? startInSeconds
+                 : segment.endTime / 1000.0;
+ 
++        final boolean biliBiliServer = isBiliBiliSponsorServer(apiUrl);
+         final String url = apiUrl + "skipSegments?"
+                 + "videoID=" + videoId
+                 + "&startTime=" + startInSeconds
+                 + "&endTime=" + endInSeconds
+                 + "&category=" + segment.category.getApiName()
+                 + "&userID=" + userId
+-                // bsbsb.top (BiliBili SponsorBlock) rejects unknown query parameters
+-                + (apiUrl.contains("bsbsb.top") ? "" : "&userAgent=PipePipe/1.1.0")
++                // BiliBili mirrors reject unknown query parameters
++                + (biliBiliServer ? "" : "&userAgent=PipePipe/1.1.0")
+                 + "&actionType=" + actionType;
+-        return NewPipe.getDownloader().post(url, apiUrl.contains("bsbsb.top")? BilibiliService.getSponsorBlockHeaders(): null, new byte[0]);
++        return NewPipe.getDownloader().post(url,
++                biliBiliServer ? BilibiliService.getSponsorBlockHeaders() : null,
++                new byte[0]);
+     }
+ 
+     public static Response submitSponsorBlockSegmentVote(final String uuid,
+@@ -193,7 +199,9 @@ public final class SponsorBlockExtractorHelper {
+                 + "&userID=" + userId
+                 + "&type=" + vote;
+ 
+-        return NewPipe.getDownloader().post(url, apiUrl.contains("bsbsb.top")? BilibiliService.getSponsorBlockHeaders(): null, new byte[0]);
++        return NewPipe.getDownloader().post(url,
++                isBiliBiliSponsorServer(apiUrl) ? BilibiliService.getSponsorBlockHeaders() : null,
++                new byte[0]);
+     }
+ 
+     public static String getApiUrl(StreamInfo streamInfo) {
+@@ -205,8 +213,14 @@ public final class SponsorBlockExtractorHelper {
+         if (serviceId == ServiceList.YouTube.getServiceId()) {
+             apiUrl = "https://sponsor.ajay.app/api/";
+         } else if (serviceId == ServiceList.BiliBili.getServiceId()) {
+-            apiUrl = "https://bsbsb.top/api/";
++            // bsbsb.top is gone; the community mirror serves the same
++            // SponsorBlock API for BiliBili videos.
++            apiUrl = "https://bsb.prts.cc/api/";
+         }
+         return apiUrl;
+     }
++
++    private static boolean isBiliBiliSponsorServer(final String apiUrl) {
++        return apiUrl.contains("bsb.prts.cc") || apiUrl.contains("bsbsb.top");
++    }
+ }
+-- 
+2.47.3
+

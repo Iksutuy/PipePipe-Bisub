@@ -1,0 +1,454 @@
+From 92698968a4907c1a05aab83bbc25af5601dede72 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 03:27:44 +0000
+Subject: [PATCH 66/66] 0066: Rebrand BiPipe to ByPipe and move to
+ com.bypipe.app
+
+---
+ app/build.gradle                              | 12 ++--
+ .../newpipe/bisub/BisubUpdateChecker.java     | 58 +++++++++++--------
+ .../bisub/backup/CloudBackupConfig.java       |  2 +-
+ .../bisub/backup/CloudBackupManager.java      |  6 +-
+ .../bisub/wordlookup/MaimemoClient.java       | 16 ++---
+ .../newpipe/settings/WordBookFragment.java    |  4 +-
+ app/src/main/res/values-zh-rCN/strings.xml    | 12 ++--
+ app/src/main/res/values-zh-rTW/strings.xml    | 10 ++--
+ app/src/main/res/values/strings.xml           | 12 ++--
+ .../main/res/xml/cloud_backup_settings.xml    |  2 +-
+ 10 files changed, 72 insertions(+), 62 deletions(-)
+
+diff --git a/app/build.gradle b/app/build.gradle
+index 2a81ccc..1e29ea6 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -27,7 +27,7 @@ android {
+     compileSdk 37
+ 
+     defaultConfig {
+-        applicationId "InfinityLoop1309.NewPipeEnhanced"
++        applicationId "com.bypipe.app"
+         minSdk 24
+         //noinspection OldTargetApi,ExpiredTargetSdkVersion
+         targetSdk 36
+@@ -87,10 +87,10 @@ android {
+             if (true) {
+                 // default values when branch name could not be determined or is master or dev
+                 applicationIdSuffix ".debug"
+-                resValue "string", "app_name", "BiPipe"
++                resValue "string", "app_name", "ByPipe"
+             } else {
+                 applicationIdSuffix ".debug." + normalizedWorkingBranch
+-                resValue "string", "app_name", "BiPipe " + workingBranch
++                resValue "string", "app_name", "ByPipe " + workingBranch
+             }
+         }
+ 
+@@ -100,9 +100,9 @@ android {
+             }
+             if (System.properties.containsKey('packageSuffix')) {
+                 applicationIdSuffix System.getProperty('packageSuffix')
+-                resValue "string", "app_name", "BiPipe " + System.getProperty('packageSuffix')
++                resValue "string", "app_name", "ByPipe " + System.getProperty('packageSuffix')
+             } else {
+-                resValue "string", "app_name", "BiPipe"
++                resValue "string", "app_name", "ByPipe"
+             }
+             minifyEnabled true
+             shrinkResources false // disabled to fix F-Droid's reproducible build
+@@ -177,7 +177,7 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+         }
+         output.versionCode.set(versionCode)
+         output.outputFileName.set(
+-                "PipePipe_${appVersionName}-${abi ?: 'universal'}-${variant.name}.apk")
++                "ByPipe_${appVersionName}-${abi ?: 'universal'}-${variant.name}.apk")
+     }
+ }
+ 
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
+index 16d641e..6ee913f 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
+@@ -31,6 +31,7 @@ import java.io.FileInputStream;
+ import java.io.FileOutputStream;
+ import java.io.InputStream;
+ import java.io.OutputStream;
++import java.util.Locale;
+ import java.util.concurrent.TimeUnit;
+ 
+ import okhttp3.OkHttpClient;
+@@ -86,7 +87,7 @@ public final class BisubUpdateChecker {
+             final Request request = new Request.Builder()
+                     .url(RELEASES_API)
+                     .header("Accept", "application/vnd.github+json")
+-                    .header("User-Agent", "BiPipe-UpdateChecker")
++                    .header("User-Agent", "ByPipe-UpdateChecker")
+                     .build();
+             try (Response response = client.newCall(request).execute()) {
+                 if (!response.isSuccessful()) {
+@@ -127,32 +128,41 @@ public final class BisubUpdateChecker {
+     }
+ 
+     /**
+-     * Extracts the bisub run-number from the local {@code VERSION_NAME}.
+-     * "5.5.0-bisub63" → 63; "5.5.0" (pre-injection builds) → 0.
++     * Extracts the build number from the local {@code VERSION_NAME}.
++     * "5.6.2-byPipe1" → 1; legacy "5.5.0-bisub63" → 63; a build without a
++     * suffix (e.g. "5.6.2") → 0. Matching is case-insensitive.
+      */
+     private static int parseLocalNumber() {
+-        final String name = BuildConfig.VERSION_NAME;
+-        final int idx = name.indexOf("bisub");
+-        if (idx < 0) {
+-            return 0;
+-        }
+-        try {
+-            return Integer.parseInt(name.substring(idx + 5));
+-        } catch (final NumberFormatException e) {
+-            return 0;
++        final String name = BuildConfig.VERSION_NAME.toLowerCase(Locale.ROOT);
++        for (final String marker : new String[] {"bypipe", "bisub"}) {
++            final int idx = name.indexOf(marker);
++            if (idx >= 0) {
++                try {
++                    return Integer.parseInt(name.substring(idx + marker.length()));
++                } catch (final NumberFormatException e) {
++                    return 0;
++                }
++            }
+         }
++        return 0;
+     }
+ 
+     /**
+-     * Extracts the bisub run-number from a release tag.
+-     * "bisub-63" → 63; anything else → -1 (invalid).
++     * Extracts the build number from a release tag.
++     * "bypipe-1" → 1, legacy "bisub-63" → 63; anything else → -1.
+      */
+     private static int parseRemoteNumber(final String tagName) {
+-        if (tagName != null && tagName.startsWith("bisub-")) {
+-            try {
+-                return Integer.parseInt(tagName.substring(6));
+-            } catch (final NumberFormatException e) {
+-                return -1;
++        if (tagName == null) {
++            return -1;
++        }
++        final String tag = tagName.toLowerCase(Locale.ROOT);
++        for (final String prefix : new String[] {"bypipe-", "bisub-"}) {
++            if (tag.startsWith(prefix)) {
++                try {
++                    return Integer.parseInt(tag.substring(prefix.length()));
++                } catch (final NumberFormatException e) {
++                    return -1;
++                }
+             }
+         }
+         return -1;
+@@ -321,7 +331,7 @@ public final class BisubUpdateChecker {
+      */
+     private static File getApkFile(final Context context,
+                                    final int remoteNumber) {
+-        final String name = "bisub-update-" + remoteNumber + ".apk";
++        final String name = "bypipe-update-" + remoteNumber + ".apk";
+         final File extDir = context.getExternalFilesDir(null);
+         if (extDir != null) {
+             return new File(extDir, name);
+@@ -344,7 +354,7 @@ public final class BisubUpdateChecker {
+         }
+         for (final File f : files) {
+             final String fn = f.getName();
+-            if (fn.startsWith("bisub-update-")
++            if (fn.startsWith("bypipe-update-")
+                     && fn.endsWith(".apk")
+                     && !fn.equals(currentApk.getName())) {
+                 f.delete();
+@@ -374,7 +384,7 @@ public final class BisubUpdateChecker {
+                 // manager takes seconds for a 60+ MB file: keep it off the main
+                 // thread so the update does not freeze the UI / hit an ANR.
+                 new Thread(() -> installApk(context, apkFile),
+-                        "bisub-install").start();
++                        "bypipe-install").start();
+                 return;
+             }
+         }
+@@ -406,7 +416,7 @@ public final class BisubUpdateChecker {
+                     .build();
+             final Request request = new Request.Builder()
+                     .url(apkUrl)
+-                    .header("User-Agent", "BiPipe-UpdateChecker")
++                    .header("User-Agent", "ByPipe-UpdateChecker")
+                     .build();
+             try (Response response = client.newCall(request).execute()) {
+                 if (!response.isSuccessful()) {
+@@ -464,7 +474,7 @@ public final class BisubUpdateChecker {
+                 // Copying to Downloads and starting the installer takes seconds
+                 // for a 60+ MB file; do it off the main thread (ANR).
+                 new Thread(() -> installApk(context, apkFile),
+-                        "bisub-install").start();
++                        "bypipe-install").start();
+             }
+         } catch (final Exception e) {
+             BisubLog.e("APK download failed", e);
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
+index 56407f6..9beb076 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
+@@ -23,7 +23,7 @@ public final class CloudBackupConfig {
+     /** Backend identifier of the S3 implementation. */
+     public static final String PROVIDER_S3 = "s3";
+     /** Default remote directory for backups. */
+-    public static final String DEFAULT_DIR = "BiPipe";
++    public static final String DEFAULT_DIR = "ByPipe";
+     /** Default number of remote backups kept before pruning. */
+     public static final int DEFAULT_RETENTION = 5;
+ 
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
+index a474d41..de66f25 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
+@@ -37,8 +37,8 @@ import java.util.concurrent.TimeUnit;
+ public final class CloudBackupManager {
+ 
+     private static final String TAG = CloudBackupManager.class.getSimpleName();
+-    private static final String WORK_NAME = "bipipe-cloud-backup";
+-    private static final String TEMP_FILE = "bipipe-cloud-backup.zip";
++    private static final String WORK_NAME = "bypipe-cloud-backup";
++    private static final String TEMP_FILE = "bypipe-cloud-backup.zip";
+ 
+     private static volatile CloudBackupManager instance;
+ 
+@@ -128,7 +128,7 @@ public final class CloudBackupManager {
+ 
+     @NonNull
+     private static String backupFileName() {
+-        return "bipipe-backup-"
++        return "bypipe-backup-"
+                 + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date())
+                 + ".zip";
+     }
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
+index 91c106c..f5f6977 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MaimemoClient.java
+@@ -28,7 +28,7 @@ import okhttp3.Response;
+ 
+ /**
+  * Client of the Maimemo open API, used to push the local word book into
+- * the user's Maimemo account as one cloud notepad named "BiPipe". The
++ * the user's Maimemo account as one cloud notepad named "ByPipe". The
+  * notepad is created (as a private one) when the token is first entered,
+  * and every synchronization appends the not-yet-synced words to it:
+  * incremental, idempotent (the existing content is read and de-duplicated
+@@ -47,8 +47,8 @@ public final class MaimemoClient {
+ 
+     private static final String TAG = MaimemoClient.class.getSimpleName();
+     private static final String BASE = "https://open.maimemo.com/open/api/v1";
+-    private static final String NOTEPAD_TITLE = "BiPipe";
+-    private static final String NOTEPAD_BRIEF = "BiPipe word book";
++    private static final String NOTEPAD_TITLE = "ByPipe";
++    private static final String NOTEPAD_BRIEF = "ByPipe word book";
+     /** Placeholder line the first version wrote into fresh notepads;
+      *  Maimemo's parser read it as the two words "Bi" and "pipe".
+      *  Synchronizations remove it on sight. */
+@@ -89,7 +89,7 @@ public final class MaimemoClient {
+     }
+ 
+     /**
+-     * Finds the account's "BiPipe" notepad without creating anything:
++     * Finds the account's "ByPipe" notepad without creating anything:
+      * the notepad is created (with the first real word lines) by the
+      * first synchronization instead, so no placeholder line ever
+      * pollutes the content (an earlier placeholder, "bi pipe", was
+@@ -128,7 +128,7 @@ public final class MaimemoClient {
+     }
+ 
+     /**
+-     * Creates the "BiPipe" notepad with the given first lines. The Maimemo
++     * Creates the "ByPipe" notepad with the given first lines. The Maimemo
+      * API rejects an empty content, so a notepad is never created empty:
+      * it comes to life together with its first synchronized words.
+      *
+@@ -162,7 +162,7 @@ public final class MaimemoClient {
+             final JSONObject reply = created.optJSONObject("notepad");
+             final String id = reply == null ? "" : reply.optString("id", "");
+             if (id.isEmpty()) {
+-                throw new IOException("Creating the BiPipe notepad failed");
++                throw new IOException("Creating the ByPipe notepad failed");
+             }
+             BisubLog.i("maimemo: created notepad " + NOTEPAD_TITLE + " with "
+                     + lines.size() + " line(s)");
+@@ -191,7 +191,7 @@ public final class MaimemoClient {
+     }
+ 
+     /**
+-     * Appends the given words to the BiPipe notepad, skipping the ones it
++     * Appends the given words to the ByPipe notepad, skipping the ones it
+      * already contains, then re-reads the parsed list to confirm them.
+      * The notepad is created with the first synchronized words when it
+      * does not exist yet, and placeholder lines from earlier versions
+@@ -231,7 +231,7 @@ public final class MaimemoClient {
+         final JSONObject current = request(token, "GET", "/memo/notepads/" + notepadId,
+                 null).optJSONObject("notepad");
+         if (current == null) {
+-            throw new IOException("Reading the BiPipe notepad failed");
++            throw new IOException("Reading the ByPipe notepad failed");
+         }
+         // Keep every real line; drop the placeholder lines of earlier
+         // versions ("bi pipe" parsed into the two words "Bi" and "pipe").
+diff --git a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
+index 1ce2622..e3753b5 100644
+--- a/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/settings/WordBookFragment.java
+@@ -52,7 +52,7 @@ import java.util.Set;
+  * state; tapping it opens the token dialog while unset, long-pressing
+  * always does, so a set token cannot be bumped by accident) and the
+  * sync button, which pushes all unsynced words into the account's
+- * "BiPipe" cloud notepad. Confirmed words carry a green checkmark.</p>
++ * "ByPipe" cloud notepad. Confirmed words carry a green checkmark.</p>
+  *
+  * <p>Long-pressing a card enters the multi-select mode: select words by
+  * tapping, then delete or sync exactly the selection.</p>
+@@ -384,7 +384,7 @@ public final class WordBookFragment extends Fragment {
+     }
+ 
+     /**
+-     * Pushes the given words into the account's "BiPipe" cloud notepad on
++     * Pushes the given words into the account's "ByPipe" cloud notepad on
+      * a background thread, marks the confirmed ones and reports the
+      * outcome.
+      *
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 4a50ff2..6259d1b 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -295,13 +295,13 @@
+ <string name="charset_most_special_characters">特殊字符</string>
+ <string name="toast_no_player">未安装播放此文件的应用</string>
+ <!-- About -->
+- <string name="title_activity_about_new">关于 BiPipe</string>
++ <string name="title_activity_about_new">关于 ByPipe</string>
+ <string name="tab_about">关于</string>
+  <string name="app_description_new">基于 PipePipe 构建的自由 Android 视频应用，专注双语字幕体验。</string>
+ <string name="contribution_title">贡献</string>
+- <string name="contribution_encouragement">无论您想翻译、改进设计还是修改代码——都欢迎为 BiPipe 做出贡献！</string>
++ <string name="contribution_encouragement">无论您想翻译、改进设计还是修改代码——都欢迎为 ByPipe 做出贡献！</string>
+  <string name="acknowledgement_title">鸣谢</string>
+- <string name="acknowledgement_text">BiPipe 是基于 PipePipe 的个人构建，而 PipePipe 本身又是 NewPipe 的分支。特别感谢这两个项目的所有贡献者——没有他们就没有 BiPipe。</string>
++ <string name="acknowledgement_text">ByPipe 是基于 PipePipe 的个人构建，而 PipePipe 本身又是 NewPipe 的分支。特别感谢这两个项目的所有贡献者——没有他们就没有 ByPipe。</string>
+ <!-- History -->
+ <string name="title_activity_history">历史</string>
+ <string name="action_history">历史</string>
+@@ -1441,8 +1441,8 @@
+     <string name="bisub_word_book_title">生词本</string>
+     <string name="bisub_maimemo_token_title">墨墨开放 API Token</string>
+     <string name="bisub_maimemo_token_summary">墨墨 App：我的 → 更多设置 → 实验功能 → 开放 API</string>
+-    <string name="bisub_maimemo_token_set">已设置；单词同步到「BiPipe」云词本</string>
+-    <string name="bisub_maimemo_token_ok">Token 验证成功，「BiPipe」云词本已就绪</string>
++    <string name="bisub_maimemo_token_set">已设置；单词同步到「ByPipe」云词本</string>
++    <string name="bisub_maimemo_token_ok">Token 验证成功，「ByPipe」云词本已就绪</string>
+     <string name="bisub_maimemo_token_rejected">Token 验证失败：%s</string>
+     <string name="bisub_maimemo_sync">同步到墨墨</string>
+     <string name="bisub_maimemo_syncing">正在同步到墨墨…</string>
+@@ -1565,7 +1565,7 @@
+     <string name="bisub_update_category_title">更新</string>
+     <string name="bisub_check_update_key">bisub_check_update</string>
+     <string name="bisub_check_update_title">检查更新</string>
+-    <string name="bisub_check_update_summary">检查 GitHub 上最新的 BiPipe 版本</string>
++    <string name="bisub_check_update_summary">检查 GitHub 上最新的 ByPipe 版本</string>
+     <string name="bisub_update_checking">正在检查更新…</string>
+     <string name="bisub_update_up_to_date_title">已是最新版本</string>
+     <string name="bisub_update_up_to_date_msg">您正在使用最新版本。</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index 5f03447..1d4c797 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -120,9 +120,9 @@
+ <string name="charset_letters_and_digits">字母與數字</string>
+ <string name="charset_most_special_characters">大部分的特殊字元</string>
+ <string name="tab_about">關於</string>
+- <string name="contribution_encouragement">無論您想翻譯、改進設計還是修改程式碼——都歡迎為 BiPipe 做出貢獻！</string>
++ <string name="contribution_encouragement">無論您想翻譯、改進設計還是修改程式碼——都歡迎為 ByPipe 做出貢獻！</string>
+  <string name="acknowledgement_title">鳴謝</string>
+- <string name="acknowledgement_text">BiPipe 是基於 PipePipe 的個人構建，而 PipePipe 本身又是 NewPipe 的分支。特別感謝這兩個專案的所有貢獻者——沒有他們就沒有 BiPipe。</string>
++ <string name="acknowledgement_text">ByPipe 是基於 PipePipe 的個人構建，而 PipePipe 本身又是 NewPipe 的分支。特別感謝這兩個專案的所有貢獻者——沒有他們就沒有 ByPipe。</string>
+ <string name="contribution_title">貢獻</string>
+ <string name="title_activity_history">歷史紀錄</string>
+ <string name="action_history">歷史紀錄</string>
+@@ -667,7 +667,7 @@
+ <string name="error_report_notification_title_new">PipePipe 遇到錯誤，點擊報告</string>
+ <string name="error_report_open_issue_button_text_new">在 GitHub 上報告</string>
+ <string name="msg_running_new">PipePipe 下載中</string>
+- <string name="title_activity_about_new">關於 BiPipe</string>
++ <string name="title_activity_about_new">關於 ByPipe</string>
+ <string name="duplicate_in_playlist">已灰掉的播放清單已包含此項目。</string>
+ <string name="playlist_add_stream_success_duplicate">重複新增 %d 次</string>
+ <string name="youtube_visitor_data_title">YouTube 訪客數據</string>
+@@ -1336,8 +1336,8 @@
+     <string name="bisub_reader_open">雙語閱讀</string>
+     <string name="bisub_maimemo_token_title">墨墨開放 API Token</string>
+     <string name="bisub_maimemo_token_summary">墨墨 App：我的 → 更多設定 → 實驗功能 → 開放 API</string>
+-    <string name="bisub_maimemo_token_set">已設定；單字同步到「BiPipe」雲詞本</string>
+-    <string name="bisub_maimemo_token_ok">Token 驗證成功，「BiPipe」雲詞本已就緒</string>
++    <string name="bisub_maimemo_token_set">已設定；單字同步到「ByPipe」雲詞本</string>
++    <string name="bisub_maimemo_token_ok">Token 驗證成功，「ByPipe」雲詞本已就緒</string>
+     <string name="bisub_maimemo_token_rejected">Token 驗證失敗：%s</string>
+     <string name="bisub_maimemo_sync">同步到墨墨</string>
+     <string name="bisub_maimemo_syncing">正在同步到墨墨…</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index fbb84b3..f61ce39 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -327,13 +327,13 @@
+ <string name="charset_most_special_characters">Most special characters</string>
+ <string name="toast_no_player">No app installed to play this file</string>
+ <!-- About -->
+- <string name="title_activity_about_new">About BiPipe</string>
++ <string name="title_activity_about_new">About ByPipe</string>
+ <string name="tab_about">About</string>
+  <string name="app_description_new">A libre Android app for watching videos with bilingual subtitles, based on PipePipe.</string>
+ <string name="contribution_title">Contribute</string>
+- <string name="contribution_encouragement">Whether you have ideas for translations, designs or code changes—contributions to BiPipe are always welcome!</string>
++ <string name="contribution_encouragement">Whether you have ideas for translations, designs or code changes—contributions to ByPipe are always welcome!</string>
+  <string name="acknowledgement_title">Acknowledgements</string>
+- <string name="acknowledgement_text">BiPipe is a personal build based on PipePipe, which is itself a fork of NewPipe. Huge thanks to the contributors of both projects—BiPipe would not exist without them.</string>
++ <string name="acknowledgement_text">ByPipe is a personal build based on PipePipe, which is itself a fork of NewPipe. Huge thanks to the contributors of both projects—ByPipe would not exist without them.</string>
+ <!-- History -->
+ <string name="title_activity_history">History</string>
+ <string name="action_history">History</string>
+@@ -1455,8 +1455,8 @@ Only add repositories you trust.</string>
+     <string name="bisub_reader_open">Read bilingually</string>
+     <string name="bisub_maimemo_token_title">Maimemo open API token</string>
+     <string name="bisub_maimemo_token_summary">Maimemo app: Me → More settings → Experimental features → Open API</string>
+-    <string name="bisub_maimemo_token_set">Token set; words sync into the \'BiPipe\' cloud notepad</string>
+-    <string name="bisub_maimemo_token_ok">Token verified, \'BiPipe\' cloud notepad ready</string>
++    <string name="bisub_maimemo_token_set">Token set; words sync into the \'ByPipe\' cloud notepad</string>
++    <string name="bisub_maimemo_token_ok">Token verified, \'ByPipe\' cloud notepad ready</string>
+     <string name="bisub_maimemo_token_rejected">Token rejected: %s</string>
+     <string name="bisub_maimemo_sync">Sync to Maimemo</string>
+     <string name="bisub_maimemo_syncing">Syncing to Maimemo…</string>
+@@ -1578,7 +1578,7 @@ Only add repositories you trust.</string>
+     <string name="bisub_update_category_title">Updates</string>
+     <string name="bisub_check_update_key">bisub_check_update</string>
+     <string name="bisub_check_update_title">Check for updates</string>
+-    <string name="bisub_check_update_summary">Check for the latest BiPipe release on GitHub</string>
++    <string name="bisub_check_update_summary">Check for the latest ByPipe release on GitHub</string>
+     <string name="bisub_update_checking">Checking for updates…</string>
+     <string name="bisub_update_up_to_date_title">Up to date</string>
+     <string name="bisub_update_up_to_date_msg">You are running the latest version.</string>
+diff --git a/app/src/main/res/xml/cloud_backup_settings.xml b/app/src/main/res/xml/cloud_backup_settings.xml
+index 2d44130..c149995 100644
+--- a/app/src/main/res/xml/cloud_backup_settings.xml
++++ b/app/src/main/res/xml/cloud_backup_settings.xml
+@@ -89,7 +89,7 @@
+ 
+         <EditTextPreference
+                 android:key="@string/bisub_cloud_backup_dir_key"
+-                android:defaultValue="BiPipe"
++                android:defaultValue="ByPipe"
+                 android:title="@string/bisub_cloud_backup_dir_title"
+                 android:summary="@string/bisub_cloud_backup_dir_summary"
+                 android:inputType="text"
+-- 
+2.47.3
+
