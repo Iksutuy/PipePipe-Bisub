@@ -13,7 +13,7 @@
 ## 全局约束
 
 - **本地改动优先**：冲突时保留 ByPipe 行为、文案、包名、更新源、签名与全部功能；上游 5.7.1 新功能在不冲突时保留，能适配就适配，不得静默丢弃。
-- **稳定版不受影响**：只在分支 `sync/upstream-5.7.1` 和临时工作区 `/tmp/sync-571` 操作；合并前不修改 `main`、不覆盖 `bypipe-3` release。
+- **稳定版不受影响**：只在分支 `sync/upstream-5.7.1` 和临时工作区 `/root/Projects/.cache/sync-571` 操作；合并前不修改 `main`、不覆盖 `bypipe-3` release。
 - **ByPipe 身份不变**：`applicationId com.bypipe.app`、`versionName` 由 CI 自动推导为 `5.7.1-ByPipe4`、`versionCode` 自动推导为 `10000404`（arm64；不硬编码 `BASE_VC`）、release tag `bypipe-4`、签名证书 SHA-256 `8B:53:F9:...:9E:05`、更新检查指向 `Iksutuy/PipePipe-Bisub`。`BUILD_NUM` 从现有 `bypipe-*` tag 推导，若 schedule 抢先生成 `bypipe-4` 则按实际 tag 调整。
 - **必须保留的本地功能**（逐项验收，不能只按组检查）：
   - 双语字幕全链路：流式翻译、多引擎（LLM + Google/Microsoft/DeepL/LibreTranslate/百度/Niutrans）、provider profile、缓存浏览器、阅读器、样式编辑器、断点续译、严格完成判定、原音轨 auto 选源、标题·简介·评论翻译与 LLM/免费回退；
@@ -21,7 +21,7 @@
   - 云备份（WebDAV/坚果云/S3）、B 站 SponsorBlock 镜像 `bsb.prts.cc`（含 B 站 tab 与首 P/直播门控）、B 站内嵌 SRT、应用内更新与安装兼容（含 HarmonyOS）、调试日志、R8 keep、ByPipe 品牌/图标/启动页；
   - 上游新功能：评论排序、Stable Volume、下载内嵌标题/上传者/封面、下载 YouTube SponsorBlock 章节、插件系统与账号、SABR/DRC 音频改进、feed 刷新性能与只抓频道视频、全屏/详情页修复、异步 DNS 重试、原音轨优先（`6beb168c`）、直播/播放列表/字幕等修复（完整矩阵见附录 A）。
 - **不引入新运行时依赖**；不改变发布签名密钥；除已验证的 `bsb.prts.cc` 外不新增网络端点。
-- **环境约束**：本机只有 JDK 21、无 `ANDROID_HOME`（SDK 在 `~/Android/Sdk`，build-tools `36.1.0`），上游 client/extractor 均要求 JDK 25；extractor 测试任务默认禁用。**本地无法跑 Gradle 编译/测试，CI 是唯一编译/单测门禁**；`/tmp` 有 7.8G 可用、`/root/Projects` 只剩 2.2G，重放工作区放 `/tmp/sync-571`。
+- **环境约束**：本机只有 JDK 21、无 `ANDROID_HOME`（SDK 在 `~/Android/Sdk`，build-tools `36.1.0`），上游 client/extractor 均要求 JDK 25；extractor 测试任务默认禁用。**本地无法跑 Gradle 编译/测试，CI 是唯一编译/单测门禁**；`/tmp` 是**每次 bash 调用重建的临时 tmpfs**（已实测跨调用不保留），不能作为工作区；`/root/Projects` 只剩 2.2G，重放工作区放 `/root/Projects/.cache/sync-571`（完整克隆实测约 352MB + 80MB = 432MB；清理旧探测目录释放约 185MB）。
 - **验证先于完成**：每个任务以可检查的 `git am`/diff/grep/脚本验证结束；最终必须有 CI 全绿 + APK 静态校验证据；运行态设备测试受环境限制（无 adb/emulator），按"已知未真机验证"明确记录并提供用户 smoke 清单。
 
 ## 审查重点（Review Focus）
@@ -59,7 +59,7 @@
 | M2 | 上游 5.7.1 验收未逐项、缺运行态门禁 | 新增附录 A（48 提交→用户可见验收矩阵）、附录 B（本地功能 + 场景清单）；环境无设备，明确静态/CI 门禁 + 用户真机 smoke 与已知限制 |
 | M3 | `0019` 与插件/旧服务语义未定义；extractor 0001 冗余 | 明确策略：内置仅 YT/B站/Nico，插件提供的旧服务仍可用；extractor 旧 0001/0002 删除，旧→新编号映射 |
 | M4 | `0072`/`0058` 删除理由写成上游修复半黑屏，不准确 | 改为"最终 MainActivity 无 configChanges"验证 + 旋转全屏测试；记录 0058 掉帧意图放弃 |
-| M5 | 本地无 JDK25/Android SDK、磁盘紧张、无法编译 | 工作区改 `/tmp/sync-571`；CI 唯一编译/单测门禁；本地只做 git/静态/APK 工具验证 |
+| M5 | 本地无 JDK25/Android SDK、磁盘紧张、无法编译 | 工作区改 `/root/Projects/.cache/sync-571`；CI 唯一编译/单测门禁；本地只做 git/静态/APK 工具验证 |
 | M6 | `build.sh` fallback 仍为 5.6.2 | Task 6 更新 fallback 到 `994c63dd`/`3f0e7424` 并验证 |
 | push 签名门禁 | push validation 不跑签名校验 | 计划改为：workflow 在签名密钥可用时也跑签名校验（fork PR 仍跳过），并在本地对 artifact/publish APK 复核；不误称 push 一定校验 |
 | 探测 fallback | 失败留空会回退旧 state；未处理新 tag 漂移；clone 位置 | Task 6 明确失败输出固定 pin、`changed` 对比、`$RUNNER_TEMP`、稳定 tag 正则、push 前检查最新 tag 与 dispatch input 覆盖 |
@@ -82,7 +82,7 @@
 | `build.sh` | GitHub URL 与 fallback SHA 更新 |
 | `.upstream-state` | 发布成功后由 CI 写入新 pin/patch_hash（不手写） |
 | `README.md`、`docs/ARCHITECTURE.md` | 版本、补丁数、上游 pin、详情页移植与同步说明 |
-| `/tmp/sync-571/PipePipeClient`、`/tmp/sync-571/PipePipeExtractor` | 重放/解冲突工作区（不入库，临时） |
+| `/root/Projects/.cache/sync-571/PipePipeClient`、`/root/Projects/.cache/sync-571/PipePipeExtractor` | 重放/解冲突工作区（不入库，临时） |
 
 ## 补丁处置总表
 
@@ -107,12 +107,12 @@
 
 ### 任务 1：重建可工作区与本地补丁基线
 
-**交付物：** `/tmp/sync-571` 两个完整上游克隆 + 可复现的 74 提交分支；确认旧基线 100% 可应用。
+**交付物：** `/root/Projects/.cache/sync-571` 两个完整上游克隆 + 可复现的 74 提交分支；确认旧基线 100% 可应用。
 
-- [ ] 清理旧探测目录（`/root/Projects/.cache/upstream-571*`、`upstream-ext-571`，约 180M）与不再需要的 `out*` 临时目录，释放磁盘；保留 `.cache/bypipe-src` 作为旧补丁栈对照。
-- [ ] `git clone https://github.com/InfinityLoop1308/PipePipeClient.git /tmp/sync-571/PipePipeClient`（完整历史，供 3-way 冲突与 rebase）；`git fetch https://codeberg.org/NullPointerException/PipePipeClient.git 889b111...`；确认 `994c63dd`、`bd446b96`、`889b111` 均存在。
+- [ ] 清理旧探测目录（`/root/Projects/.cache/upstream-571*`、`upstream-ext-571`，约 185M）与不再需要的 `out*` 临时目录，释放磁盘；保留 `.cache/bypipe-src` 作为旧补丁栈对照。`/tmp` 跨调用不保留，所有工作区/补丁暂存都放 `/root/Projects/.cache/sync-571`。
+- [ ] `git clone https://github.com/InfinityLoop1308/PipePipeClient.git /root/Projects/.cache/sync-571/PipePipeClient`（完整历史，供 3-way 冲突与 rebase）；`git fetch https://codeberg.org/NullPointerException/PipePipeClient.git 889b111...`；确认 `994c63dd`、`bd446b96`、`889b111` 均存在。
 - [ ] `git checkout -b bypipe-rebase 889b111`；`git am /root/Projects/PipePipe-Bisub/patches/*.patch` → 74 提交；`git rev-parse HEAD^{tree}` 与当前 `bypipe-src` 树一致。
-- [ ] 克隆 extractor 到 `/tmp/sync-571/PipePipeExtractor` 并 checkout `3f0e7424`；确认旧 0003/0004 可按序 `git am`；不修改旧补丁文件。
+- [ ] 克隆 extractor 到 `/root/Projects/.cache/sync-571/PipePipeExtractor` 并 checkout `3f0e7424`；确认旧 0003/0004 可按序 `git am`；不修改旧补丁文件。
 - [ ] 记录基线：两个 `git rev-parse`、补丁数、树哈希；写入执行记录。
 
 **验证：** `git log --oneline 889b111..bypipe-rebase | wc -l == 74`；树 diff 为空；不运行 Gradle（JDK 21 不支持）。
@@ -146,13 +146,13 @@
 
 **交付物：** 在 `994c63dd` 上重放 0001–0033；commit 0004 在重建时直接完成 Java 详情页移植；`0003` resolver 适配保留上游新逻辑。
 
-- [ ] 在 `/tmp/sync-571/PipePipeClient` 的 `bypipe-rebase` 上执行 `git -c rerere.enabled=true rebase --onto 994c63dd 889b111`；逐个提交解决；**不要 `git add -A`**，显式 `git add <resolved files>`，每次 `git rebase --continue` 前清理 `*.rej`/`*.orig`。
+- [ ] 在 `/root/Projects/.cache/sync-571/PipePipeClient` 的 `bypipe-rebase` 上执行 `git -c rerere.enabled=true rebase --onto 994c63dd 889b111`；逐个提交解决；**不要 `git add -A`**，显式 `git add <resolved files>`，每次 `git rebase --continue` 前清理 `*.rej`/`*.orig`。
 - [ ] **commit 0003（resolver）**：先读懂 5.7.1 `VideoPlaybackResolver` 的 `selectVideo`/`selectAudio`、`AudioStreamSelector.getFilteredAudioStreams`、SABR/HLS post-live、DRC/原音轨逻辑；保留上游选择逻辑，仅把本地 BISUB 字幕源/缓存轨 hook 接到新结构；不得回退上游音视频选择。
 - [ ] **commit 0004（详情页移植）**：
   - [ ] 新增 `BisubDetailController.java`：从旧 `DetailActions.kt` 迁移 `attachBisubButton`、`showBisubProfileDialog`、`startTranslationWithProfile`/`startTranslation`、`BisubManager.ButtonListener` 状态、进度/Toast/完成后重建字幕源；
   - [ ] `fragment_video_detail.xml`（及 `layout-large-land/` 若需要）增加 `detail_controls_bisub`，样式与 bypipe-3 一致；`VideoDetailFragment.java` 在绑定/销毁生命周期调用 controller；
   - [ ] 不引入 Kotlin 详情页文件；不恢复 `DetailPlayerViewHost`/`MiniPlayerSheetController`/`DetailTabsController`。
-- [ ] **commit 0015/0018**：`BisubManager`/`BisubPrefs` 正常合并；provider 弹窗与菜单/置顶逻辑移植到 `BisubDetailController.java`、`Player.java`、`VideoPlaybackResolver`；保持 5.7.1 菜单与音频逻辑。
+- [ ] **commit 0015/0018/0028**：`BisubManager`/`BisubPrefs` 正常合并；provider 弹窗、cached 菜单条目/置顶、每缓存译文一条菜单项等逻辑，在重放到 0015/0018/0028 时直接移植到 `BisubDetailController.java`、`Player.java`、`PlayerTracksController.kt`、`VideoPlaybackResolver`；保持 5.7.1 菜单与音频逻辑（0028 在 Task 3 范围内完成移植，不拖到 Task 4）。
 - [ ] **commit 0019（去服务/更新/首启）**：
   - [ ] 保留本地行为：移除内置 SoundCloud/media.ccc/PeerTube/Bandcamp 残留 UI/更新路径、去首启公告/捐赠/上游更新弹窗、经典弹幕默认；
   - [ ] **插件策略**：内置服务仅 YT/B站/Nico（5.7.1 已如此）；**插件提供的旧服务/账号/设置仍可安装、路由和替换**（`PluginManager`/`MissingPluginHelper` 等不得被禁用）；`RouterActivity`/`ErrorPanelHelper` 合并时保留插件路由；验证插件账号/旧服务替换场景；
@@ -167,7 +167,7 @@
 
 **交付物：** 0034–0074 全部重放；0058/0072 删除；0018/0028/0065/0068/0069 详情页行为完整；B 站 SponsorBlock 门控、更新/查词/备份等保持。
 
-- [ ] 继续 rebase；按需在 `BisubDetailController.java`/`VideoDetailFragment.java`/`Player.java` 完成 `0028`（每缓存译文一条菜单项）、`0065`（标题/简介/评论翻译入口）、`0068`（翻译 UI 状态/渲染）、`0069`（checked exception 语义）。
+- [ ] 继续 rebase；按需在 `BisubDetailController.java`/`VideoDetailFragment.java`/`Player.java`/`PlayerTracksController.kt` 完成 `0065`（标题/简介/评论翻译入口）、`0068`（翻译 UI 状态/渲染）、`0069`（checked exception 语义）；`0028` 已在 Task 3 移植，此处只做后续补丁对它的适配。
 - [ ] `0058`：`git rebase --skip`（目标文件不存在）；记录其掉帧优化意图被放弃，依赖上游播放器修复。
 - [ ] `0072`：`git rebase --skip`；最终确认 `AndroidManifest.xml` 的 `MainActivity` **没有** `android:configChanges`、`MainActivity.java` 无 `onConfigurationChanged` override（横屏全屏修复的真正条件）。上游 `3bcf7302`/`fc09344d` 仍保留。
 - [ ] **B 站 SponsorBlock 客户端门控（位置关键）**：`shouldShowSponsorBlock()` 保持**只查 capability**，供 `initTabs()` 在 `handleResult` 之前添加占位 tab（此处 `currentInfo` 为 null，不能解引用）；门控放到 `updateTabs(info)` 现有 `isLiveStream` 分支：
@@ -203,9 +203,9 @@
   - [ ] `CLIENT_URL=https://github.com/InfinityLoop1308/PipePipeClient.git`；extractor clone URL 改 `https://github.com/InfinityLoop1308/PipePipeExtractor.git`；移除 Codeberg client URL/旧注释；
   - [ ] `Probe upstream heads` 改为官方 release tag：
     - [ ] `META_URL=https://github.com/InfinityLoop1308/PipePipe.git`；`git ls-remote --tags --refs "$META_URL" 'v*'` 取稳定 tag（正则 `^v[0-9]+\.[0-9]+\.[0-9]+$`，排除 beta/RC），`sort -V | tail -1`；
-    - [ ] `git clone --depth 1 --branch "$TAG" "$META_URL" "$RUNNER_TEMP/pipepipe-meta"`；`git ls-tree HEAD -- PipePipeClient PipePipeExtractor` 取两个 SHA；
+    - [ ] `rm -rf "$RUNNER_TEMP/pipepipe-meta"` 后 `git clone --depth 1 --branch "$TAG" "$META_URL" "$RUNNER_TEMP/pipepipe-meta"`；`git ls-tree HEAD -- PipePipeClient PipePipeExtractor` 取两个 SHA；
     - [ ] 固定 fallback：`PIN_CLIENT=994c63ddd3596e713557ba0db6caec796c705f24`、`PIN_EXTRACTOR=3f0e7424adbfa2656668c7055dcbfe7aa81f1b27`；**任何探测失败都必须输出 pin 作为 `client_sha`/`extractor_sha`**（不能留空导致回退旧 state）；所有网络/解析步骤容错（`|| true` + 校验）；
-    - [ ] `changed` 对比 state：pin 与 state 不同或 patch_hash 不同或上次失败 → changed=true；同则 false；保留 `valid_sha` 与跳过逻辑；
+    - [ ] `changed` 对比 state：pin 与 state 不同或 patch_hash 不同 → changed=true；同则 false（沿用现有"坏补丁栈不每 2 小时重试"语义，不因上次失败强制重建）；保留 `valid_sha` 与跳过逻辑；
     - [ ] 更新 `check-upstream` 输出/注释/步骤名；`Resolve upstream refs` 仍允许 dispatch inputs 覆盖，便于固定验证；
   - [ ] 签名校验门禁：`Prepare release signing` 增加 `id: signing` + 输出 `configured=true/false`；`Verify release APK signature` 条件改为 `publish_release == 'true' || steps.signing.outputs.configured == 'true'`（fork PR 无密钥仍跳过；publish 无密钥仍硬失败）；验证 push 仓库运行会执行签名校验；
   - [ ] 版本：不硬编码 `BASE_VC`；确认 `UPSTREAM_VERSION=5.7.1`、`MAX_TAG=3` → `BUILD_NUM=4`、`BASE_VC=100004`、`VERSION_NAME=5.7.1-ByPipe4`；`bypipe-4` tag 未占用；检查 `MAX_TAG` 若为 4 则实际版本为 ByPipe5（见发布竞争处理）；
@@ -225,13 +225,13 @@
 - [ ] 若失败：按日志修复并重推，直到分支 CI 绿；记录每轮错误/修复。CI 是唯一编译门禁。
 - [ ] 下载 validation artifact（若存在）做静态 APK 校验：`~/Android/Sdk/build-tools/36.1.0/apksigner`（或现有工具）验签、`aapt` 验包名/版本/versionCode、dex strings 验 `BisubCacheFragment`/`SubtitleTranslator`/`BisubManager`/`BisubDetailController`、manifest 验 MainActivity 无 `configChanges`。
 - [ ] **发布前确认**：检查 `git ls-remote --tags origin 'refs/tags/bypipe-*'` 与 `gh release view bypipe-4`：
-  - [ ] 若 `bypipe-4` 尚未存在：将 `sync/upstream-5.7.1` 合并到 `main`（保留历史，不 force push），推送 main；**立即**检查 schedule 是否已触发/正在发布（`gh run list`）；若 schedule 抢先生成 `bypipe-4`，等待/校验其产物，不再重复 dispatch；否则 dispatch `publish_release=true`（避免在 `:17 */2` 临近时刻 merge；必要时先取消重复 validation，让 release 先跑）；
+  - [ ] 若 `bypipe-4` 尚未存在：将 `sync/upstream-5.7.1` 合并到 `main`（保留历史，不 force push），推送 main；**立即**检查 schedule 是否已触发/排队/正在发布（`gh run list --status queued` 与 `in_progress`；排队中的 schedule 也要等或取消，避免 dispatch 后出现 ByPipe5）；避免在 `:17 */2` 临近时刻 merge；若 schedule 抢先生成 `bypipe-4`，等待/校验其产物，不再重复 dispatch；否则 dispatch `publish_release=true`（必要时取消重复 validation，让 release 先跑）；
   - [ ] 若 `bypipe-4` 已存在：校验其状态/产物；若失败或产物错误，修复后发布下一个可用 tag，不用 force 移动 tag；
   - [ ] 若用户未授权发布或要求先真机验证：止于分支 CI/产物与 APK 校验，等待确认；不合并/不发布。
 - [ ] 等待 publish run 成功（含 `record-state`）；`git pull --ff-only origin main`；确认 `.upstream-state` = `client=994c63dd...` `extractor=3f0e7424...` `status=success`。
 - [ ] APK 校验（按实际发布版本）：`apksigner verify --print-certs` 证书 SHA-256 一致；`aapt dump badging`：`com.bypipe.app`、`5.7.1-ByPipe4`、`versionCode 10000404`（若 ByPipe5 则相应）；dex 关键类；manifest MainActivity 无 configChanges；4 个 ABI 资产。
 - [ ] 发布说明：上游 5.7.1 变更摘要（评论排序/Stable Volume/下载元数据/插件/播放器修复/详情页回退等）+ 保留 ByPipe 功能 + B 站 SponsorBlock 恢复 + 已知限制（无真机验证）；更新 README/ARCHITECTURE 补丁数与版本。
-- [ ] 清理 `/tmp/sync-571`（或保留按需），清理临时 APK/工具；记录最终状态与验证证据到执行记录。
+- [ ] 清理 `/root/Projects/.cache/sync-571`（或保留按需），清理临时 APK/工具；记录最终状态与验证证据到执行记录。
 
 **验证：** 分支 CI 成功；publish run 成功；release 资产 4 个；APK 校验输出；`.upstream-state` 更新；`git status` 干净；无未解决 review blocker。
 
