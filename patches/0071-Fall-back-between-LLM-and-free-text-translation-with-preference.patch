@@ -1,0 +1,352 @@
+From 94ae604b223cb9a1c3ad80af09a28db198a9568a Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 05:02:03 +0000
+Subject: [PATCH] 0071: Fall back between LLM and free text translation with a
+ preference
+
+---
+ .../org/schabi/newpipe/bisub/BisubPrefs.java  |  50 ++++++
+ .../newpipe/bisub/BisubTextTranslator.java    | 142 +++++++++++++++---
+ app/src/main/res/values-zh-rCN/strings.xml    |   6 +
+ app/src/main/res/values/settings_keys.xml     |   9 ++
+ app/src/main/res/values/strings.xml           |   6 +
+ app/src/main/res/xml/bisub_settings.xml       |  12 +-
+ 6 files changed, 204 insertions(+), 21 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
+index 36c784a..f7e1de0 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
+@@ -477,6 +477,56 @@ public final class BisubPrefs {
+                         Config.BATCH_SIZE_MAX, Config.BATCH_SIZE_DEFAULT));
+     }
+ 
++    /** Text translation tries the active LLM profile first, then free engines. */
++    public static final String TEXT_PRIORITY_LLM_FIRST = "llm_first";
++    /** Text translation tries free engines first, then the active LLM profile. */
++    public static final String TEXT_PRIORITY_FREE_FIRST = "free_first";
++    private static final String DEFAULT_TEXT_TARGET_LANGUAGE = "Simplified Chinese";
++
++    /**
++     * @param context any context
++     * @return true when the user prefers free Google/Microsoft translation
++     *         before the active LLM profile for titles/descriptions/comments
++     */
++    public static boolean isFreeTextPriority(@NonNull final Context context) {
++        final SharedPreferences prefs =
++                PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
++        return TEXT_PRIORITY_FREE_FIRST.equals(prefs.getString(
++                context.getString(R.string.bisub_text_priority_key),
++                TEXT_PRIORITY_LLM_FIRST));
++    }
++
++    /**
++     * Builds a configuration for one of the free zero-config engines
++     * (Microsoft or Google), using the active profile's target language.
++     * This lets the text translator fall back when the LLM is missing,
++     * unreachable or rate limited.
++     *
++     * @param context        any context
++     * @param provider       "microsoft" or "google"
++     * @param targetLanguage active target language, or null/blank to use the
++     *                       preference default
++     * @return a usable configuration snapshot for the free engine
++     */
++    @NonNull
++    public static Config freeEngineConfig(@NonNull final Context context,
++                                          @NonNull final String provider,
++                                          @Nullable final String targetLanguage) {
++        final SharedPreferences prefs =
++                PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
++        String target = targetLanguage == null ? "" : targetLanguage.trim();
++        if (target.isEmpty()) {
++            target = prefs.getString(
++                    context.getString(R.string.bisub_target_lang_key), null);
++        }
++        if (target == null || target.trim().isEmpty()) {
++            target = DEFAULT_TEXT_TARGET_LANGUAGE;
++        }
++        return new Config(true, provider, null, null, null, null,
++                target.trim(), null,
++                Config.CONCURRENCY_DEFAULT, Config.BATCH_SIZE_DEFAULT);
++    }
++
+     /**
+      * Loads every saved provider profile, migrating the legacy
+      * single-provider settings the first time this runs.
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
+index 750a499..9bf1fe8 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
+@@ -5,6 +5,7 @@ import android.os.Handler;
+ import android.os.Looper;
+ 
+ import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
+ 
+ import org.json.JSONException;
+ import org.schabi.newpipe.R;
+@@ -70,34 +71,131 @@ public final class BisubTextTranslator {
+             MAIN.post(() -> listener.onSuccess(text));
+             return;
+         }
+-        final BisubPrefs.Config cfg = BisubPrefs.load(context);
+-        if (!cfg.isUsable()) {
+-            MAIN.post(() -> listener.onError(
+-                    context.getString(R.string.bisub_text_config_missing)));
+-            return;
+-        }
+-        final String key = cacheKey(cfg, text);
++        final Context appContext = context.getApplicationContext();
++        final BisubPrefs.Config activeCfg = BisubPrefs.load(appContext);
++        final String key = cacheKey(activeCfg, text);
+         final String cached = CACHE.get(key);
+         if (cached != null) {
+             MAIN.post(() -> listener.onSuccess(cached));
+             return;
+         }
+-        final Context appContext = context.getApplicationContext();
++        final List<EngineCandidate> candidates = buildCandidates(appContext, activeCfg);
+         EXECUTOR.execute(() -> {
+-            try {
+-                final String translated = translateWithRetry(text, cfg);
+-                CACHE.put(key, translated);
+-                MAIN.post(() -> listener.onSuccess(translated));
+-            } catch (final Exception e) {
+-                BisubLog.e("Text translation failed", e);
+-                final String message = e.getMessage() == null
+-                        ? appContext.getString(R.string.bisub_text_translate_failed)
+-                        : e.getMessage();
+-                MAIN.post(() -> listener.onError(message));
++            Exception llmError = null;
++            Exception freeError = null;
++            for (final EngineCandidate candidate : candidates) {
++                try {
++                    final String translated = translateWithRetry(text, candidate.cfg);
++                    CACHE.put(key, translated);
++                    MAIN.post(() -> listener.onSuccess(translated));
++                    return;
++                } catch (final Exception e) {
++                    BisubLog.w("Text translation via '" + candidate.provider + "' failed", e);
++                    if (candidate.free) {
++                        freeError = e;
++                    } else {
++                        llmError = e;
++                    }
++                }
+             }
++            final String message = buildFailureMessage(appContext, llmError, freeError);
++            MAIN.post(() -> listener.onError(message));
+         });
+     }
+ 
++    /** One engine attempt in priority order. */
++    private static final class EngineCandidate {
++        final BisubPrefs.Config cfg;
++        final boolean free;
++        final String provider;
++
++        EngineCandidate(@NonNull final BisubPrefs.Config cfg,
++                        final boolean free,
++                        @NonNull final String provider) {
++            this.cfg = cfg;
++            this.free = free;
++            this.provider = provider;
++        }
++    }
++
++    /**
++     * Builds the ordered fallback chain: either the active LLM profile then
++     * the free Microsoft/Google endpoints, or the reverse when the user chose
++     * "free first". Duplicate providers are collapsed (e.g. an active Google
++     * profile is the same engine as the free Google fallback).
++     */
++    @NonNull
++    private static List<EngineCandidate> buildCandidates(
++            @NonNull final Context context,
++            @NonNull final BisubPrefs.Config active) {
++        final String target = active.targetLanguage == null
++                || active.targetLanguage.trim().isEmpty()
++                ? "Simplified Chinese" : active.targetLanguage.trim();
++        final List<EngineCandidate> free = new ArrayList<>();
++        // Microsoft Edge's free endpoint is usually reachable where Google is
++        // blocked; Google remains as the second free fallback.
++        free.add(new EngineCandidate(
++                BisubPrefs.freeEngineConfig(context, "microsoft", target),
++                true, "microsoft"));
++        free.add(new EngineCandidate(
++                BisubPrefs.freeEngineConfig(context, "google", target),
++                true, "google"));
++        final List<EngineCandidate> ordered = new ArrayList<>();
++        final EngineCandidate activeCandidate = active.isUsable()
++                ? new EngineCandidate(active, false, String.valueOf(active.provider))
++                : null;
++        if (BisubPrefs.isFreeTextPriority(context)) {
++            ordered.addAll(free);
++            if (activeCandidate != null) {
++                ordered.add(activeCandidate);
++            }
++        } else {
++            if (activeCandidate != null) {
++                ordered.add(activeCandidate);
++            }
++            ordered.addAll(free);
++        }
++        final List<EngineCandidate> result = new ArrayList<>();
++        for (final EngineCandidate candidate : ordered) {
++            boolean duplicate = false;
++            for (final EngineCandidate kept : result) {
++                if (kept.provider.equalsIgnoreCase(candidate.provider)) {
++                    duplicate = true;
++                    break;
++                }
++            }
++            if (!duplicate) {
++                result.add(candidate);
++            }
++        }
++        return result;
++    }
++
++    @NonNull
++    private static String buildFailureMessage(@NonNull final Context context,
++                                              @Nullable final Exception llmError,
++                                              @Nullable final Exception freeError) {
++        if (llmError != null && freeError != null) {
++            return context.getString(R.string.bisub_text_all_engines_failed,
++                    errorText(llmError), errorText(freeError));
++        }
++        if (freeError != null) {
++            return context.getString(R.string.bisub_text_free_failed,
++                    errorText(freeError));
++        }
++        if (llmError != null) {
++            return errorText(llmError);
++        }
++        return context.getString(R.string.bisub_text_translate_failed);
++    }
++
++    @NonNull
++    private static String errorText(@NonNull final Exception e) {
++        final String message = e.getMessage();
++        return message == null || message.trim().isEmpty()
++                ? e.getClass().getSimpleName() : message;
++    }
++
+     /**
+      * Retries transient errors and splits long descriptions/comments so one
+      * oversized request cannot make the button fail immediately. Fatal
+@@ -107,14 +205,18 @@ public final class BisubTextTranslator {
+                                              @NonNull final BisubPrefs.Config cfg)
+             throws IOException, JSONException {
+         Exception last = null;
+-        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
++        // Traditional engines already retry transient network errors inside
++        // executeRequest(); only the LLM path needs the outer retry loop.
++        final int attempts = SubtitleTranslator.isTraditionalEngine(cfg.provider)
++                ? 1 : MAX_ATTEMPTS;
++        for (int attempt = 1; attempt <= attempts; attempt++) {
+             try {
+                 return translateChunked(text, cfg);
+             } catch (final SubtitleTranslator.TranslationConfigException e) {
+                 throw e;
+             } catch (final Exception e) {
+                 last = e;
+-                if (attempt < MAX_ATTEMPTS) {
++                if (attempt < attempts) {
+                     try {
+                         Thread.sleep(RETRY_DELAY_MS * attempt);
+                     } catch (final InterruptedException interrupted) {
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 6259d1b..d38ac1d 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1356,6 +1356,12 @@
+     <string name="bisub_description_translate_desc">翻译简介</string>
+     <string name="bisub_comment_translate_action">翻译成中文</string>
+     <string name="bisub_comment_translate_desc">把这条评论翻译成中文</string>
++    <string name="bisub_text_priority_title">标题/简介/评论翻译引擎</string>
++    <string name="bisub_text_priority_summary">LLM 优先：失败后自动回退微软/谷歌免费翻译；免费优先：免费翻译失败后回退当前 LLM 配置</string>
++    <string name="bisub_text_priority_llm">LLM 优先（失败回退免费翻译）</string>
++    <string name="bisub_text_priority_free">免费翻译优先（失败回退 LLM）</string>
++    <string name="bisub_text_all_engines_failed">翻译失败。LLM：%1$s；免费翻译：%2$s</string>
++    <string name="bisub_text_free_failed">免费翻译失败：%1$s</string>
+     <string name="bisub_source_lang_title">源字幕语言</string>
+     <string name="bisub_source_lang_summary">要翻译的字幕轨语言代码，如 en 或 ru。留空（或填 auto）会优先匹配视频音轨语言，匹配不到再用第一条可用字幕轨</string>
+     <string name="bisub_concurrency_title">并发请求数</string>
+diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
+index b296fae..f80f751 100644
+--- a/app/src/main/res/values/settings_keys.xml
++++ b/app/src/main/res/values/settings_keys.xml
+@@ -1929,6 +1929,7 @@
+     <string name="bisub_model_key">bisub_model</string>
+     <string name="bisub_target_lang_key">bisub_target_lang</string>
+     <string name="bisub_source_lang_key">bisub_source_lang</string>
++    <string name="bisub_text_priority_key">bisub_text_priority</string>
+     <string name="bisub_concurrency_key">bisub_concurrency</string>
+     <string name="bisub_batch_size_key">bisub_batch_size</string>
+     <string name="bisub_test_connection_key">bisub_test_connection</string>
+@@ -2052,6 +2053,14 @@
+         <item>baidu</item>
+         <item>niutrans</item>
+     </string-array>
++    <string-array name="bisub_text_priority_values">
++        <item>llm_first</item>
++        <item>free_first</item>
++    </string-array>
++    <string-array name="bisub_text_priority_descriptions">
++        <item>@string/bisub_text_priority_llm</item>
++        <item>@string/bisub_text_priority_free</item>
++    </string-array>
+     <string-array name="bisub_provider_descriptions">
+         <item>@string/bisub_provider_custom</item>
+         <item>@string/bisub_provider_openai</item>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index f61ce39..5671ae8 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1368,6 +1368,12 @@ Only add repositories you trust.</string>
+     <string name="bisub_description_translate_desc">Translate description</string>
+     <string name="bisub_comment_translate_action">Translate to Chinese</string>
+     <string name="bisub_comment_translate_desc">Translate this comment to Chinese</string>
++    <string name="bisub_text_priority_title">Title/description/comment engine</string>
++    <string name="bisub_text_priority_summary">LLM first falls back to free Microsoft/Google translation; Free first falls back to the active LLM profile</string>
++    <string name="bisub_text_priority_llm">LLM first (fall back to free)</string>
++    <string name="bisub_text_priority_free">Free translation first (fall back to LLM)</string>
++    <string name="bisub_text_all_engines_failed">Translation failed. LLM: %1$s; free: %2$s</string>
++    <string name="bisub_text_free_failed">Free translation failed: %1$s</string>
+     <string name="bisub_source_lang_title">Source subtitle language</string>
+     <string name="bisub_source_lang_summary">Language code to translate, e.g. en or ru. Leave empty (or enter auto) to match the video audio language first, then fall back to the first available track</string>
+     <string name="bisub_concurrency_title">Parallel requests</string>
+diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
+index 95ccfeb..5604caf 100644
+--- a/app/src/main/res/xml/bisub_settings.xml
++++ b/app/src/main/res/xml/bisub_settings.xml
+@@ -65,13 +65,23 @@
+         app:singleLineTitle="false" />
+ 
+     <EditTextPreference
+-        android:defaultValue="en"
+         android:key="@string/bisub_source_lang_key"
+         android:summary="@string/bisub_source_lang_summary"
+         android:title="@string/bisub_source_lang_title"
+         app:iconSpaceReserved="false"
+         app:singleLineTitle="false" />
+ 
++    <ListPreference
++        android:defaultValue="llm_first"
++        android:entries="@array/bisub_text_priority_descriptions"
++        android:entryValues="@array/bisub_text_priority_values"
++        android:key="@string/bisub_text_priority_key"
++        android:summary="@string/bisub_text_priority_summary"
++        android:title="@string/bisub_text_priority_title"
++        app:iconSpaceReserved="false"
++        app:singleLineTitle="false"
++        app:useSimpleSummaryProvider="true" />
++
+     <EditTextPreference
+         android:defaultValue="12"
+         android:inputType="number"
+-- 
+2.47.3
+

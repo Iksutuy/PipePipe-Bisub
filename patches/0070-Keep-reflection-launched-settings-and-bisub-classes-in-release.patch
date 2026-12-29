@@ -1,0 +1,31 @@
+From 9e20cff8d939030081af09fec1a79a98893850ea Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 05:00:08 +0000
+Subject: [PATCH] 0070: Keep reflection-launched settings and bisub classes in
+ release builds
+
+---
+ app/proguard-rules.pro | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index af47050..173b422 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -43,6 +43,13 @@
+ # for some reason NotificationModeConfigFragment wasn't kept (only referenced in a preference xml)
+ -keep class org.schabi.newpipe.settings.notifications.** { *; }
+ 
++# ByPipe: settings fragments and other classes are launched by class name from
++# preference XML (android:fragment) or reflection. R8 cannot see those
++# references and stripped BisubCacheFragment from release builds, crashing
++# with ClassNotFoundException when the user opened "Cached subtitles".
++-keep class org.schabi.newpipe.settings.** { *; }
++-keep class org.schabi.newpipe.bisub.** { *; }
++
+ -dontwarn org.slf4j.impl.StaticLoggerBinder
+ 
+ -keep class * extends androidx.room.RoomDatabase { *; }
+-- 
+2.47.3
+

@@ -2,7 +2,7 @@
 
 基于 [PipePipe](https://github.com/InfinityLoop1308/PipePipe)（NewPipe 分支）的 Android 客户端，叠加双语字幕翻译、点词查词、生词本、云备份等语言学习功能。
 
-不 fork 上游、不长期维护整个项目——只维护 **69 个 client patch + 5 个 extractor patch**，通过 CI 自动应用到上游源码并构建 APK。
+不 fork 上游、不长期维护整个项目——只维护 **72 个 client patch + 5 个 extractor patch**，通过 CI 自动应用到上游源码并构建 APK。
 
 ## 功能
 
@@ -20,6 +20,7 @@
 ### 标题 / 简介 / 评论翻译
 - 详情页标题旁、简介区各有一键翻译按钮，使用当前激活的翻译 profile，再点一次切回原文
 - 评论新增「翻译成中文 / 原文」按钮，长评论/长简介自动分段翻译并重试
+- 翻译失败自动回退：LLM 不可用/限流/报错时回退微软/谷歌免费翻译，免费翻译失败也可回退 LLM；可在 设置 → 双语字幕 → 「标题/简介/评论翻译引擎」选择优先顺序
 - 译文在内存 LRU 中缓存，切换原文/译文或滚动回来不重复请求
 
 ### SponsorBlock
@@ -52,6 +53,7 @@
 
 ### 其他
 - ByPipe 品牌化：应用名、包名 `com.bypipe.app`、关于页与更新检查（图标/启动屏沿用现有美术资源）
+- Release 加固：修复 R8 裁剪 `BisubCacheFragment` 导致「已缓存字幕」闪退；修复横屏全屏只显示半屏（恢复旋转时重建 Activity）
 - YouTube 评论时间戳转弹幕（普通视频也能有弹幕）
 - Sleep timer Toast 反馈
 - 调试日志系统（`adb logcat -s Bisub`）
@@ -64,7 +66,7 @@
 
 **从旧 BiPipe 迁移**：ByPipe 使用了新的包名和新的 release 签名，无法覆盖安装旧 BiPipe，也不会自动读取旧应用数据。请先在旧版「备份与恢复」导出备份，安装 ByPipe 后再恢复；旧版可以保留或卸载。
 
-签名：Release APK 由 CI 使用仓库 Secrets 中的 release keystore 签名（`BYPIPE_KEYSTORE_BASE64` / `BYPIPE_KEYSTORE_PASSWORD` / `BYPIPE_KEY_ALIAS` / `BYPIPE_KEY_PASSWORD`），证书 SHA-256 为 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；发布前 CI 会用 `apksigner` 校验证书。首次发布版本号为 `5.6.2-ByPipe1`，之后形如 `5.6.2-ByPipeN`；versionCode 使用 `100000 + 构建号` 作为基数（APK versionCode = `100 × base + ABI offset`），Release tag 为 `bypipe-<构建号>`。本地 `./build.sh` 构建的是 debug 变体（包名 `com.bypipe.app.debug`，用仓库根的 `debug.keystore` 签名），用于开发验证；正式发布只通过 CI。
+签名：Release APK 由 CI 使用仓库 Secrets 中的 release keystore 签名（`BYPIPE_KEYSTORE_BASE64` / `BYPIPE_KEYSTORE_PASSWORD` / `BYPIPE_KEY_ALIAS` / `BYPIPE_KEY_PASSWORD`），证书 SHA-256 为 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；发布前 CI 会用 `apksigner` 校验证书。版本号形如 `5.6.2-ByPipeN`（首个为 `5.6.2-ByPipe1`）；versionCode 使用 `100000 + 构建号` 作为基数（APK versionCode = `100 × base + ABI offset`），Release tag 为 `bypipe-<构建号>`。本地 `./build.sh` 构建的是 debug 变体（包名 `com.bypipe.app.debug`，用仓库根的 `debug.keystore` 签名），用于开发验证；正式发布只通过 CI。
 
 ## 配置
 
@@ -92,7 +94,7 @@
 ## 架构
 
 ```
-patches/              69 个 client patch（0001-0069）
+patches/              72 个 client patch（0001-0072）
 patches-extractor/    5 个 extractor patch（0001-0005）
 debug.keystore        固定 debug 签名（本地 debug 构建使用）
 .github/workflows/    CI 构建工作流
