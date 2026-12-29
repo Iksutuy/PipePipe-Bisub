@@ -1,4 +1,4 @@
-From e1aa22fbde68db8985e31468ef643894f90dc6e4 Mon Sep 17 00:00:00 2001
+From d68151279d326fc2db3a4671cdd790349dcab9f6 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 12:30:09 +0800
 Subject: [PATCH 54/61] 0054: Launch ReCaptchaActivity when subtitle download
@@ -9,11 +9,11 @@ to an IOException, launch ReCaptchaActivity so the user can solve
 the captcha. Once solved, the cookies are stored in DownloaderImpl
 and the next subtitle download attempt will succeed.
 ---
- .../org/schabi/newpipe/bisub/BisubManager.java   | 16 ++++++++++++----
- 1 file changed, 12 insertions(+), 4 deletions(-)
+ .../schabi/newpipe/bisub/BisubManager.java    | 29 ++++++++++++++-----
+ 1 file changed, 22 insertions(+), 7 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 49695c2..37cfb03 100644
+index 49695c2..3fb1116 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -1,6 +1,7 @@
@@ -24,14 +24,20 @@ index 49695c2..37cfb03 100644
  import android.net.Uri;
  import android.os.Handler;
  import android.os.Looper;
-@@ -14,6 +15,7 @@ import androidx.preference.PreferenceManager;
+@@ -14,11 +15,12 @@ import androidx.preference.PreferenceManager;
  import org.json.JSONException;
  import org.json.JSONObject;
  import org.schabi.newpipe.DownloaderImpl;
-+import org.schabi.newpipe.error.ReCaptchaActivity;
++import org.schabi.newpipe.error.AntiBotHints;
  import android.content.SharedPreferences;
  
  import org.schabi.newpipe.R;
+ import org.schabi.newpipe.extractor.downloader.Response;
+-import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
++import org.schabi.newpipe.extractor.exceptions.AntiBotException;
+ import org.schabi.newpipe.extractor.stream.DeliveryMethod;
+ import org.schabi.newpipe.extractor.stream.StreamInfo;
+ import org.schabi.newpipe.extractor.stream.SubtitlesStream;
 @@ -934,7 +936,7 @@ public final class BisubManager {
       */
      private void generateAndCache(@NonNull final CacheTarget target) throws IOException {
@@ -41,7 +47,7 @@ index 49695c2..37cfb03 100644
          List<VttParser.Cue> cues = VttParser.parse(original);
          if (cues.isEmpty()) {
              Log.i(TAG, "Subtitle track could not be parsed into any cues (format="
-@@ -1438,13 +1440,19 @@ public final class BisubManager {
+@@ -1438,14 +1440,27 @@ public final class BisubManager {
      }
  
      @NonNull
@@ -51,16 +57,26 @@ index 49695c2..37cfb03 100644
          final Response response;
          try {
              response = DownloaderImpl.getInstance().get(url);
-         } catch (final ReCaptchaException e) {
+-        } catch (final ReCaptchaException e) {
 -            // Subtitle downloads hitting a reCaptcha just mean no bilingual
 -            // subtitles for this video; the button reports a failure.
-+            // Launch the ReCaptcha challenge activity so the user can solve
-+            // it. Once solved, the cookies are stored in DownloaderImpl and
-+            // the next subtitle download attempt will succeed.
-+            final Intent intent = new Intent(context, ReCaptchaActivity.class);
-+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-+            intent.putExtra(ReCaptchaActivity.RECAPTCHA_URL_EXTRA, url);
-+            context.startActivity(intent);
-             throw new IOException("ReCaptcha challenge while downloading subtitle", e);
+-            throw new IOException("ReCaptcha challenge while downloading subtitle", e);
++        } catch (final AntiBotException e) {
++            // Launch the screen that resolves the anti-bot challenge so the user
++            // can solve it. Once solved, the cookies are stored in DownloaderImpl
++            // and the next subtitle download attempt will succeed.
++            final Intent intent = AntiBotHints.actionIntent(context, e);
++            if (intent != null) {
++                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++                try {
++                    context.startActivity(intent);
++                } catch (final Exception startError) {
++                    // Background activity starts may be blocked by the OS; never let
++                    // that hide the original subtitle download failure.
++                    BisubLog.w("Could not open the anti-bot challenge screen", startError);
++                }
++            }
++            throw new IOException("Anti-bot challenge while downloading subtitle", e);
          }
          final String body = response.responseBody();
+         if (body == null || body.isEmpty()) {

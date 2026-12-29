@@ -1,4 +1,4 @@
-From 093969d1d43f6da39f4c89b1240e5b8cbbac7def Mon Sep 17 00:00:00 2001
+From 7d3c86fd4235ef8b20892610dfef22d917c8122d Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 4 Nov 2026 14:19:48 +0800
 Subject: [PATCH 60/61] 0060: Fix audited bugs in translation, lookup, backup
@@ -49,7 +49,7 @@ Every change is behaviour-preserving except where noted:
   Android 6/7 (minSdk 23), where the bisub cache/reader/backup used to crash.
 ---
  app/build.gradle                              |   5 +-
- .../schabi/newpipe/bisub/BisubManager.java    |  43 ++++-
+ .../schabi/newpipe/bisub/BisubManager.java    |  28 +++-
  .../newpipe/bisub/BisubSubtitleView.java      |  17 +-
  .../newpipe/bisub/BisubUpdateChecker.java     | 148 +++++++++++++++---
  .../newpipe/bisub/SubtitleTranslator.java     |   9 ++
@@ -58,7 +58,7 @@ Every change is behaviour-preserving except where noted:
  .../bisub/wordlookup/WordLookupService.java   |   6 +-
  .../bisub/wordlookup/YoudaoDictionary.java    |   8 +-
  .../org/schabi/newpipe/player/Player.java     |   6 +
- 10 files changed, 231 insertions(+), 35 deletions(-)
+ 10 files changed, 218 insertions(+), 33 deletions(-)
 
 diff --git a/app/build.gradle b/app/build.gradle
 index 0504b24..8a3af16 100644
@@ -77,7 +77,7 @@ index 0504b24..8a3af16 100644
  /** NewPipe libraries **/
      implementation 'com.github.TeamNewPipe:nanojson:1d9e1aea9049fc9f85e68b43ba39fe7be1c1f751'
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 37cfb03..4d4d5c5 100644
+index 3fb1116..a36c1ae 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -744,7 +744,15 @@ public final class BisubManager {
@@ -129,28 +129,6 @@ index 37cfb03..4d4d5c5 100644
          writeMetaQuietly(target, translatedCount, cues.size());
          atomicWriteCache(target.doneFile, "");
          notifyFinished(target.cacheKey, true);
-@@ -1451,8 +1475,19 @@ public final class BisubManager {
-             // the next subtitle download attempt will succeed.
-             final Intent intent = new Intent(context, ReCaptchaActivity.class);
-             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
--            intent.putExtra(ReCaptchaActivity.RECAPTCHA_URL_EXTRA, url);
--            context.startActivity(intent);
-+            // The subtitle URL is a timedtext API endpoint, not a page that renders
-+            // a solvable challenge. Load the regular YouTube page instead: that is
-+            // what the reCAPTCHA flow expects and what refreshes the blocking
-+            // cookie in DownloaderImpl so the next attempt can succeed.
-+            intent.putExtra(ReCaptchaActivity.RECAPTCHA_URL_EXTRA,
-+                    ReCaptchaActivity.YT_URL);
-+            try {
-+                context.startActivity(intent);
-+            } catch (final Exception startError) {
-+                // Background activity starts may be blocked by the OS; never let
-+                // that hide the original subtitle download failure.
-+                BisubLog.w("Could not open the ReCaptcha activity", startError);
-+            }
-             throw new IOException("ReCaptcha challenge while downloading subtitle", e);
-         }
-         final String body = response.responseBody();
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 index f1b31b1..7c503bd 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java

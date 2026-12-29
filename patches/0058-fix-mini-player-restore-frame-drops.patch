@@ -1,4 +1,4 @@
-From 5fcb92f0ef662de4f81e1261dcc319af6f58584b Mon Sep 17 00:00:00 2001
+From fc364b0ffb7639e1f1a86bbcc8bdf81dcd7f6fcb Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 27 Oct 2026 13:38:47 +0800
 Subject: [PATCH 58/61] 0058: Fix video frame drops when restoring from mini

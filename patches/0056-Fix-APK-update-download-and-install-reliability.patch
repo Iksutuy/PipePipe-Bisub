@@ -1,4 +1,4 @@
-From f6ef86281788e051a0861c55e7b38e69c3e2dbfc Mon Sep 17 00:00:00 2001
+From 423c556d00dc1c92e5bc2f390eacb799aa4f8441 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 12:49:27 +0800
 Subject: [PATCH 56/61] 0056: Fix APK update download and install reliability
