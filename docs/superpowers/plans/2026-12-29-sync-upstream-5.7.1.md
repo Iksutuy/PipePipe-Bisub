@@ -53,7 +53,7 @@
 
 | 编号 | 审查问题 | 修订 |
 |---|---|---|
-| B1 | B 站 SponsorBlock 只改 URL 不够：`BilibiliService` 缺 `SPONSORBLOCK` capability、缺三条路径 headers、client 缺首 P/直播门控，tab 会消失 | Task 2 恢复 capability + `Origin: PipePipe` headers 覆盖 GET/submit/vote；Task 3/4 在 Java `shouldShowSponsorBlock()` 加直播/首 P 门控并验证 |
+| B1 | B 站 SponsorBlock 只改 URL 不够：`BilibiliService` 缺 `SPONSORBLOCK` capability、缺三条路径 headers、client 缺首 P/直播门控，tab 会消失 | Task 2 恢复 capability + `Origin: PipePipe` headers 覆盖 GET/submit/vote；Task 4 保持 `shouldShowSponsorBlock()` 仅 capability（`initTabs()` 先调用），在 `updateTabs(info)` 加直播/首 P 排除并验证首屏不 NPE |
 | B2 | extractor 0006 未覆盖 DASH 直接格式与 HLS 两条循环；可能静默破坏 auto 原音轨 | Task 2 明确 SABR/DASH/HLS（`#EXT-X-MEDIA` + `audioTrackUrls/audioTrackAconts`）逐路径写 flags；保留公共 getter；验证脚本/CI 编译 |
 | M1 | 详情页移植放 Task 4 与 commit 0004 冲突；`VideoPlaybackResolver` 是隐藏大改 | 移植提前到 Task 3 的 commit 0004；新增 resolver-port 子任务保留 5.7.1 音视频选择；单独列异常重构适配 |
 | M2 | 上游 5.7.1 验收未逐项、缺运行态门禁 | 新增附录 A（48 提交→用户可见验收矩阵）、附录 B（本地功能 + 场景清单）；环境无设备，明确静态/CI 门禁 + 用户真机 smoke 与已知限制 |
@@ -74,7 +74,7 @@
 | `patches/` | 重新生成的 client 补丁序列（预计 72 个：删除 0058/0072；按实际编号/数量更新文档） |
 | `patches-extractor/` | 重新生成的 extractor 补丁（4 个；old→new 映射见任务 2） |
 | `app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java` | **新增**：承接旧 `DetailActions.kt` 的双语按钮/provider 弹窗/翻译启动逻辑；由 `VideoDetailFragment.java` 调用 |
-| `app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java` | 接入 ByPipe 按钮、进度回调、`shouldShowSponsorBlock()` 首 P/直播门控、评论/标题翻译入口 |
+| `app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java` | 接入 ByPipe 按钮、进度回调、`updateTabs(info)` 首 P/直播门控（`shouldShowSponsorBlock()` 保持 capability-only）、评论/标题翻译入口 |
 | `app/src/main/res/layout/fragment_video_detail.xml` | 加 `detail_controls_bisub` 按钮（与 `layout-large-land/` 兼容） |
 | `app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java` | **保留 5.7.1 新解析逻辑**，只加 BISUB 字幕源/缓存轨 hook |
 | `app/src/main/java/org/schabi/newpipe/player/Player.java`、`PlayerTracksController.kt` | cached 双语菜单条目/置顶、翻译状态 |
@@ -170,14 +170,18 @@
 - [ ] 继续 rebase；按需在 `BisubDetailController.java`/`VideoDetailFragment.java`/`Player.java` 完成 `0028`（每缓存译文一条菜单项）、`0065`（标题/简介/评论翻译入口）、`0068`（翻译 UI 状态/渲染）、`0069`（checked exception 语义）。
 - [ ] `0058`：`git rebase --skip`（目标文件不存在）；记录其掉帧优化意图被放弃，依赖上游播放器修复。
 - [ ] `0072`：`git rebase --skip`；最终确认 `AndroidManifest.xml` 的 `MainActivity` **没有** `android:configChanges`、`MainActivity.java` 无 `onConfigurationChanged` override（横屏全屏修复的真正条件）。上游 `3bcf7302`/`fc09344d` 仍保留。
-- [ ] **B 站 SponsorBlock 客户端门控**：在 `VideoDetailFragment.shouldShowSponsorBlock()` 增加 `streamType != LIVE_STREAM` 与 `(serviceId != BiliBili || utils.isFirstP(info.id))`（与 bypipe-3 行为一致；`isFirstP` 在 5.7.1 extractor 仍存在）；确保首 P 普通视频显示 tab，直播/非首 P 不显示。
+- [ ] **B 站 SponsorBlock 客户端门控（位置关键）**：`shouldShowSponsorBlock()` 保持**只查 capability**，供 `initTabs()` 在 `handleResult` 之前添加占位 tab（此处 `currentInfo` 为 null，不能解引用）；门控放到 `updateTabs(info)` 现有 `isLiveStream` 分支：
+  - [ ] `final boolean hideSponsorBlock = info.getStreamType() == StreamType.LIVE_STREAM || (info.getServiceId() == ServiceList.BiliBili.serviceId && !utils.isFirstP(info.getId()));`
+  - [ ] `hideSponsorBlock` 为真时执行现有 remove 逻辑；否则创建/更新 `SponsorBlockFragment(info)`；`info.getId()` 为 `BV...?p=N`，`isFirstP` 在 5.7.1 extractor 仍存在；
+  - [ ] 可改为 `shouldShowSponsorBlock(StreamInfo)` 重载但仅在 `updateTabs` 调用；禁止在无参 `shouldShowSponsorBlock()` 中读 `currentInfo`/`info`；
+  - [ ] 验证首 P B 站普通视频 tab 出现且无 NPE、直播/非首 P 不出现（与 bypipe-3 行为一致）。
 - [ ] **0065 评论/简介**：接到 5.7.1 的 `DescriptionFragment.java`、`CommentsMiniInfoItemHolder.java` 与旧 Java 详情标题区；保留上游评论排序/长父评论/回复/翻译后布局行为；若上游评论 UI 结构变化，以本地翻译入口适配、不以破坏上游评论功能为代价。
 - [ ] **0064 auto 原音轨**：`BisubManager` 优先用 extractor flags（`isOriginalAudio`/`isAutoDubbed`），回退到 5.7.1 上游 `audioTrackName` 含 `original/default` 的判定；显式源语言行为不变；与上游 `6beb168c` 原音轨优先共存。
 - [ ] **0069/异常重构**：`BisubTextTranslator`/`SubtitleTranslator`/`ErrorPanelHelper`/`RouterActivity` 捕获 5.7.1 新异常层级；保留 checked-exception 修复语义；不得 catch 过宽吞错。
 - [ ] `ErrorPanelHelper.kt`/`MainActivity.java`/`RouterActivity.java` 冲突以"保留本地功能 + 上游新错误处理"合并；验证 debug log/错误面板文案。
 - [ ] 结束 rebase：`git log --oneline 994c63dd..HEAD` 数量 = 实际保留数（预期 72 = 74 − 0058 − 0072，空提交/额外过时项按实际）；`git format-patch --start-number=1 994c63dd..HEAD` 生成新 `patches/`（先清空旧文件，避免 0072/0058 残留）。
 
-**验证：** 生成补丁数量与 `git log` 一致；重新在干净 `994c63dd` 上 `git am` 全部新补丁通过；grep 无 `DetailActions.kt`/`DetailTabsController.kt` 引用；`MainActivity` 无 configChanges；`shouldShowSponsorBlock` 有直播/首 P 门控；`VideoPlaybackResolver` 5.7.1 逻辑仍在。
+**验证：** 生成补丁数量与 `git log` 一致；重新在干净 `994c63dd` 上 `git am` 全部新补丁通过；grep 无 `DetailActions.kt`/`DetailTabsController.kt` 引用；`MainActivity` 无 configChanges；`shouldShowSponsorBlock()` 仅 capability、`updateTabs(info)` 有直播/首 P 排除；`VideoPlaybackResolver` 5.7.1 逻辑仍在。
 
 ### 任务 5：功能保留与上游集成审查
 
