@@ -1,8 +1,8 @@
-# BiPipe — 双语字幕视频播放器
+# ByPipe — 双语字幕视频播放器
 
 基于 [PipePipe](https://github.com/InfinityLoop1308/PipePipe)（NewPipe 分支）的 Android 客户端，叠加双语字幕翻译、点词查词、生词本、云备份等语言学习功能。
 
-不 fork 上游、不长期维护整个项目——只维护 **63 个 client patch + 4 个 extractor patch**，通过 CI 自动应用到上游源码并构建 APK。
+不 fork 上游、不长期维护整个项目——只维护 **69 个 client patch + 5 个 extractor patch**，通过 CI 自动应用到上游源码并构建 APK。
 
 ## 功能
 
@@ -14,6 +14,16 @@
 - 多翻译 profile 随时切换，已缓存的翻译在字幕菜单直接选
 - 翻译引擎：OpenAI / DeepSeek / Moonshot (Kimi) / 智谱 GLM / OpenRouter / 百度 / 小牛 / Google / Microsoft / DeepL / LibreTranslate / 自定义
 - BiliBili 内嵌 SRT 字幕轨（需登录且视频有 CC/AI 字幕）走同一条翻译、缓存与播放器轨流程
+- 源字幕语言留空（或填 `auto`）时优先匹配视频音轨语言，匹配不到再回退第一条可用字幕轨
+- 大模型回复被输出长度截断时自动二分拆批重试，避免整批失败
+
+### 标题 / 简介 / 评论翻译
+- 详情页标题旁、简介区各有一键翻译按钮，使用当前激活的翻译 profile，再点一次切回原文
+- 评论新增「翻译成中文 / 原文」按钮，长评论/长简介自动分段翻译并重试
+- 译文在内存 LRU 中缓存，切换原文/译文或滚动回来不重复请求
+
+### SponsorBlock
+- BiliBili 的 SponsorBlock 跳到社区镜像 `https://bsb.prts.cc/`（原 `bsbsb.top` 已不可用）；YouTube 仍使用官方 `sponsor.ajay.app`
 
 ### 点词查词
 - 播放时点按字幕中的单词弹出词典释义（有道词典 / 微软免费翻译）
@@ -41,7 +51,7 @@
 - 恢复后自动重连云备份
 
 ### 其他
-- BiPipe 品牌化：自定义图标 + 启动屏 + 关于页
+- ByPipe 品牌化：应用名、包名 `com.bypipe.app`、关于页与更新检查（图标/启动屏沿用现有美术资源）
 - YouTube 评论时间戳转弹幕（普通视频也能有弹幕）
 - Sleep timer Toast 反馈
 - 调试日志系统（`adb logcat -s Bisub`）
@@ -50,11 +60,11 @@
 
 ## 下载安装
 
-从 [Releases](../../releases) 页下载最新 APK，直接安装。
+从 [Releases](../../releases) 页下载最新 APK，直接安装。包名为 `com.bypipe.app`，支持 arm64-v8a / armeabi-v7a / x86 / x86_64。
 
-支持架构：arm64-v8a / armeabi-v7a / x86 / x86_64
+**从旧 BiPipe 迁移**：ByPipe 使用了新的包名和新的 release 签名，无法覆盖安装旧 BiPipe，也不会自动读取旧应用数据。请先在旧版「备份与恢复」导出备份，安装 ByPipe 后再恢复；旧版可以保留或卸载。
 
-签名：CI 与本地构建共用仓库根的 `debug.keystore`（固定签名，自 bisub-112 起生效），因此相邻版本可以直接覆盖安装、应用内更新也能真正生效。新版本号形如 `5.6.2-bisubN`，versionCode 使用 `100000 + 构建号` 作为基数，高于旧版 `1110 + run` 的产物，可以直接覆盖安装。早期版本（bisub-108 及更早）每次构建的签名都不同，从它们升级需要先**卸载旧版**（会清空应用数据，请先用「备份与恢复」导出，装好后再恢复）。
+签名：Release APK 由 CI 使用仓库 Secrets 中的 release keystore 签名（`BYPIPE_KEYSTORE_BASE64` / `BYPIPE_KEYSTORE_PASSWORD` / `BYPIPE_KEY_ALIAS` / `BYPIPE_KEY_PASSWORD`），证书 SHA-256 为 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；发布前 CI 会用 `apksigner` 校验证书。首次发布版本号为 `5.6.2-ByPipe1`，之后形如 `5.6.2-ByPipeN`；versionCode 使用 `100000 + 构建号` 作为基数（APK versionCode = `100 × base + ABI offset`），Release tag 为 `bypipe-<构建号>`。本地 `./build.sh` 构建的是 debug 变体（包名 `com.bypipe.app.debug`，用仓库根的 `debug.keystore` 签名），用于开发验证；正式发布只通过 CI。
 
 ## 配置
 
@@ -82,9 +92,9 @@
 ## 架构
 
 ```
-patches/              63 个 client patch（0001-0063）
-patches-extractor/    4 个 extractor patch（0001-0004）
-debug.keystore        固定 debug 签名（CI 与本地构建共用，保证可覆盖安装）
+patches/              69 个 client patch（0001-0069）
+patches-extractor/    5 个 extractor patch（0001-0005）
+debug.keystore        固定 debug 签名（本地 debug 构建使用）
 .github/workflows/    CI 构建工作流
 .upstream-state       上游 SHA 记录
 build.sh              本地构建脚本
@@ -96,7 +106,7 @@ CI 流程（`.github/workflows/build.yml`）：
 - 每 2 小时探测上游 `dev`/`main`，以及 `patches/**`、`patches-extractor/**`、工作流和 `debug.keystore` 的指纹；任一变化才构建并自动发布 Release。成功后写入 `.upstream-state` 并关闭全部 `patch-broken` issue。
 - 推送修改上述路径的任意分支或 PR 会触发**仅验证构建**：不发布 Release、不写 `.upstream-state`、不改 issue，便于在 fork 上验证补丁修复。
 - 手动 `workflow_dispatch` 默认 `publish_release=false`（仅验证构建）；`client_ref`/`extractor_ref` 留空表示使用当前上游 `dev`/`main` 头；需要发布时勾选 `publish_release=true`。
-- 版本号：`<上游真实版本>-bisub<构建号>`（如 `5.6.2-bisub265`）；`baseVersionCode = 100000 + 构建号`，APK versionCode = `100 × base + ABI offset`，保证 fork 新构建也高于历史 `1110+run` 版本且低于 Android 2.1B 上限。Release tag 仍为 `bisub-<构建号>`（应用内更新检查器依赖该格式）。
+- 版本号：`<上游真实版本>-ByPipe<构建号>`（如 `5.6.2-ByPipe1`）；`baseVersionCode = 100000 + 构建号`，APK versionCode = `100 × base + ABI offset`，保证新构建高于历史 `1110+run` 版本且低于 Android 2.1B 上限。Release tag 为 `bypipe-<构建号>`；构建号从已发布的 `bypipe-*` tag 推算（首个为 1），应用内更新检查器同时兼容旧的 `bisub-*` 格式。
 - 失败时记录 `status=failed` + 补丁指纹，不会每 2 小时重复构建/刷 issue；同一个 `patch-broken` issue 只追加最新失败评论。修好补丁推送后，push/PR 触发验证构建，下一次定时运行（或 `publish_release=true` 手动触发）会重新发布并关闭 issue。
 
 上游基线：PipePipe v5.6.2（client dev `889b111eb` + extractor v5.6.2 `60fbf00e`）；补丁栈与上游升级流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
@@ -109,7 +119,7 @@ CI 流程（`.github/workflows/build.yml`）：
 ./build.sh dev main --keep-source    # 保留源码目录以便调试
 ```
 
-`build.sh` 会同时应用 client 与 extractor 补丁，并从 `origin` 推导应用内更新检查的仓库；可用 `BISUB_UPDATE_REPO=owner/repo` 覆盖。
+`build.sh` 会同时应用 client 与 extractor 补丁，并从 `origin` 推导应用内更新检查的仓库；可用 `BISUB_UPDATE_REPO=owner/repo` 覆盖。本地构建默认 `assembleDebug`，不读取 release keystore；正式 Release 由 GitHub Actions 构建并签名。
 
 要求：git、JDK 25、Android SDK
 
