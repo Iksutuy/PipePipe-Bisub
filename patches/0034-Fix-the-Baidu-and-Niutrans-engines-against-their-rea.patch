@@ -1,4 +1,4 @@
-From c4a3d86cf79b25701406c9de20fd887ee868f7bf Mon Sep 17 00:00:00 2001
+From 5ff40bf0ced637a7c38e58faa07135e362a528b8 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 14:07:23 +0800
 Subject: [PATCH 34/61] Fix the Baidu and Niutrans engines against their real

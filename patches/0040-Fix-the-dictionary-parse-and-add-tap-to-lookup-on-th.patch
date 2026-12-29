@@ -1,4 +1,4 @@
-From 3e78e8fb37f2a448f7bc31f717428b79594759d7 Mon Sep 17 00:00:00 2001
+From 06398ea5deb2cd9aa7737aeadf72bc541f593d10 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 14:34:02 +0800
 Subject: [PATCH 40/61] Fix the dictionary parse and add tap-to-lookup on the

@@ -1,4 +1,4 @@
-From bbf3f5385471bcf172873a7b95a8155da2beaefc Mon Sep 17 00:00:00 2001
+From 851ef9f6cadcaee4c4ab0b8d557c6e9171bf6760 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 11:32:43 +0800
 Subject: [PATCH 52/61] 0052: Add in-app update checker for GitHub releases

@@ -1,4 +1,4 @@
-From 21e52d9b26cceb95f40b7c8f595347bbf6d0e770 Mon Sep 17 00:00:00 2001
+From 4fb2d157b7d51ad9bf4895841f86940e4a7bbad3 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 10:57:46 +0800
 Subject: [PATCH 30/61] Add cloud backup to user-owned WebDAV or S3 storage
@@ -38,7 +38,7 @@ through the same core.
  .../newpipe/bisub/backup/S3Backend.java       | 365 ++++++++++++++++++
  .../newpipe/bisub/backup/WebDavBackend.java   | 287 ++++++++++++++
  .../newpipe/settings/CloudBackupFragment.java | 331 ++++++++++++++++
- .../settings/ContentSettingsManager.kt        | 140 +++++--
+ .../settings/ContentSettingsManager.kt        | 143 +++++--
  .../settings/SettingsResourceRegistry.java    |   1 +
  app/src/main/res/values-zh-rCN/strings.xml    |  50 +++
  app/src/main/res/values-zh-rTW/strings.xml    |  51 +++
@@ -46,7 +46,7 @@ through the same core.
  app/src/main/res/values/strings.xml           |  50 +++
  app/src/main/res/xml/backup_settings.xml      |  10 +
  .../main/res/xml/cloud_backup_settings.xml    | 154 ++++++++
- 16 files changed, 1990 insertions(+), 23 deletions(-)
+ 16 files changed, 1993 insertions(+), 23 deletions(-)
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupConfig.java
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupWorker.java
@@ -1623,7 +1623,7 @@ index 0000000..c2c0656
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
-index d8b7727..aba98c8 100644
+index d8b7727..d7cac7c 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 +++ b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 @@ -39,14 +39,26 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
@@ -1657,7 +1657,7 @@ index d8b7727..aba98c8 100644
                      }
                  } catch (e: IOException) {
                      Log.e(TAG, "Unable to exportDatabase", e)
-@@ -131,6 +143,72 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
+@@ -131,6 +143,75 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
              ZipHelper.extractFileFromZip(file, fileLocator.settings.path, "newpipe.settings")
      }
  
@@ -1696,7 +1696,10 @@ index d8b7727..aba98c8 100644
 +     * @return whether the archive contained settings
 +     */
 +    fun extractSettingsFromFile(zip: File): Boolean {
-+        return extractZipEntry(zip, "newpipe.settings", fileLocator.settings.path)
++        fileLocator.settings.delete()
++        fileLocator.settingsJson.delete()
++        val hasJson = extractZipEntry(zip, "preferences.json", fileLocator.settingsJson.path)
++        return hasJson || extractZipEntry(zip, "newpipe.settings", fileLocator.settings.path)
 +    }
 +
 +    /**
@@ -1730,7 +1733,7 @@ index d8b7727..aba98c8 100644
      /**
       * Extracts the bisub subtitle cache files ("bisub/<file name>" entries)
       * of a backup zip into the bisub cache directory. Only top-level entries
-@@ -140,30 +218,46 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
+@@ -140,30 +221,46 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
       * backups made before this feature existed import without a hitch.
       */
      fun extractBisubCache(file: StoredFileHelper): Boolean {

@@ -1,4 +1,4 @@
-From 2e1910f31294ce4d2ec921e007ce8b38613724f0 Mon Sep 17 00:00:00 2001
+From fa7b210b1fd347006759e919f9c55fa1e4508ffc Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 15:18:37 +0800
 Subject: [PATCH 47/61] Add word book batch selection, move the Maimemo key,

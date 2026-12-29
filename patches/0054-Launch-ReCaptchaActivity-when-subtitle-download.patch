@@ -1,4 +1,4 @@
-From d68151279d326fc2db3a4671cdd790349dcab9f6 Mon Sep 17 00:00:00 2001
+From dffa5c1ada92b2abb111bbf1fcaf16db3db1bb7b Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 12:30:09 +0800
 Subject: [PATCH 54/61] 0054: Launch ReCaptchaActivity when subtitle download

@@ -1,4 +1,4 @@
-From 6dcef57c73c102055d313de789db6f3b1579f408 Mon Sep 17 00:00:00 2001
+From 6af7595678f7c3848f48fb7020cb854fbe1207bd Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 16:30:25 +0800
 Subject: [PATCH 42/61] Instrument the word lookup end to end and harden the

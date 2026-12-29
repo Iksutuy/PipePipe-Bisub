@@ -1,4 +1,4 @@
-From d1b4400784402a6c9f9baf9804b1408858e85e70 Mon Sep 17 00:00:00 2001
+From ec374f273cf394a989e4bd14048b5c9e75f46511 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 16:07:04 +0800
 Subject: [PATCH 36/61] Support both Baidu authentication schemes automatically

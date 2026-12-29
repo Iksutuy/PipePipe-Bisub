@@ -1,4 +1,4 @@
-From 68e127e2a52b424b1b0caf0dd8e4dd46e653277f Mon Sep 17 00:00:00 2001
+From c1133aae813242c26c88f5202b20eb069ab4a755 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 17:28:54 +0800
 Subject: [PATCH 43/61] Fix the word popup senses never showing: drop the

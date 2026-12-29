@@ -1,4 +1,4 @@
-From 28f03ab66210e6e007cd35ad291f83ec11bc3ce4 Mon Sep 17 00:00:00 2001
+From ecea9c3f5440e91306939c8b25f68d19fcfff3ba Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 22:13:19 +0800
 Subject: [PATCH 37/61] Narrow the Baidu auth-scheme fallback to real
