@@ -1,7 +1,7 @@
 From 44b617dec35ffcdf8c21509414effdb42369215b Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 21:11:16 +0800
-Subject: [PATCH 20/75] Fix startup crash from stale SoundCloud entry in
+Subject: [PATCH 20/76] Fix startup crash from stale SoundCloud entry in
  service_list array
 
 The service_list string array still contained @string/soundcloud after

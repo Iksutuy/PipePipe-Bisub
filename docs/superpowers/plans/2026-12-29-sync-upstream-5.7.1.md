@@ -270,13 +270,13 @@
 
 ## 执行记录
 
-- [ ] 计划审查：reviewer A（技术/rebase/CI）— 初审 BLOCK，已修订，待复评
-- [ ] 计划审查：reviewer B（功能保留/验收）— 初审 BLOCK，已修订，待复评
-- [ ] 计划修订：rev.2 处理 B1/B2/M1–M6 与 minors（2026-12-29）
-- [ ] 任务 1 完成
-- [ ] 任务 2 完成
-- [ ] 任务 3 完成
-- [ ] 任务 4 完成
-- [ ] 任务 5 完成
-- [ ] 任务 6 完成
-- [ ] 任务 7 完成
+- [x] 计划审查：reviewer A（技术/rebase/CI）— 初审 BLOCK → rev.4 PASS
+- [x] 计划审查：reviewer B（功能保留/验收）— 初审 BLOCK → rev.3 PASS
+- [x] 计划修订：rev.2 处理 B1/B2/M1–M6；rev.3 修正 SponsorBlock 门控位置；rev.4 持久化工作区/0028/发布竞争
+- [x] 任务 1 完成：`/root/Projects/.cache/sync-571`，client 74 提交重建树与旧补丁栈一致（`4e2596c3`）
+- [x] 任务 2 完成：extractor 4 补丁（旧 0001/0002 删除；旧 0003/0004→新 0001/0002；重写 SponsorBlock 0003；重做音频 flags 0004）
+- [x] 任务 3 完成：commit 0004 起在重放中直接移植 Java 详情页（`BisubDetailController`）；0003 resolver 保留上游 `selectVideo/selectAudio`；0019 保留插件路由
+- [x] 任务 4 完成：0058/0072 删除；0028/0065/0068/0069 移植；0075 补 B 站 SponsorBlock 首 P/直播门控与 `ErrorResolver` 反爬；最终 client 76 补丁（0058/0072 删除，0075–0078 为 5.7.1 适配/CI 修复）
+- [x] 任务 5 完成：独立 review PASS；修复 0076 重复 `</resources>`、0077 resolver 作用域、build.sh 旧 state 回退、文档/URL/注释
+- [x] 任务 6 完成：CI 切 GitHub 源 + release-tag→submodule pin 探测 + 固定 pin fallback；签名校验在密钥可用时执行；`build.sh` fallback/旧 state 检测；docs 更新
+- [ ] 任务 7 进行中：分支 validation run 52477601058 绿（编译/签名校验/bisub 单测/artifact）；待合并 main、发布 bypipe-4、APK 校验与 `.upstream-state` 更新

@@ -1,7 +1,7 @@
 From 8567b34533877eaf24a0e04552860e1890044d01 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 15:35:36 +0800
-Subject: [PATCH 41/75] Fix the invisible dictionary senses and refine the word
+Subject: [PATCH 41/76] Fix the invisible dictionary senses and refine the word
  popup
 
 The dictionary senses were rendered but invisible: the content rows

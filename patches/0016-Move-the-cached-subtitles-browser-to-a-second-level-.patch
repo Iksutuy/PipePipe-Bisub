@@ -1,7 +1,7 @@
 From 99beb502a41cccb28ecd49c659927468cd4e3b58 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 19:21:44 +0800
-Subject: [PATCH 16/75] Move the cached subtitles browser to a second-level
+Subject: [PATCH 16/76] Move the cached subtitles browser to a second-level
  page with thumbnails and export
 
 The cache browser used to be a plain two-line list inside a dialog.

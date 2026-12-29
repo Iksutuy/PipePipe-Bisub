@@ -1,7 +1,7 @@
 From 56fcfce58877daf7796050f0fca3d2f3fb8a14dc Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 19:01:38 +0800
-Subject: [PATCH 14/75] Replace the fixed background modes with an opacity
+Subject: [PATCH 14/76] Replace the fixed background modes with an opacity
  slider and add original-text dimming
 
 The style editor used to offer three fixed background modes

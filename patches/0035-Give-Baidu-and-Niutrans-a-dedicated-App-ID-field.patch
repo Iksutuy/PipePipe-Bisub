@@ -1,7 +1,7 @@
 From 4d55a59de3dbe2c0fa6686ff85972bfe71fa04d7 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 15:27:44 +0800
-Subject: [PATCH 35/75] Give Baidu and Niutrans a dedicated App ID field
+Subject: [PATCH 35/76] Give Baidu and Niutrans a dedicated App ID field
 
 The two new engines kept both credentials joined as "appid#secret"
 in the single API key field, which failed in practice: switching

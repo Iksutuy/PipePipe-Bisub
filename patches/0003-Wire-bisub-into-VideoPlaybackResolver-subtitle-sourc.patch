@@ -1,7 +1,7 @@
 From ac53a26d2084ca639ce0e4f7c0e013c83e3e61b6 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 09:37:50 +0800
-Subject: [PATCH 03/75] Wire bisub into VideoPlaybackResolver subtitle source
+Subject: [PATCH 03/76] Wire bisub into VideoPlaybackResolver subtitle source
  selection
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

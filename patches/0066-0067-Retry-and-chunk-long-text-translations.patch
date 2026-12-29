@@ -1,7 +1,7 @@
 From 65a5fea89d40603e7397909293a6d60f17e79fca Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 03:31:50 +0000
-Subject: [PATCH 66/75] 0067: Retry and chunk long text translations
+Subject: [PATCH 66/76] 0067: Retry and chunk long text translations
 
 ---
  .../newpipe/bisub/BisubTextTranslator.java    | 101 ++++++++++++++++--

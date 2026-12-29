@@ -1,7 +1,7 @@
 From 51c31fa9105fbab2a56b7f126111cc8c7ddb5c85 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 13:30:37 +0800
-Subject: [PATCH 33/75] Add the Baidu and Niutrans translation engines
+Subject: [PATCH 33/76] Add the Baidu and Niutrans translation engines
 
 Two more traditional machine translation providers join the engine
 list, following their public API documentation:

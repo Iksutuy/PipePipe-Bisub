@@ -1,7 +1,7 @@
 From dca427df386e7804005955dcd25e54c32c5dd74f Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 06:02:08 +0000
-Subject: [PATCH 71/75] 0073: Prefer original audio, resume/repair subtitles
+Subject: [PATCH 71/76] 0073: Prefer original audio, resume/repair subtitles
  and harden LLM JSON parsing
 
 ---

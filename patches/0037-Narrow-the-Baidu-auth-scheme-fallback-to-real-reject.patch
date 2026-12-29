@@ -1,7 +1,7 @@
 From 4fce5aa07f73d7420b29825ad67bf0f261779af7 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 22:13:19 +0800
-Subject: [PATCH 37/75] Narrow the Baidu auth-scheme fallback to real
+Subject: [PATCH 37/76] Narrow the Baidu auth-scheme fallback to real
  rejections
 
 The automatic scheme detection caught any TranslationConfigException

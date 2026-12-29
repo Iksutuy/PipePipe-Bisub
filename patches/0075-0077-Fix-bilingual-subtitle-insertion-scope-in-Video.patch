@@ -1,7 +1,7 @@
 From 78fb1989999f7793651032e153cfe39f6df279c8 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 08:00:29 +0000
-Subject: [PATCH 75/75] 0077: Fix bilingual subtitle insertion scope in
+Subject: [PATCH 75/76] 0077: Fix bilingual subtitle insertion scope in
  VideoPlaybackResolver
 
 ---

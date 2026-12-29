@@ -213,13 +213,13 @@ jobs:
           STATE_CLIENT=$(grep '^client=' .upstream-state 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)
           STATE_EXTRACTOR=$(grep '^extractor=' .upstream-state 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            # Empty inputs mean "current upstream head", not a stale pinned SHA.
+            # Empty inputs mean "latest stable release pin from the probe", not a stale SHA.
             CLIENT_REF="${INPUT_CLIENT:-${PROBE_CLIENT:-$STATE_CLIENT}}"
             EXTRACTOR_REF="${INPUT_EXTRACTOR:-${PROBE_EXTRACTOR:-$STATE_EXTRACTOR}}"
           else
-            # Scheduled and validation builds target the upstream heads the
+            # Scheduled and validation builds target the release pins the
             # probe just resolved; fall back to recorded state if the probe
-            # was unavailable (e.g. a transient Codeberg outage).
+            # was unavailable (e.g. a transient GitHub outage).
             CLIENT_REF="${PROBE_CLIENT:-$STATE_CLIENT}"
             EXTRACTOR_REF="${PROBE_EXTRACTOR:-$STATE_EXTRACTOR}"
           fi

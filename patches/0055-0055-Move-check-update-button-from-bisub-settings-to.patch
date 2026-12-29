@@ -1,7 +1,7 @@
 From 68db394c642b2a7e4cc110b80109e045d0b86095 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 12:30:45 +0800
-Subject: [PATCH 55/75] 0055: Move check-update button from bisub settings to
+Subject: [PATCH 55/76] 0055: Move check-update button from bisub settings to
  About page
 
 The update checker is a maintenance action, not a subtitle setting,

@@ -1,7 +1,7 @@
 From 757fb66bb0ec0532f746d3f37078fab6d6e89374 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 15:18:37 +0800
-Subject: [PATCH 47/75] Add word book batch selection, move the Maimemo key,
+Subject: [PATCH 47/76] Add word book batch selection, move the Maimemo key,
  fix the notepad placeholder
 
 Three rounds of user feedback on the word book:

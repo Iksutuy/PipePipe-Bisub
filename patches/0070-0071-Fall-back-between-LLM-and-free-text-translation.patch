@@ -1,7 +1,7 @@
 From 385a1521ab1d2ba90f70db0042fda7a2be4bd555 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 05:02:03 +0000
-Subject: [PATCH 70/75] 0071: Fall back between LLM and free text translation
+Subject: [PATCH 70/76] 0071: Fall back between LLM and free text translation
  with a preference
 
 ---
