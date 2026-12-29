@@ -1,7 +1,7 @@
 From 3434751eedd8e9b8553ca9be38f9284d3c3faf8f Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 22:22:23 +0800
-Subject: [PATCH 25/74] Regenerate launcher icons from the cleaned BiPipe
+Subject: [PATCH 25/75] Regenerate launcher icons from the cleaned BiPipe
  artwork
 
 The previous icons were generated from the unprocessed source image

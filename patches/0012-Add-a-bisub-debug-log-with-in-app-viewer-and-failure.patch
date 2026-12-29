@@ -1,7 +1,7 @@
 From d4102c3bc2dad453d5bad5eb639e2a968f538775 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 16:56:06 +0800
-Subject: [PATCH 12/74] Add a bisub debug log with in-app viewer and failure
+Subject: [PATCH 12/75] Add a bisub debug log with in-app viewer and failure
  dumps
 
 Every pipeline stage now records into a 2000-entry in-memory ring

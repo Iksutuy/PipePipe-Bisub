@@ -1,7 +1,7 @@
 From c4fa1edcf633c52bea759df770127e402c3da74b Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 20:08:59 +0800
-Subject: [PATCH 17/74] Fix preview-to-playback size mismatch, split paddings
+Subject: [PATCH 17/75] Fix preview-to-playback size mismatch, split paddings
  and per-layer opacity
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

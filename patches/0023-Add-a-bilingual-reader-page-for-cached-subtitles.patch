@@ -1,7 +1,7 @@
 From b0a255c2535e00fa0fb75b7583ad8432ded90e03 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 21:55:34 +0800
-Subject: [PATCH 23/74] Add a bilingual reader page for cached subtitles
+Subject: [PATCH 23/75] Add a bilingual reader page for cached subtitles
 
 The cached subtitles were only viewable as raw VTT text in a dialog.
 They are a valuable learning resource, so tapping an entry keeps the

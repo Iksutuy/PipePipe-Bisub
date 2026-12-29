@@ -1,7 +1,7 @@
 From b58acfe8551a50cf0a099bc385678745f029339c Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 10:57:46 +0800
-Subject: [PATCH 30/74] Add cloud backup to user-owned WebDAV or S3 storage
+Subject: [PATCH 30/75] Add cloud backup to user-owned WebDAV or S3 storage
 
 Baking on the research of remotely-save (the popular Obsidian sync
 plugin) and its backend abstraction, whose free self-hosted core

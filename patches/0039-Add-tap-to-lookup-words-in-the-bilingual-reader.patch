@@ -1,7 +1,7 @@
 From f206187fb9f1a30c94e030f2c96140431aca3c6e Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 13:52:06 +0800
-Subject: [PATCH 39/74] Add tap-to-lookup words in the bilingual reader
+Subject: [PATCH 39/75] Add tap-to-lookup words in the bilingual reader
 
 Reading a transcript is the moment unknown words actually appear,
 so every word of the original line is now tappable: tapping it

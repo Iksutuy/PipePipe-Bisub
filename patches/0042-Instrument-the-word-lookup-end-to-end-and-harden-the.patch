@@ -1,7 +1,7 @@
 From 7a9116e392ca1457105f01195748b5c453c7a742 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 16:30:25 +0800
-Subject: [PATCH 42/74] Instrument the word lookup end to end and harden the
+Subject: [PATCH 42/75] Instrument the word lookup end to end and harden the
  popup rows
 
 The dictionary senses still did not show on the device even though

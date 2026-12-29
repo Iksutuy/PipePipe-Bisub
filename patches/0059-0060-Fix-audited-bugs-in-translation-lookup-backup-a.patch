@@ -1,7 +1,7 @@
 From a88f8147f25ad6cac3a912af50f583e0c0a0f2b7 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 4 Nov 2026 14:19:48 +0800
-Subject: [PATCH 59/74] 0060: Fix audited bugs in translation, lookup, backup
+Subject: [PATCH 59/75] 0060: Fix audited bugs in translation, lookup, backup
  and update flows
 
 Fixes for real-world problems found in a full audit of the 59-patch stack.

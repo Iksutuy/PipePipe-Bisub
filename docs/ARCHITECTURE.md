@@ -3,11 +3,11 @@
 > 生成日期：2026-12-29｜分支：`docs/architecture-2026-12`
 > 代码依据：完整应用 61 个 client patch 的 v5.5.0 基线树、应用 4 个 extractor patch 的 `1a09d20e` 基线树，并核对 `README.md`、`docs/AUDIT-2026-11-04.md`、`.github/workflows/build.yml`、`build.sh`。文中的行号仅用于在 v5.5.0 基线树中定位；重放补丁后可能偏移。
 >
-> 2026-12-29 后续更新（v5.7.1 同步）：补丁栈已 rebase 到官方 PipePipe v5.7.1（client `994c63dd` + extractor `3f0e7424`），client 74 个补丁（0001–0074）、extractor 4 个补丁（0001–0004）。v5.7.x 回退了 Kotlin 详情页重构，`DetailActions.kt` 等 9 个补丁触及的已删文件在重放时移植到 Java `VideoDetailFragment` + 新 `BisubDetailController.java`；`0058`/`0072` 因上游已恢复无 `configChanges` 全屏行为而删除；`0075` 适配 B 站 SponsorBlock 首 P/直播门控与 `ErrorResolver` 反爬流程、`0076` 修复资源并集合并遗留的重复 `</resources>`。extractor 侧删除过时 0001/0002，旧 0003/0004 重编号为 0001/0002，重写 B 站 SponsorBlock（`BilibiliService` 恢复 `SPONSORBLOCK` capability、三路径 `Origin: PipePipe`、`bsb.prts.cc`），重做原音轨/自动配音标记覆盖 SABR/DASH/HLS 两循环。本文的架构结论与文件/类索引仍适用，行号请以最新补丁树为准。
+> 2026-12-29 后续更新（v5.7.1 同步）：补丁栈已 rebase 到官方 PipePipe v5.7.1（client `994c63dd` + extractor `3f0e7424`），client 75 个补丁（0001–0075）、extractor 4 个补丁（0001–0004）。v5.7.x 回退了 Kotlin 详情页重构，`DetailActions.kt` 等 9 个补丁触及的已删文件在重放时移植到 Java `VideoDetailFragment` + 新 `BisubDetailController.java`；`0058`/`0072` 因上游已恢复无 `configChanges` 全屏行为而删除；`0075` 适配 B 站 SponsorBlock 首 P/直播门控与 `ErrorResolver` 反爬流程、`0076` 修复资源并集合并遗留的重复 `</resources>`、`0077` 修正双语字幕插入位置的作用域。extractor 侧删除过时 0001/0002，旧 0003/0004 重编号为 0001/0002，重写 B 站 SponsorBlock（`BilibiliService` 恢复 `SPONSORBLOCK` capability、三路径 `Origin: PipePipe`、`bsb.prts.cc`），重做原音轨/自动配音标记覆盖 SABR/DASH/HLS 两循环。本文的架构结论与文件/类索引仍适用，行号请以最新补丁树为准。
 
 ## 0. 一页速览
 
-- 仓库是 **patch 工程**，不是 fork：`patches/` 74 个 client patch（0001–0074）+ `patches-extractor/` 4 个 extractor patch（0001–0004）。CI 与本地 `build.sh` 在构建期 clone 上游、`git am` 应用补丁，再构建 APK。
+- 仓库是 **patch 工程**，不是 fork：`patches/` 75 个 client patch（0001–0075）+ `patches-extractor/` 4 个 extractor patch（0001–0004）。CI 与本地 `build.sh` 在构建期 clone 上游、`git am` 应用补丁，再构建 APK。
 - **补丁开发基线**是 PipePipe v5.5.0（client `b91f008fb4d25b470c4383dcf42e31ee7696d272`，extractor `1a09d20e68dbd0892995bc58ffa539049a656690`）。但**定时 CI 跟踪上游 `dev`/`main` 头**；`.upstream-state` 当前记录的是最后一次 CI 尝试的 `client=889b111ebf2f13d2c7b1160ec0d8ee7f0b312ef1`、`extractor=3f0e7424adbfa2656668c7055dcbfe7aa81f1b27`，不是补丁栈基线。
 - **应用标识**：`applicationId "com.bypipe.app"`（ByPipe；debug 变体加 `.debug`；源码 namespace 仍为 `org.schabi.newpipe`）。新增业务代码的主包是 `org.schabi.newpipe.bisub`，但设置/阅读/生词本/备份等 Fragment 位于 `org.schabi.newpipe.settings`；`org.schabi.newpipe.bisub` 不是 applicationId。
 - **没有新增 Activity**：双语功能全部通过设置 Fragment、`AlertDialog`、自定义 `View` 与播放器 controller 接入。唯一新增 Android 组件是 `FileProvider`（`authority = "${applicationId}.bisub.provider"`）以及 `REQUEST_INSTALL_PACKAGES` 权限（更新安装用）。

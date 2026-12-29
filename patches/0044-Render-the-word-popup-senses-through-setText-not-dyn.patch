@@ -1,7 +1,7 @@
 From 6596925873c048bf2e1151d0c29c361b99c31099 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 17:59:04 +0800
-Subject: [PATCH 44/74] Render the word popup senses through setText, not
+Subject: [PATCH 44/75] Render the word popup senses through setText, not
  dynamic rows
 
 The reconnaissance log ended the guesswork: the first sense row

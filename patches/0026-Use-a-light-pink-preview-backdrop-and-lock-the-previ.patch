@@ -1,7 +1,7 @@
 From b26b0f03fc34ce8b063c4bfeab0e10d539dcb265 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 07:25:40 +0800
-Subject: [PATCH 26/74] Use a light pink preview backdrop and lock the preview
+Subject: [PATCH 26/75] Use a light pink preview backdrop and lock the preview
  to 16:9
 
 The dark cinema gradient made style adjustments hard to read, so

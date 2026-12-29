@@ -1,7 +1,7 @@
 From 83726e81b52b1c015174ff05ced266960c27d90a Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 13:33:10 +0800
-Subject: [PATCH 46/74] Sync the word book into Maimemo's cloud notepad
+Subject: [PATCH 46/75] Sync the word book into Maimemo's cloud notepad
 
 The word book now pushes into the Maimemo open API: entering the
 token in the learning center verifies it and creates (or finds) the

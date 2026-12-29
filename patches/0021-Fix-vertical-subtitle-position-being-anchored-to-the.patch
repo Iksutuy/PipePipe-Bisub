@@ -1,7 +1,7 @@
 From b971437845a42cee62c1cfd7d65d717412dc7a97 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 21:48:25 +0800
-Subject: [PATCH 21/74] Fix vertical subtitle position being anchored to the
+Subject: [PATCH 21/75] Fix vertical subtitle position being anchored to the
  view, not the video area
 
 The bottom anchor was computed as videoHeight - offset from the top of

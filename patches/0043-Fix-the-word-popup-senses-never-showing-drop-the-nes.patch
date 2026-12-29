@@ -1,7 +1,7 @@
 From 7b5713e4eaec9de33251ea765a35a52f35d5fc60 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 17:28:54 +0800
-Subject: [PATCH 43/74] Fix the word popup senses never showing: drop the
+Subject: [PATCH 43/75] Fix the word popup senses never showing: drop the
  nested ScrollView
 
 The debug log proved every layer healthy - HTTP 200, full senses
