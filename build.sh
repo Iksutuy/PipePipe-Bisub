@@ -3,7 +3,7 @@
 # Build a PipePipe APK with the bisub (bilingual subtitle) patches applied.
 #
 # Usage:
-#   ./build.sh                                # default pinned refs
+#   ./build.sh                                # default refs from .upstream-state
 #   ./build.sh <client_ref> [extractor_ref]   # e.g. ./build.sh dev main
 #   ./build.sh dev main --keep-source         # keep the cloned source directory
 #
@@ -16,16 +16,28 @@ set -euo pipefail
 
 CLIENT_URL="https://codeberg.org/NullPointerException/PipePipeClient.git"
 EXTRACTOR_URL="https://codeberg.org/NullPointerException/PipePipeExtractor.git"
-DEFAULT_CLIENT_REF="b91f008fb4d25b470c4383dcf42e31ee7696d272"
-DEFAULT_EXTRACTOR_REF="1a09d20e68dbd0892995bc58ffa539049a656690"
+# The CI writes the upstream SHAs it last built into .upstream-state. Use them
+# as the local default so a manual build reproduces CI instead of silently
+# staying on an old baseline. The env overrides are handy for testing a
+# specific upstream ref without editing the repository.
+WORKDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+UPSTREAM_STATE="$WORKDIR/.upstream-state"
+state_value() {
+    [ -f "$UPSTREAM_STATE" ] || return 0
+    sed -n "s/^$1=//p" "$UPSTREAM_STATE" | head -n1 | tr -d '\r'
+}
+DEFAULT_CLIENT_REF="${BISUB_CLIENT_REF:-$(state_value client)}"
+DEFAULT_CLIENT_REF="${DEFAULT_CLIENT_REF:-889b111ebf2f13d2c7b1160ec0d8ee7f0b312ef1}"
+DEFAULT_EXTRACTOR_REF="${BISUB_EXTRACTOR_REF:-$(state_value extractor)}"
+DEFAULT_EXTRACTOR_REF="${DEFAULT_EXTRACTOR_REF:-3f0e7424adbfa2656668c7055dcbfe7aa81f1b27}"
 
 CLIENT_REF="${1:-$DEFAULT_CLIENT_REF}"
 EXTRACTOR_REF="${2:-$DEFAULT_EXTRACTOR_REF}"
 KEEP_SOURCE="${3:-}"
 
-WORKDIR="$(pwd)"
 SRC_DIR="$WORKDIR/src"
 PATCH_DIR="$WORKDIR/patches"
+PATCH_DIR_EXT="$WORKDIR/patches-extractor"
 
 echo "==> Cleaning previous source"
 rm -rf "$SRC_DIR"
@@ -55,6 +67,14 @@ git config user.email "bisub-build@localhost"
 git am "$PATCH_DIR"/*.patch
 echo "    Patches applied cleanly."
 
+cd "$SRC_DIR/PipePipeExtractor"
+git config user.name "bisub-build"
+git config user.email "bisub-build@localhost"
+if compgen -G "$PATCH_DIR_EXT/*.patch" >/dev/null; then
+    git am "$PATCH_DIR_EXT"/*.patch
+    echo "    Extractor patches applied cleanly."
+fi
+
 echo "==> Building debug APK (signed with the committed debug.keystore)"
 # app/build.gradle signs the debug APK with KEY_PATH when the KEY_* env vars are
 # set (patch 0061), so local builds share the signature of the CI releases: a
@@ -65,7 +85,23 @@ export KEY_PATH="$WORKDIR/debug.keystore"
 export KEY_STORE_PASSWORD="android"
 export KEY_ALIAS="androiddebugkey"
 export KEY_PASSWORD="android"
-./gradlew assembleDebug --stacktrace -DskipFormatKtlint
+# Point the in-app update checker at the repository the build comes from. CI
+# passes github.repository; for a local build derive it from origin so a fork
+# APK never offers the upstream (or parent) project's releases.
+UPDATE_REPO="${BISUB_UPDATE_REPO:-}"
+if [ -z "$UPDATE_REPO" ]; then
+    REMOTE_URL="$(git -C "$WORKDIR" remote get-url origin 2>/dev/null || true)"
+    UPDATE_REPO="$(printf '%s\n' "$REMOTE_URL" \
+        | sed -nE 's#.*github\.com[:/]([^/]+/[^/]+?)(\.git)?$#\1#p' | head -n1)"
+fi
+cd "$SRC_DIR/PipePipeClient"
+if [ -n "$UPDATE_REPO" ]; then
+    echo "==> Update checker repository: $UPDATE_REPO"
+    ./gradlew assembleDebug --stacktrace -DskipFormatKtlint \
+        "-PbisubUpdateRepo=$UPDATE_REPO"
+else
+    ./gradlew assembleDebug --stacktrace -DskipFormatKtlint
+fi
 
 echo ""
 echo "==> Done. APK location:"

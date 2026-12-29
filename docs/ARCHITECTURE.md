@@ -2,6 +2,8 @@
 
 > 生成日期：2026-12-29｜分支：`docs/architecture-2026-12`
 > 代码依据：完整应用 61 个 client patch 的 v5.5.0 基线树、应用 4 个 extractor patch 的 `1a09d20e` 基线树，并核对 `README.md`、`docs/AUDIT-2026-11-04.md`、`.github/workflows/build.yml`、`build.sh`。文中的行号仅用于在 v5.5.0 基线树中定位；重放补丁后可能偏移。
+>
+> 2026-12-29 后续更新：补丁栈已修复并 rebase 到上游 client `889b111e`（v5.6.2）/ extractor `3f0e7424`（v5.7.1），并新增 client patch 0062（BiliBili 内嵌 SRT）与 0063（更新检查跟随构建仓库）。本文的架构结论与文件/类索引仍然适用，行号请以最新补丁树为准。
 
 ## 0. 一页速览
 
