@@ -1,7 +1,7 @@
 From d63fb02147362abdccb5c1f31081e45eb8349c7e Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 07:47:35 +0000
-Subject: [PATCH 73/73] 0075: Adapt BiliBili SponsorBlock gate and anti-bot
+Subject: [PATCH 73/74] 0075: Adapt BiliBili SponsorBlock gate and anti-bot
  recovery to 5.7.1
 
 ---

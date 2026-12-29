@@ -1,7 +1,7 @@
 From ccd1ab72ece284721adda34881a44f8038598c20 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 20:17:25 +0800
-Subject: [PATCH 18/73] 0018: pin bilingual track to top of subtitle menu and
+Subject: [PATCH 18/74] 0018: pin bilingual track to top of subtitle menu and
  auto-apply after translation
 
 - VideoPlaybackResolver: insert the cached bilingual source at the front

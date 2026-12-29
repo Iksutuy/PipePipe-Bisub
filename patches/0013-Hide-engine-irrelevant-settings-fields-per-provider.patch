@@ -1,7 +1,7 @@
 From 8064501039d542310829bda8386888b7a56bf102 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 18:52:53 +0800
-Subject: [PATCH 13/73] Hide engine-irrelevant settings fields per provider
+Subject: [PATCH 13/74] Hide engine-irrelevant settings fields per provider
 
 Google and Microsoft need nothing, DeepL needs only its API key and
 LibreTranslate its server address (plus an optional key), so the base

@@ -1,7 +1,7 @@
 From 2c3ac60400f80dec8bcd3e60ebc7458d61945776 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 17:15:09 +0800
-Subject: [PATCH 49/73] Add the unsynced filter and lazy rendering, speed up
+Subject: [PATCH 49/74] Add the unsynced filter and lazy rendering, speed up
  backups, drop the Debug suffix
 
 The word book's top bar gained an "Unsynced" checkbox: with it on,

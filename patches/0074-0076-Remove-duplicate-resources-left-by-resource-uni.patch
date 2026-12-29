@@ -1,0 +1,40 @@
+From 6ff74ce6f04bf7fea4e14c1ad2dc71eea1e6b80e Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 07:53:33 +0000
+Subject: [PATCH 74/74] 0076: Remove duplicate </resources> left by resource
+ union merge
+
+---
+ app/src/main/res/values-zh-rCN/strings.xml | 2 +-
+ app/src/main/res/values/strings.xml        | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 0446ac301..7d1d6d35b 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1320,7 +1320,7 @@
+ <string name="player_surface_failure">视频输出画面已不可用。</string>
+ <string name="player_renderer_failure">无法解码或渲染媒体。</string>
+ <string name="player_live_window_failure">无法跟上直播流。</string>
+-</resources>
++
+ 
+     <!-- Bilingual subtitles (bisub) -->
+     <string name="bisub_settings_title">双语字幕</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 894da0c1f..528fcbda4 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1331,7 +1331,7 @@ Only add repositories you trust.</string>
+ <string name="player_live_window_failure">Could not catch up to the live stream.</string>
+ <string name="settings_category_errors_title">Errors</string>
+ <string name="report_all_panel_errors">Allow reporting all errors from the error panel</string>
+-</resources>
++
+ 
+     <!-- Bilingual subtitles (bisub) -->
+     <string name="bisub_settings_title">Bilingual subtitles</string>
+-- 
+2.47.3
+

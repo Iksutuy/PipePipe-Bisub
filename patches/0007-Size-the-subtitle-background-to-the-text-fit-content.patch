@@ -1,7 +1,7 @@
 From fcd15ab9c97908885206b0a8afdae716f414edd6 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 12:35:45 +0800
-Subject: [PATCH 07/73] Size the subtitle background to the text (fit-content)
+Subject: [PATCH 07/74] Size the subtitle background to the text (fit-content)
  and slim the horizontal padding
 
 The background bar used to be a fixed-width container spanning nearly

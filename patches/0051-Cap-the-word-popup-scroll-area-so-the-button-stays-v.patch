@@ -1,7 +1,7 @@
 From 0fdceff437f04d0c248cb930f82edeca17bc1d09 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Sun, 25 Oct 2026 13:00:54 +0800
-Subject: [PATCH 51/73] Cap the word popup scroll area so the button stays
+Subject: [PATCH 51/74] Cap the word popup scroll area so the button stays
  visible
 
 A word with many long senses (e.g. "down") stretched the dictionary popup taller than the screen, pushing the word-book button out of reach. The senses and secondary TextViews now sit inside a ScrollView whose height is capped at 240dp after the content is filled: short lookups stay unchanged, long ones scroll in place, and the button is always visible at the bottom.

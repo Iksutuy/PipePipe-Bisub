@@ -1,7 +1,7 @@
 From fb37bd5e7d8ff1fc30ad49c3743219cc747fad29 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 02:21:21 +0000
-Subject: [PATCH 61/73] 0062: Support embedded SRT subtitles (BiliBili) in the
+Subject: [PATCH 61/74] 0062: Support embedded SRT subtitles (BiliBili) in the
  bisub translation pipeline
 
 ---

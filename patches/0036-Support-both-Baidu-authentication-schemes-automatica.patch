@@ -1,7 +1,7 @@
 From 14441a0264b57d2c3958ebaefa3adbfe279b6943 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 16:07:04 +0800
-Subject: [PATCH 36/73] Support both Baidu authentication schemes automatically
+Subject: [PATCH 36/74] Support both Baidu authentication schemes automatically
 
 The Baidu LLM translation API accepts two kinds of credentials: an
 API key (created on the console's 'API Key' page, sent as a Bearer

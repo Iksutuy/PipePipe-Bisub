@@ -1,7 +1,7 @@
 From 2933a046bd9b6d128e7a67dab0e2840f5dcd3a45 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 12:47:04 +0800
-Subject: [PATCH 32/73] Show backup sizes with a fitting unit
+Subject: [PATCH 32/74] Show backup sizes with a fitting unit
 
 The restore list formatted every file size as megabytes with one
 decimal, so small backups (a fresh install produces a zip of a few
