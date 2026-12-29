@@ -279,4 +279,7 @@
 - [x] 任务 4 完成：0058/0072 删除；0028/0065/0068/0069 移植；0075 补 B 站 SponsorBlock 首 P/直播门控与 `ErrorResolver` 反爬；最终 client 76 补丁（0058/0072 删除，0075–0078 为 5.7.1 适配/CI 修复）
 - [x] 任务 5 完成：独立 review PASS；修复 0076 重复 `</resources>`、0077 resolver 作用域、build.sh 旧 state 回退、文档/URL/注释
 - [x] 任务 6 完成：CI 切 GitHub 源 + release-tag→submodule pin 探测 + 固定 pin fallback；签名校验在密钥可用时执行；`build.sh` fallback/旧 state 检测；docs 更新
-- [ ] 任务 7 进行中：分支 validation run 52477601058 绿（编译/签名校验/bisub 单测/artifact）；待合并 main、发布 bypipe-4、APK 校验与 `.upstream-state` 更新
+- [~] 任务 7 进行中：分支 validation run 52477601058（0077）与 **52479228044（0078 + build.sh/docs）均绿**（编译、签名校验、bisub 单测、artifact 上传）；独立 code review PASS（MAJOR build.sh stale-state 已修）。
+  - 已下载 validation artifact 并静态校验：`ByPipe_5.7.1-ByPipe4-arm64-v8a-release.apk`，包名 `com.bypipe.app`、`versionName=5.7.1-ByPipe4`、`versionCode=10000404`、签名 SHA-256 `8b53f9a0…9e05`、MainActivity 无 configChanges、dex 含 `BisubDetailController`/`SubtitleTranslator`/`BisubManager`/`BisubCacheFragment`/`CloudBackupManager`。
+  - **按计划发布门禁停在合并/发布前，等待用户确认**：分支 `sync/upstream-5.7.1` 停在 `55e698b`；`main` 与 `bypipe-3` 未动；`.upstream-state` 仍为旧值（首次 publish 后由 CI 更新为 994c63dd/3f0e7424）。
+  - 未验证项：无真机/模拟器（环境限制），`bsb.prts.cc` 实际请求、发布创建、`record-state`、APK 安装/更新链需在发布/真机阶段验证。
