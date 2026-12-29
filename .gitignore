@@ -6,3 +6,6 @@ dist/
 
 # Local audit scratch tree (upstream + patches), never commit
 .audit/
+
+# Release signing material, never commit
+/.signing/

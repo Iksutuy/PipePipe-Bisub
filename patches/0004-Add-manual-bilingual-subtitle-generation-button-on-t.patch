@@ -1,7 +1,7 @@
-From 6406590a8e72924c37c97857bab27c71f9baf2a3 Mon Sep 17 00:00:00 2001
+From 16dd2cdd7b12335dcdeb35ab97012e5df9ca5afd Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 09:37:50 +0800
-Subject: [PATCH 04/51] Add manual bilingual subtitle generation button on the
+Subject: [PATCH 04/61] Add manual bilingual subtitle generation button on the
  detail page
 
 First detail-controls row 'Bilingual' button driving
@@ -9,195 +9,178 @@ BisubManager.startTranslation with four visual states (idle, starting,
 progress percent, done/failed) plus a completion toast. Wired in both
 the default and the layout-large-land detail layout variants.
 ---
- .../fragments/detail/VideoDetailFragment.java | 78 +++++++++++++++++++
- .../fragment_video_detail.xml                 | 19 +++++
- .../main/res/layout/fragment_video_detail.xml | 19 +++++
- 3 files changed, 116 insertions(+)
+ .../newpipe/fragments/detail/DetailActions.kt | 82 +++++++++++++++++++
+ .../fragments/detail/VideoDetailFragment.kt   |  3 +
+ .../main/res/layout/video_detail_content.xml  | 19 +++++
+ 3 files changed, 104 insertions(+)
 
-diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-index 0bdaeb8c8..c944f50cc 100644
---- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-+++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-@@ -55,6 +55,7 @@ import com.squareup.picasso.Callback;
- import io.reactivex.rxjava3.core.Single;
- import org.schabi.newpipe.App;
- import org.schabi.newpipe.R;
-+import org.schabi.newpipe.bisub.BisubManager;
- import org.schabi.newpipe.database.stream.model.StreamEntity;
- import org.schabi.newpipe.databinding.FragmentVideoDetailBinding;
- import org.schabi.newpipe.download.DownloadDialog;
-@@ -231,6 +232,64 @@ public final class VideoDetailFragment
-     @Nullable
-     private String tabsBuiltForUrl = null;
-     private Disposable currentWorker;
-+
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
+index 9b1d7aa..c74d1fa 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
+@@ -3,6 +3,7 @@ package org.schabi.newpipe.fragments.detail
+ import android.content.Intent
+ import android.util.Log
+ import android.view.View
++import android.widget.Toast
+ import androidx.appcompat.app.AppCompatActivity
+ import androidx.core.content.ContextCompat
+ import androidx.fragment.app.Fragment
+@@ -10,6 +11,7 @@ import androidx.preference.PreferenceManager
+ import io.reactivex.rxjava3.disposables.CompositeDisposable
+ import org.schabi.newpipe.MainActivity
+ import org.schabi.newpipe.R
++import org.schabi.newpipe.bisub.BisubManager
+ import org.schabi.newpipe.database.stream.model.StreamEntity
+ import org.schabi.newpipe.databinding.FragmentVideoDetailBinding
+ import org.schabi.newpipe.download.DownloadDialog
+@@ -51,8 +53,68 @@ class DetailActions(
+ 
+     private val content get() = binding.detailContentRootLayout
+     private val activity get() = fragment.requireActivity()
++    private val appContext = fragment.requireContext().applicationContext
+     private val disposables = CompositeDisposable()
+ 
 +    // BISUB-BEGIN: drives the "Bilingual" detail control. Callbacks arrive on
 +    // the main thread and may fire after the view hierarchy is gone, hence
-+    // the binding guards.
-+    private final BisubManager.ButtonListener bisubButtonListener =
-+            new BisubManager.ButtonListener() {
-+                @Override
-+                public void onUnavailable() {
-+                    if (binding != null) {
-+                        binding.detailControlsBisub.setVisibility(View.GONE);
-+                    }
-+                }
-+
-+                @Override
-+                public void onIdle() {
-+                    if (binding != null) {
-+                        binding.detailControlsBisub.setVisibility(View.VISIBLE);
-+                        binding.detailControlsBisub.setEnabled(true);
-+                        binding.detailControlsBisub.setText(R.string.bisub_button_idle);
-+                    }
-+                }
-+
-+                @Override
-+                public void onStarting() {
-+                    if (binding != null) {
-+                        binding.detailControlsBisub.setVisibility(View.VISIBLE);
-+                        binding.detailControlsBisub.setEnabled(false);
-+                        binding.detailControlsBisub.setText(R.string.bisub_button_starting);
-+                    }
-+                }
-+
-+                @Override
-+                public void onProgress(final int translated, final int total) {
-+                    if (binding != null) {
-+                        binding.detailControlsBisub.setVisibility(View.VISIBLE);
-+                        binding.detailControlsBisub.setEnabled(false);
-+                        binding.detailControlsBisub.setText(getString(
-+                                R.string.bisub_button_progress,
-+                                total > 0 ? translated * 100 / total : 0));
-+                    }
-+                }
-+
-+                @Override
-+                public void onFinished(final boolean success) {
-+                    if (binding == null) {
-+                        return;
-+                    }
-+                    binding.detailControlsBisub.setVisibility(View.VISIBLE);
-+                    binding.detailControlsBisub.setEnabled(true);
-+                    binding.detailControlsBisub.setText(success
-+                            ? R.string.bisub_button_done : R.string.bisub_button_failed);
-+                    if (!success) {
-+                        Toast.makeText(getContext(), R.string.bisub_toast_failed,
-+                                Toast.LENGTH_SHORT).show();
-+                    }
-+                }
-+            };
-+    // BISUB-END
-     @NonNull
-     private final CompositeDisposable disposables = new CompositeDisposable();
-     @Nullable
-@@ -455,6 +514,10 @@ public final class VideoDetailFragment
-         activity.unregisterReceiver(broadcastReceiver);
-         activity.getContentResolver().unregisterContentObserver(settingsContentObserver);
- 
-+        // BISUB-BEGIN: stop receiving translation callbacks with this fragment
-+        BisubManager.getInstance(activity).detachButton(bisubButtonListener);
-+        // BISUB-END
-+
-         if (positionSubscriber != null) {
-             positionSubscriber.dispose();
-         }
-@@ -557,6 +620,13 @@ public final class VideoDetailFragment
-                     PermissionHelper.DOWNLOAD_DIALOG_REQUEST_CODE)) {
-                 this.openDownloadDialog();
-             }
-+        } else if (id == R.id.detail_controls_bisub) {
-+            // BISUB-BEGIN: start (or join) the background translation
-+            if (currentInfo != null) {
-+                BisubManager.getInstance(requireContext())
-+                        .startTranslation(currentInfo, bisubButtonListener);
++    // the alive guard.
++    private var bisubButtonViewAlive = true
++    private val bisubButtonListener = object : BisubManager.ButtonListener {
++        override fun onUnavailable() {
++            if (!bisubButtonViewAlive) {
++                return
 +            }
-+            // BISUB-END
-         } else if (id == R.id.detail_controls_share) {
-             if (currentInfo != null) {
-                 ShareUtils.shareText(requireContext(), currentInfo.getName(),
-@@ -805,6 +875,9 @@ public final class VideoDetailFragment
-         binding.detailControlsPlaylistAppend.setOnLongClickListener(this);
-         binding.detailControlsDownload.setOnClickListener(this);
-         binding.detailControlsDownload.setOnLongClickListener(this);
++            content.detailControlsBisub.visibility = View.GONE
++        }
++
++        override fun onIdle() {
++            if (!bisubButtonViewAlive) {
++                return
++            }
++            content.detailControlsBisub.visibility = View.VISIBLE
++            content.detailControlsBisub.isEnabled = true
++            content.detailControlsBisub.setText(R.string.bisub_button_idle)
++        }
++
++        override fun onStarting() {
++            if (!bisubButtonViewAlive) {
++                return
++            }
++            content.detailControlsBisub.visibility = View.VISIBLE
++            content.detailControlsBisub.isEnabled = false
++            content.detailControlsBisub.setText(R.string.bisub_button_starting)
++        }
++
++        override fun onProgress(translated: Int, total: Int) {
++            if (!bisubButtonViewAlive) {
++                return
++            }
++            content.detailControlsBisub.visibility = View.VISIBLE
++            content.detailControlsBisub.isEnabled = false
++            content.detailControlsBisub.text = appContext.getString(
++                R.string.bisub_button_progress,
++                if (total > 0) translated * 100 / total else 0,
++            )
++        }
++
++        override fun onFinished(success: Boolean) {
++            if (!bisubButtonViewAlive) {
++                return
++            }
++            content.detailControlsBisub.visibility = View.VISIBLE
++            content.detailControlsBisub.isEnabled = true
++            content.detailControlsBisub.setText(
++                if (success) R.string.bisub_button_done else R.string.bisub_button_failed,
++            )
++            if (!success) {
++                Toast.makeText(appContext, R.string.bisub_toast_failed,
++                    Toast.LENGTH_SHORT).show()
++            }
++        }
++    }
++    // BISUB-END
++
+     fun setup() {
+         val context = fragment.requireContext()
+         content.detailControlsCastPipepipe.visibility =
+@@ -126,6 +188,13 @@ class DetailActions(
+         content.detailControlsCastPipepipe.setOnClickListener {
+             host.currentInfo?.let { castToPipePipe(it) }
+         }
 +        // BISUB-BEGIN: manually trigger the bilingual subtitle translation
-+        binding.detailControlsBisub.setOnClickListener(this);
++        content.detailControlsBisub.setOnClickListener {
++            host.currentInfo?.let {
++                BisubManager.getInstance(context).startTranslation(it, bisubButtonListener)
++            }
++        }
 +        // BISUB-END
-         binding.detailControlsShare.setOnClickListener(this);
-         binding.detailControlsOpenInBrowser.setOnClickListener(this);
-         binding.detailControlsStartSleepTimer.setOnClickListener(this);
-@@ -1942,6 +2015,11 @@ public final class VideoDetailFragment
-         currentInfo = info;
-         setInitialData(info.getServiceId(), info.getOriginalUrl(), info.getName(), playQueue);
+         if (MainActivity.DEBUG) {
+             content.detailControlsCrashThePlayer.setOnClickListener {
+                 VideoDetailPlayerCrasher.onCrashThePlayer(context, host.player,
+@@ -156,9 +225,22 @@ class DetailActions(
+     }
  
+     fun release() {
++        // BISUB-BEGIN: stop receiving translation callbacks with this view
++        bisubButtonViewAlive = false
++        BisubManager.getInstance(appContext).detachButton(bisubButtonListener)
++        // BISUB-END
+         disposables.clear()
+     }
+ 
++    // BISUB-BEGIN: reflect the bilingual subtitle state in the button
++    fun attachBisubButton(info: StreamInfo) {
++        if (!bisubButtonViewAlive) {
++            return
++        }
++        BisubManager.getInstance(appContext).attachButton(info, bisubButtonListener)
++    }
++    // BISUB-END
++
+     /** Long clicks only do something once the stream is loaded. */
+     private fun longClick(action: (StreamInfo) -> Unit) = View.OnLongClickListener {
+         val info = host.currentInfo
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.kt
+index ba61084..152d80a 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.kt
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.kt
+@@ -439,6 +439,9 @@ class VideoDetailFragment : BaseStateFragment<StreamInfo>(), BackPressable,
+             tabs?.showInfo(info)
+         }
+         header?.showInfo(info, vm.playQueue)
 +        // BISUB-BEGIN: reflect the bilingual subtitle state in the button
-+        BisubManager.getInstance(requireContext())
-+                .attachButton(currentInfo, bisubButtonListener);
++        actions?.attachBisubButton(info)
 +        // BISUB-END
+         if (player?.isStopped != false) {
+             sheet?.updateOverlayData(info.name, info.uploaderName, info.thumbnailUrl)
+         }
+diff --git a/app/src/main/res/layout/video_detail_content.xml b/app/src/main/res/layout/video_detail_content.xml
+index 58618c3..a09a735 100644
+--- a/app/src/main/res/layout/video_detail_content.xml
++++ b/app/src/main/res/layout/video_detail_content.xml
+@@ -346,6 +346,25 @@
+                 android:textSize="@dimen/detail_control_text_size"
+                 app:drawableTopCompat="@drawable/ic_file_download" />
+ 
++            <org.schabi.newpipe.views.NewPipeTextView
++                android:id="@+id/detail_controls_bisub"
++                android:layout_width="@dimen/detail_control_width"
++                android:layout_height="@dimen/detail_control_height"
++                android:layout_gravity="center_vertical"
++                android:layout_weight="1"
++                android:background="?attr/selectableItemBackgroundBorderless"
++                android:foreground="?attr/focused_selector"
++                android:clickable="true"
++                android:contentDescription="@string/bisub_button_desc"
++                android:focusable="true"
++                android:gravity="center"
++                android:paddingVertical="@dimen/detail_control_padding"
++                android:text="@string/bisub_button_idle"
++                android:textSize="@dimen/detail_control_text_size"
++                android:visibility="gone"
++                app:drawableTopCompat="@drawable/ic_subtitles"
++                tools:visibility="visible" />
 +
-         updateTabs(info);
+         </LinearLayout>
  
-         animate(binding.detailThumbnailPlayButton, true, 200);
-diff --git a/app/src/main/res/layout-large-land/fragment_video_detail.xml b/app/src/main/res/layout-large-land/fragment_video_detail.xml
-index e4a962655..0ba95cc28 100644
---- a/app/src/main/res/layout-large-land/fragment_video_detail.xml
-+++ b/app/src/main/res/layout-large-land/fragment_video_detail.xml
-@@ -511,6 +511,25 @@
-                                 android:textSize="@dimen/detail_control_text_size"
-                                 app:drawableTopCompat="@drawable/ic_file_download" />
- 
-+                            <org.schabi.newpipe.views.NewPipeTextView
-+                                android:id="@+id/detail_controls_bisub"
-+                                android:layout_width="@dimen/detail_control_width"
-+                                android:layout_height="@dimen/detail_control_height"
-+                                android:layout_gravity="center_vertical"
-+                                android:layout_weight="1"
-+                                android:background="?attr/selectableItemBackgroundBorderless"
-+                                android:foreground="?attr/focused_selector"
-+                                android:clickable="true"
-+                                android:contentDescription="@string/bisub_button_desc"
-+                                android:focusable="true"
-+                                android:gravity="center"
-+                                android:paddingVertical="@dimen/detail_control_padding"
-+                                android:text="@string/bisub_button_idle"
-+                                android:textSize="@dimen/detail_control_text_size"
-+                                android:visibility="gone"
-+                                app:drawableTopCompat="@drawable/ic_subtitles"
-+                                tools:visibility="visible" />
-+
-                         </LinearLayout>
- 
-                         <!-- SECONDARY CONTROLS -->
-diff --git a/app/src/main/res/layout/fragment_video_detail.xml b/app/src/main/res/layout/fragment_video_detail.xml
-index e71b0a91e..bea0d0fb9 100644
---- a/app/src/main/res/layout/fragment_video_detail.xml
-+++ b/app/src/main/res/layout/fragment_video_detail.xml
-@@ -497,6 +497,25 @@
-                             android:textSize="@dimen/detail_control_text_size"
-                             app:drawableTopCompat="@drawable/ic_file_download" />
- 
-+                        <org.schabi.newpipe.views.NewPipeTextView
-+                            android:id="@+id/detail_controls_bisub"
-+                            android:layout_width="@dimen/detail_control_width"
-+                            android:layout_height="@dimen/detail_control_height"
-+                            android:layout_gravity="center_vertical"
-+                            android:layout_weight="1"
-+                            android:background="?attr/selectableItemBackgroundBorderless"
-+                            android:foreground="?attr/focused_selector"
-+                            android:clickable="true"
-+                            android:contentDescription="@string/bisub_button_desc"
-+                            android:focusable="true"
-+                            android:gravity="center"
-+                            android:paddingVertical="@dimen/detail_control_padding"
-+                            android:text="@string/bisub_button_idle"
-+                            android:textSize="@dimen/detail_control_text_size"
-+                            android:visibility="gone"
-+                            app:drawableTopCompat="@drawable/ic_subtitles"
-+                            tools:visibility="visible" />
-+
-                     </LinearLayout>
- 
-                     <!-- SECONDARY CONTROLS -->
--- 
-2.54.0.windows.1
-
+         <!-- SECONDARY CONTROLS -->

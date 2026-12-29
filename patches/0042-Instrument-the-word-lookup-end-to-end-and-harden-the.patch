@@ -1,7 +1,7 @@
-From b56465f3c6c948d0a7bb0dcc9765e3cf907033d5 Mon Sep 17 00:00:00 2001
+From 6af7595678f7c3848f48fb7020cb854fbe1207bd Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 16:30:25 +0800
-Subject: [PATCH 42/51] Instrument the word lookup end to end and harden the
+Subject: [PATCH 42/61] Instrument the word lookup end to end and harden the
  popup rows
 
 The dictionary senses still did not show on the device even though
@@ -36,7 +36,7 @@ cross-window blur; older devices keep the plain translucency.
  4 files changed, 90 insertions(+), 23 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MicrosoftDictionary.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MicrosoftDictionary.java
-index 634ee9d15..50d51ff05 100644
+index 634ee9d..50d51ff 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MicrosoftDictionary.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MicrosoftDictionary.java
 @@ -74,14 +74,22 @@ public final class MicrosoftDictionary {
@@ -77,7 +77,7 @@ index 634ee9d15..50d51ff05 100644
          return entry;
      }
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
-index 3634268ac..8f26239c2 100644
+index 3634268..8f26239 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 @@ -5,6 +5,7 @@ import android.graphics.Color;
@@ -273,7 +273,7 @@ index 3634268ac..8f26239c2 100644
          final int pad = (int) (secondary ? 2 * density : 4 * density);
          textView.setPadding(0, pad, 0, pad);
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
-index e509f421b..5c589e9c3 100644
+index e509f42..5c589e9 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
 @@ -8,6 +8,7 @@ import androidx.annotation.NonNull;
@@ -293,7 +293,7 @@ index e509f421b..5c589e9c3 100644
          }
          final WordEntry entry;
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
-index 1c6a5e5fa..9e1024631 100644
+index 1c6a5e5..9e10246 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
 @@ -68,6 +68,7 @@ public final class YoudaoDictionary {
@@ -346,6 +346,3 @@ index 1c6a5e5fa..9e1024631 100644
              return new WordEntry(word, null, null, false);
          }
      }
--- 
-2.54.0.windows.1
-

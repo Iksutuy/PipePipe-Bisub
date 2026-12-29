@@ -1,7 +1,7 @@
-From 928aff74380f07084f60d7fedbfdc5d3eaad201a Mon Sep 17 00:00:00 2001
+From b82888b88ecd68aa4e60b92a571499e6fbdfcc4e Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 20:17:25 +0800
-Subject: [PATCH 18/51] 0018: pin bilingual track to top of subtitle menu and
+Subject: [PATCH 18/61] 0018: pin bilingual track to top of subtitle menu and
  auto-apply after translation
 
 - VideoPlaybackResolver: insert the cached bilingual source at the front
@@ -16,37 +16,37 @@ Subject: [PATCH 18/51] 0018: pin bilingual track to top of subtitle menu and
   showing this very video, call the new refresh method so the bilingual
   track appears and is applied without leaving and re-entering
 ---
- .../fragments/detail/VideoDetailFragment.java | 12 +++++++
+ .../newpipe/fragments/detail/DetailActions.kt | 12 +++++++
  .../org/schabi/newpipe/player/Player.java     | 34 +++++++++++++++++++
  .../resolver/VideoPlaybackResolver.java       | 16 ++++++---
  3 files changed, 57 insertions(+), 5 deletions(-)
 
-diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-index cf4ff94d5..b29f28b72 100644
---- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-+++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-@@ -287,7 +287,19 @@ public final class VideoDetailFragment
-                     if (!success) {
-                         Toast.makeText(getContext(), R.string.bisub_toast_failed,
-                                 Toast.LENGTH_SHORT).show();
-+                        return;
-+                    }
-+                    // BISUB-BEGIN: the translation finished while the player is
-+                    // showing this very video, so rebuild the sources in place
-+                    // and apply the bilingual track right away instead of
-+                    // asking the user to leave and re-enter the video.
-+                    if (player != null && currentInfo != null
-+                            && player.getCurrentStreamInfo()
-+                                    .map(info -> currentInfo.getUrl().equals(info.getUrl()))
-+                                    .orElse(false)) {
-+                        player.refreshSourcesAndSelectBilingualTrack();
-                     }
-+                    // BISUB-END
-                 }
-             };
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
+index 6eb7297..91657ac 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
+@@ -112,7 +112,19 @@ class DetailActions(
+             if (!success) {
+                 Toast.makeText(appContext, R.string.bisub_toast_failed,
+                     Toast.LENGTH_SHORT).show()
++                return
++            }
++            // BISUB-BEGIN: the translation finished while the player is
++            // showing this very video, so rebuild the sources in place
++            // and apply the bilingual track right away instead of
++            // asking the user to leave and re-enter the video.
++            val currentInfo = host.currentInfo
++            val player = host.player
++            if (player != null && currentInfo != null &&
++                player.currentStreamInfo.map { currentInfo.url == it.url }.orElse(false)) {
++                player.refreshSourcesAndSelectBilingualTrack()
+             }
++            // BISUB-END
+         }
+     }
      // BISUB-END
 diff --git a/app/src/main/java/org/schabi/newpipe/player/Player.java b/app/src/main/java/org/schabi/newpipe/player/Player.java
-index 0530b7e45..31fc41374 100644
+index 1765200..ae36b78 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/Player.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/Player.java
 @@ -45,6 +45,7 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -98,10 +98,10 @@ index 0530b7e45..31fc41374 100644
       * Whether the source of a live stream was released because it is not actually playing.
       *
 diff --git a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-index 81cc7ccd6..d02af903a 100644
+index a56fbb1..4e164e4 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-@@ -205,6 +205,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
+@@ -219,6 +219,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
          // Create subtitle sources
          final List<SubtitlesStream> subtitlesStreams = info.getSubtitles();
          if (subtitlesStreams != null) {
@@ -113,7 +113,7 @@ index 81cc7ccd6..d02af903a 100644
              // Torrent and non URL subtitles are not supported by ExoPlayer
              final List<SubtitlesStream> nonTorrentAndUrlStreams = removeTorrentStreams(
                      subtitlesStreams);
-@@ -240,10 +245,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
+@@ -254,10 +259,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
                      mediaSources.add(textSource);
                  }
              }
@@ -129,15 +129,12 @@ index 81cc7ccd6..d02af903a 100644
              final Uri bilingualUri = BisubManager.getInstance(context)
                      .getCompletedBilingualSubtitle(info);
              if (bilingualUri != null) {
-@@ -255,7 +261,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
-                                 .build();
-                 final MediaSource bilingualSource = dataSource.getSingleSampleMediaSourceFactory()
-                         .createMediaSource(bilingualMediaItem, TIME_UNSET);
+@@ -270,7 +276,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
+                 final MediaSource bilingualSource =
+                         dataSource.singleSampleFactory(Collections.emptyMap(), true)
+                                 .createMediaSource(bilingualMediaItem, TIME_UNSET);
 -                mediaSources.add(bilingualSource);
 +                mediaSources.add(firstSubtitleIndex, bilingualSource);
              }
              // BISUB-END
          }
--- 
-2.54.0.windows.1
-

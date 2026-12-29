@@ -1,0 +1,224 @@
+From bff7631a15d3e8329dbff263aa37e596dc742075 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 02:21:21 +0000
+Subject: [PATCH 62/63] 0062: Support embedded SRT subtitles (BiliBili) in the
+ bisub translation pipeline
+
+---
+ .../schabi/newpipe/bisub/BisubManager.java    | 22 +++--
+ .../org/schabi/newpipe/bisub/VttParser.java   | 29 +++---
+ .../schabi/newpipe/bisub/VttParserTest.java   | 88 +++++++++++++++++++
+ 3 files changed, 119 insertions(+), 20 deletions(-)
+ create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
+index 4d4d5c5..38c57ba 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
+@@ -326,23 +326,27 @@ public final class BisubManager {
+                     + "), skipping video " + info.getId());
+             return null;
+         }
+-        // Only URL streams that are not delivered as torrents can be
+-        // downloaded by the translator; embedded subtitle payloads are
+-        // left to the regular player pipeline.
++        // URL subtitles are downloaded by the translator. Embedded payloads
++        // (BiliBili delivers SRT in the stream info) are translated directly
++        // from their content, so accept both. Torrent-backed streams are not
++        // usable here.
+         final List<SubtitlesStream> candidates = new ArrayList<>();
+         final List<SubtitlesStream> allSubtitles = info.getSubtitles();
+         if (allSubtitles != null) {
+             for (final SubtitlesStream stream : allSubtitles) {
+-                if (stream.isUrl()
++                final boolean hasEmbeddedContent = !stream.isUrl()
++                        && stream.getContent() != null
++                        && !stream.getContent().isEmpty();
++                if ((stream.isUrl() || hasEmbeddedContent)
+                         && stream.getDeliveryMethod() != DeliveryMethod.TORRENT) {
+                     candidates.add(stream);
+                 }
+             }
+         }
+         if (candidates.isEmpty()) {
+-            Log.i(TAG, "This video has no usable URL subtitle tracks, skipping");
++            Log.i(TAG, "This video has no usable subtitle tracks, skipping");
+             BisubLog.i("Cache target: video " + info.getId() + " has no usable"
+-                    + " URL subtitle tracks (" + (allSubtitles == null ? 0
++                    + " subtitle tracks (" + (allSubtitles == null ? 0
+                     : allSubtitles.size()) + " in total), skipping");
+             return null;
+         }
+@@ -944,7 +948,11 @@ public final class BisubManager {
+      */
+     private void generateAndCache(@NonNull final CacheTarget target) throws IOException {
+         final long deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS;
+-        final String original = downloadSubtitle(appContext, target.source.getContent());
++        // Embedded tracks (BiliBili SRT) already carry their content; only URL
++        // tracks need the HTTP download (and its ReCaptcha handling).
++        final String original = target.source.isUrl()
++                ? downloadSubtitle(appContext, target.source.getContent())
++                : target.source.getContent();
+         List<VttParser.Cue> cues = VttParser.parse(original);
+         if (cues.isEmpty()) {
+             Log.i(TAG, "Subtitle track could not be parsed into any cues (format="
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java b/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java
+index a079ca4..4881d87 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java
+@@ -17,12 +17,12 @@ import java.util.Map;
+ /**
+  * Minimal subtitle parser and composer.
+  *
+- * <p>Both WebVTT and YouTube-flavored TTML are supported because NewPipe's
+- * YouTube extractor hands out TTML tracks by default while other services
+- * (e.g. PeerTube) provide WebVTT. The format is detected from the content
+- * itself. It is good enough for YouTube subtitles (manual and
+- * auto-generated): it parses cue timings and text lines, strips inline tags
+- * and restores the most common HTML entities.</p>
++ * <p>WebVTT, YouTube-flavored TTML and SubRip (SRT) are supported because
++ * NewPipe's YouTube extractor hands out TTML tracks by default, other services
++ * provide WebVTT, and BiliBili embeds SRT directly in the video info. The
++ * format is detected from the content itself. It is good enough for these
++ * tracks (manual and auto-generated): it parses cue timings and text lines,
++ * strips inline tags and restores the most common HTML entities.</p>
+  */
+ public final class VttParser {
+ 
+@@ -62,7 +62,7 @@ public final class VttParser {
+     }
+ 
+     /**
+-     * Parses a subtitle document into a list of cues. Both WebVTT and
++     * Parses a subtitle document into a list of cues. WebVTT, SRT and
+      * YouTube-flavored TTML are supported; the format is detected from the
+      * content. Malformed blocks are skipped.
+      *
+@@ -79,9 +79,11 @@ public final class VttParser {
+     }
+ 
+     /**
+-     * Parses a WebVTT document into a list of cues.
++     * Parses a WebVTT or SubRip (SRT) document into a list of cues. Both use
++     * the same cue-block shape; only the optional file header differs, and SRT
++     * starts directly with a sequence number or timing line.
+      *
+-     * @param vtt the raw WebVTT content
++     * @param vtt the raw WebVTT or SRT content
+      * @return the parsed cues, possibly empty
+      */
+     @NonNull
+@@ -90,11 +92,12 @@ public final class VttParser {
+         final String[] lines = vtt.replace("\r\n", "\n").replace('\r', '\n').split("\n");
+ 
+         int i = 0;
+-        // Skip the file header block (WEBVTT ... up to the first empty line)
+-        while (i < lines.length && !lines[i].startsWith(WEBVTT_HEADER)) {
+-            i++;
++        // WebVTT starts with a mandatory "WEBVTT" header line. SRT has no
++        // header and starts directly with its first cue (an optional sequence
++        // number followed by the timing line); leave i at 0 in that case.
++        if (lines.length > 0 && lines[0].startsWith(WEBVTT_HEADER)) {
++            i = 1;
+         }
+-        i++;
+ 
+         while (i < lines.length) {
+             // Skip blank lines and metadata blocks (NOTE, STYLE, REGION)
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java b/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
+new file mode 100644
+index 0000000..83c5ea5
+--- /dev/null
++++ b/app/src/test/java/org/schabi/newpipe/bisub/VttParserTest.java
+@@ -0,0 +1,88 @@
++package org.schabi.newpipe.bisub;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++
++import java.util.List;
++
++/**
++ * Regression tests for the subtitle parsers used by the bilingual pipeline.
++ *
++ * <p>BiliBili hands its subtitles to the app as embedded SubRip (SRT) text
++ * rather than a URL, so the parser must recognise SRT in addition to WebVTT
++ * and TTML. These tests run on the JVM (no Android framework needed for the
++ * VTT/SRT paths).</p>
++ */
++public final class VttParserTest {
++
++    @Test
++    public void parsesEmbeddedSrtWithCrlfBomAndMarkup() {
++        final String srt = "\uFEFF1\r\n"
++                + "00:00:01,000 --> 00:00:03,500\r\n"
++                + "<font color=\"#ffffff\">Hello &amp; welcome</font>\r\n\r\n"
++                + "2\r\n"
++                + "00:00:04,000 --> 00:00:05,000\r\n"
++                + "Second line\r\n"
++                + "continues here\r\n\r\n";
++
++        final List<VttParser.Cue> cues = VttParser.parse(srt);
++
++        assertEquals(2, cues.size());
++        assertEquals(1000L, cues.get(0).startMs);
++        assertEquals(3500L, cues.get(0).endMs);
++        assertEquals("Hello & welcome", cues.get(0).joinedText());
++        assertEquals(4000L, cues.get(1).startMs);
++        assertEquals(5000L, cues.get(1).endMs);
++        assertEquals("Second line continues here", cues.get(1).joinedText());
++    }
++
++    @Test
++    public void parsesSrtWithoutSequenceNumbers() {
++        final String srt = "00:00:10,000 --> 00:00:12,000\nNo index line\n";
++
++        final List<VttParser.Cue> cues = VttParser.parse(srt);
++
++        assertEquals(1, cues.size());
++        assertEquals("No index line", cues.get(0).joinedText());
++    }
++
++    @Test
++    public void parsesWebVttUnchanged() {
++        final String vtt = "WEBVTT\n\n"
++                + "00:00:01.000 --> 00:00:02.000\n"
++                + "Hello\n\n"
++                + "00:00:03.000 --> 00:00:04.000\n"
++                + "World\n";
++
++        final List<VttParser.Cue> cues = VttParser.parse(vtt);
++
++        assertEquals(2, cues.size());
++        assertEquals("Hello", cues.get(0).joinedText());
++        assertEquals("World", cues.get(1).joinedText());
++    }
++
++    @Test
++    public void skipsMalformedSrtBlocksAndDoesNotLoopForever() {
++        final String srt = "1\n"
++                + "00:00:01,000 --> 00:00:00,500\n"
++                + "Backwards timing\n\n"
++                + "2\n"
++                + "not a timing line\n"
++                + "orphan text\n\n"
++                + "3\n"
++                + "00:00:06,000 --> 00:00:07,000\n"
++                + "Good cue\n";
++
++        final List<VttParser.Cue> cues = VttParser.parse(srt);
++
++        assertEquals(1, cues.size());
++        assertEquals("Good cue", cues.get(0).joinedText());
++    }
++
++    @Test
++    public void parsesEmptyContentAsNoCues() {
++        assertTrue(VttParser.parse("").isEmpty());
++    }
++}
+-- 
+2.47.3
+

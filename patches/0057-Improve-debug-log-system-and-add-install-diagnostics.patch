@@ -1,7 +1,8 @@
-From 62d5a487715a19ad186f717c1751a4b15485f4dd Mon Sep 17 00:00:00 2001
+From d5f8de0f1bb887261d1dd679d02f2177b99e31c4 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 27 Oct 2026 12:59:29 +0800
-Subject: [PATCH] 0057: Improve debug log system and add install diagnostics
+Subject: [PATCH 57/61] 0057: Improve debug log system and add install
+ diagnostics
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -26,7 +27,7 @@ Content-Transfer-Encoding: 8bit
  5 files changed, 123 insertions(+), 3 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
-index ea721add6..7ee9d5211 100644
+index ea721ad..7ee9d52 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 @@ -17,6 +17,7 @@ import org.json.JSONArray;
@@ -93,7 +94,7 @@ index ea721add6..7ee9d5211 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
-index 50ba6b56e..c90827a7c 100644
+index 50ba6b5..c90827a 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/backup/CloudBackupManager.java
 @@ -19,6 +19,8 @@ import java.io.File;
@@ -149,7 +150,7 @@ index 50ba6b56e..c90827a7c 100644
       * @return the remote backups, newest first
       * @throws IOException when the connection or the listing fails
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 1ca4afdd3..1f8a6b9ca 100644
+index 1ca4afd..1f8a6b9 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -7,6 +7,8 @@ import android.content.DialogInterface;
@@ -246,10 +247,10 @@ index 1ca4afdd3..1f8a6b9ca 100644
       * Builds the short detail label of a profile: the model name for chat
       * model providers, the engine display name for translation engines
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index ab366d152..930355bd3 100644
+index 81214a7..0209d95 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1398,6 +1398,10 @@
+@@ -1495,6 +1495,10 @@
      <string name="bisub_debug_log_clear">清空</string>
      <string name="bisub_debug_log_copied">调试日志已复制到剪贴板</string>
      <string name="bisub_debug_log_cleared">调试日志已清空</string>
@@ -261,10 +262,10 @@ index ab366d152..930355bd3 100644
      <string name="bisub_cloud_backup_title">云备份</string>
      <string name="bisub_cloud_backup_summary">备份到你自己的 WebDAV 或 S3 存储</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 2813aaf52..70a348317 100644
+index dccbf54..3379d22 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1402,6 +1402,10 @@
+@@ -1508,6 +1508,10 @@ Only add repositories you trust.</string>
      <string name="bisub_debug_log_clear">Clear</string>
      <string name="bisub_debug_log_copied">Debug log copied to the clipboard</string>
      <string name="bisub_debug_log_cleared">Debug log cleared</string>
@@ -275,6 +276,3 @@ index 2813aaf52..70a348317 100644
  
      <string name="bisub_cloud_backup_title">Cloud backup</string>
      <string name="bisub_cloud_backup_summary">Back up to your own WebDAV or S3 storage</string>
--- 
-2.54.0.windows.1
-

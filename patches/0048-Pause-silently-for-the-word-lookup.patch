@@ -1,7 +1,7 @@
-From 5b583d3ade3be25ca695310d769e59a372753bdd Mon Sep 17 00:00:00 2001
+From 4462fec992abb4e10ff481b654e438ffce6eb23f Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 16:06:43 +0800
-Subject: [PATCH 48/51] Pause silently for the word lookup
+Subject: [PATCH 48/61] Pause silently for the word lookup
 
 Tapping a word paused the video through the regular pause() path,
 and the playback state controller reacts to every PAUSED transition
@@ -29,7 +29,7 @@ paused player drops keepScreenOn.
  4 files changed, 64 insertions(+), 5 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
-index f82ec84d0..adcc3e15e 100644
+index f82ec84..adcc3e1 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 @@ -132,6 +132,11 @@ public final class WordDialogHelper {
@@ -45,7 +45,7 @@ index f82ec84d0..adcc3e15e 100644
              stopSpeech();
              if (onDismiss != null) {
 diff --git a/app/src/main/java/org/schabi/newpipe/player/Player.java b/app/src/main/java/org/schabi/newpipe/player/Player.java
-index 99e425174..bdd1a99b6 100644
+index f39a2ac..ce49397 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/Player.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/Player.java
 @@ -1148,6 +1148,50 @@ public final class Player {
@@ -100,10 +100,10 @@ index 99e425174..bdd1a99b6 100644
          transportController.playPause();
      }
 diff --git a/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt b/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
-index 8468bdbd6..efd425e04 100644
+index 3a5cab2..cfcd552 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
-@@ -79,11 +79,13 @@ class PlayerLayoutController(private val player: Player) {
+@@ -78,11 +78,13 @@ class PlayerLayoutController(private val player: Player) {
                              )
                      val resumeAfterLookup = pauseOnLookup && player.isPlaying
                      if (resumeAfterLookup) {
@@ -120,7 +120,7 @@ index 8468bdbd6..efd425e04 100644
                      }
                  }
 diff --git a/app/src/main/java/org/schabi/newpipe/player/PlayerPlaybackStateController.kt b/app/src/main/java/org/schabi/newpipe/player/PlayerPlaybackStateController.kt
-index fe5ffe027..d78a511f1 100644
+index fe5ffe0..d78a511 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/PlayerPlaybackStateController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/PlayerPlaybackStateController.kt
 @@ -149,6 +149,12 @@ class PlayerPlaybackStateController(private val player: Player) {
@@ -165,6 +165,3 @@ index fe5ffe027..d78a511f1 100644
              player.showControls(400L)
              player.binding.loadingPanel.visibility = View.GONE
  
--- 
-2.54.0.windows.1
-

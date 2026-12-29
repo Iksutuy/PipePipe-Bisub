@@ -1,0 +1,155 @@
+From d877aff87803953cd3358f2fe65703a738b65b41 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 03:31:50 +0000
+Subject: [PATCH] 0067: Retry and chunk long text translations
+
+---
+ .../newpipe/bisub/BisubTextTranslator.java    | 101 ++++++++++++++++--
+ 1 file changed, 94 insertions(+), 7 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
+index 06c0e11..8f1b5c8 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTextTranslator.java
+@@ -6,10 +6,13 @@ import android.os.Looper;
+ 
+ import androidx.annotation.NonNull;
+ 
++import org.json.JSONException;
+ import org.schabi.newpipe.R;
+ 
+ import java.io.IOException;
++import java.util.ArrayList;
+ import java.util.Collections;
++import java.util.List;
+ import java.util.LinkedHashMap;
+ import java.util.Map;
+ import java.util.concurrent.ExecutorService;
+@@ -27,6 +30,9 @@ import java.util.concurrent.Executors;
+  */
+ public final class BisubTextTranslator {
+     private static final int CACHE_ENTRIES = 200;
++    private static final int TEXT_MAX_CHARS = 3000;
++    private static final int MAX_ATTEMPTS = 3;
++    private static final long RETRY_DELAY_MS = 1500L;
+     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+     private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool(task -> {
+         final Thread thread = new Thread(task, "bisub-text-translator");
+@@ -76,26 +82,107 @@ public final class BisubTextTranslator {
+             MAIN.post(() -> listener.onSuccess(cached));
+             return;
+         }
++        final Context appContext = context.getApplicationContext();
+         EXECUTOR.execute(() -> {
+             try {
+-                final Map<String, String> result =
+-                        SubtitleTranslator.translateTexts(Collections.singletonList(text), cfg);
+-                final String translated = result.get(text);
+-                if (translated == null || translated.trim().isEmpty()) {
+-                    throw new IOException("The provider returned no translation");
+-                }
++                final String translated = translateWithRetry(text, cfg);
+                 CACHE.put(key, translated);
+                 MAIN.post(() -> listener.onSuccess(translated));
+             } catch (final Exception e) {
+                 BisubLog.e("Text translation failed", e);
+                 final String message = e.getMessage() == null
+-                        ? context.getString(R.string.bisub_text_translate_failed)
++                        ? appContext.getString(R.string.bisub_text_translate_failed)
+                         : e.getMessage();
+                 MAIN.post(() -> listener.onError(message));
+             }
+         });
+     }
+ 
++    /**
++     * Retries transient errors and splits long descriptions/comments so one
++     * oversized request cannot make the button fail immediately. Fatal
++     * provider errors (bad key/model) are not retried.
++     */
++    private static String translateWithRetry(@NonNull final String text,
++                                             @NonNull final BisubPrefs.Config cfg)
++            throws IOException, JSONException {
++        Exception last = null;
++        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
++            try {
++                return translateChunked(text, cfg);
++            } catch (final SubtitleTranslator.TranslationConfigException e) {
++                throw e;
++            } catch (final Exception e) {
++                last = e;
++                if (attempt < MAX_ATTEMPTS) {
++                    try {
++                        Thread.sleep(RETRY_DELAY_MS * attempt);
++                    } catch (final InterruptedException interrupted) {
++                        Thread.currentThread().interrupt();
++                        throw new IOException("Translation interrupted", interrupted);
++                    }
++                }
++            }
++        }
++        throw last == null ? new IOException("Translation failed") : last;
++    }
++
++    private static String translateChunked(@NonNull final String text,
++                                           @NonNull final BisubPrefs.Config cfg)
++            throws IOException, JSONException {
++        if (text.length() <= TEXT_MAX_CHARS) {
++            return translateOne(text, cfg);
++        }
++        final List<String> chunks = splitText(text);
++        final StringBuilder out = new StringBuilder(text.length());
++        for (final String chunk : chunks) {
++            if (out.length() > 0) {
++                out.append('\n');
++            }
++            out.append(translateOne(chunk, cfg));
++        }
++        return out.toString();
++    }
++
++    private static String translateOne(@NonNull final String text,
++                                       @NonNull final BisubPrefs.Config cfg)
++            throws IOException, JSONException {
++        final Map<String, String> result =
++                SubtitleTranslator.translateTexts(Collections.singletonList(text), cfg);
++        final String translated = result.get(text);
++        if (translated == null || translated.trim().isEmpty()) {
++            throw new IOException("The provider returned no translation");
++        }
++        return translated;
++    }
++
++    /** Splits long text at paragraph, line or sentence boundaries. */
++    private static List<String> splitText(@NonNull final String text) {
++        final List<String> chunks = new ArrayList<>();
++        int start = 0;
++        while (start < text.length()) {
++            int end = Math.min(start + TEXT_MAX_CHARS, text.length());
++            if (end < text.length()) {
++                int breakAt = text.lastIndexOf('\n', end);
++                if (breakAt <= start) {
++                    breakAt = text.lastIndexOf(' ', end);
++                }
++                if (breakAt <= start) {
++                    breakAt = text.lastIndexOf('。', end);
++                }
++                if (breakAt <= start) {
++                    breakAt = text.lastIndexOf('.', end);
++                }
++                if (breakAt > start) {
++                    end = breakAt + 1;
++                }
++            }
++            chunks.add(text.substring(start, end));
++            start = end;
++        }
++        return chunks;
++    }
++
+     /** Removes cached translations, e.g. after the user changes profiles. */
+     public static void clearCache() {
+         CACHE.clear();
+-- 
+2.47.3
+

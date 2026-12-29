@@ -1,7 +1,7 @@
-From d625b83ccd58540ad20bf127c51943840d085189 Mon Sep 17 00:00:00 2001
+From beeffdf4f44b3798a115c2ce22442bf169bc78e0 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 08:53:32 +0800
-Subject: [PATCH 28/51] Offer one subtitle menu entry per cached translation
+Subject: [PATCH 28/61] Offer one subtitle menu entry per cached translation
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -23,14 +23,14 @@ The post-translation auto-apply now selects the language of the
 track that just finished instead of the hard-coded one.
 ---
  .../schabi/newpipe/bisub/BisubManager.java    | 136 ++++++++++++++++--
- .../fragments/detail/VideoDetailFragment.java |   9 +-
+ .../newpipe/fragments/detail/DetailActions.kt |   9 +-
  .../org/schabi/newpipe/player/Player.java     |  26 ++--
  .../newpipe/player/PlayerTracksController.kt  |  13 +-
- .../resolver/VideoPlaybackResolver.java       |  31 ++--
- 5 files changed, 169 insertions(+), 46 deletions(-)
+ .../resolver/VideoPlaybackResolver.java       |  26 ++--
+ 5 files changed, 166 insertions(+), 44 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index ba12c604a..249f649a6 100644
+index ba12c60..249f649 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -30,10 +30,12 @@ import java.security.NoSuchAlgorithmException;
@@ -206,32 +206,32 @@ index ba12c604a..249f649a6 100644
      }
  
      /**
-diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-index b0b6b1d1c..41c0c815c 100644
---- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-+++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
-@@ -291,13 +291,16 @@ public final class VideoDetailFragment
-                     }
-                     // BISUB-BEGIN: the translation finished while the player is
-                     // showing this very video, so rebuild the sources in place
--                    // and apply the bilingual track right away instead of
--                    // asking the user to leave and re-enter the video.
-+                    // and apply the track of the profile that just finished
-+                    // right away instead of asking the user to leave and
-+                    // re-enter the video.
-                     if (player != null && currentInfo != null
-                             && player.getCurrentStreamInfo()
-                                     .map(info -> currentInfo.getUrl().equals(info.getUrl()))
-                                     .orElse(false)) {
--                        player.refreshSourcesAndSelectBilingualTrack();
-+                        player.refreshSourcesAndSelectBilingualTrack(
-+                                BisubManager.getInstance(getContext())
-+                                        .activeBilingualTrackLanguage(currentInfo));
-                     }
-                     // BISUB-END
-                 }
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
+index 91657ac..e9d993b 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/DetailActions.kt
+@@ -116,13 +116,16 @@ class DetailActions(
+             }
+             // BISUB-BEGIN: the translation finished while the player is
+             // showing this very video, so rebuild the sources in place
+-            // and apply the bilingual track right away instead of
+-            // asking the user to leave and re-enter the video.
++            // and apply the track of the profile that just finished
++            // right away instead of asking the user to leave and
++            // re-enter the video.
+             val currentInfo = host.currentInfo
+             val player = host.player
+             if (player != null && currentInfo != null &&
+                 player.currentStreamInfo.map { currentInfo.url == it.url }.orElse(false)) {
+-                player.refreshSourcesAndSelectBilingualTrack()
++                player.refreshSourcesAndSelectBilingualTrack(
++                    BisubManager.getInstance(appContext)
++                        .activeBilingualTrackLanguage(currentInfo))
+             }
+             // BISUB-END
+         }
 diff --git a/app/src/main/java/org/schabi/newpipe/player/Player.java b/app/src/main/java/org/schabi/newpipe/player/Player.java
-index 31fc41374..99e425174 100644
+index ae36b78..f39a2ac 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/Player.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/Player.java
 @@ -510,23 +510,31 @@ public final class Player {
@@ -284,7 +284,7 @@ index 31fc41374..99e425174 100644
          }
          reloadPlayQueueManager();
 diff --git a/app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt b/app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt
-index 871e8bbc8..bd02426a9 100644
+index 871e8bb..bd02426 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/PlayerTracksController.kt
 @@ -128,18 +128,17 @@ class PlayerTracksController(private val player: Player) {
@@ -313,10 +313,10 @@ index 871e8bbc8..bd02426a9 100644
              if (group.type == C.TRACK_TYPE_TEXT && group.mediaTrackGroup.length > 0) {
                  diag.append(" [lang=")
 diff --git a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-index d02af903a..b7340c5d5 100644
+index 4e164e4..9b70a6d 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
 +++ b/app/src/main/java/org/schabi/newpipe/player/resolver/VideoPlaybackResolver.java
-@@ -245,23 +245,28 @@ public class VideoPlaybackResolver implements PlaybackResolver {
+@@ -259,24 +259,28 @@ public class VideoPlaybackResolver implements PlaybackResolver {
                      mediaSources.add(textSource);
                  }
              }
@@ -348,16 +348,11 @@ index d02af903a..b7340c5d5 100644
 -                                .setLanguage(BisubManager.bilingualTrackLanguage())
 +                                .setLanguage(track.language)
                                  .build();
--                final MediaSource bilingualSource = dataSource.getSingleSampleMediaSourceFactory()
--                        .createMediaSource(bilingualMediaItem, TIME_UNSET);
+                 final MediaSource bilingualSource =
+                         dataSource.singleSampleFactory(Collections.emptyMap(), true)
+                                 .createMediaSource(bilingualMediaItem, TIME_UNSET);
 -                mediaSources.add(firstSubtitleIndex, bilingualSource);
-+                final MediaSource bilingualSource =
-+                        dataSource.getSingleSampleMediaSourceFactory()
-+                                .createMediaSource(bilingualMediaItem, TIME_UNSET);
 +                mediaSources.add(bilingualInsertIndex++, bilingualSource);
              }
              // BISUB-END
          }
--- 
-2.54.0.windows.1
-

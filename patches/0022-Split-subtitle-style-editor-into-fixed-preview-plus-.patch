@@ -1,7 +1,7 @@
-From 4fbbd2c1f01f3320aad55365a264ad9a4163a89a Mon Sep 17 00:00:00 2001
+From 42471a2718dd02857d183505b3c718d4091eaf23 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 21:52:38 +0800
-Subject: [PATCH 22/51] Split subtitle style editor into fixed preview plus
+Subject: [PATCH 22/61] Split subtitle style editor into fixed preview plus
  tabbed parameter pages
 
 The style dialog previously scrolled as one piece: scrolling down to a
@@ -25,7 +25,7 @@ a single wall of sliders that was hard to scan.
  5 files changed, 422 insertions(+), 183 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 808a591e5..68f8189a4 100644
+index 808a591..68f8189 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -27,6 +27,7 @@ import androidx.preference.PreferenceManager;
@@ -162,7 +162,7 @@ index 808a591e5..68f8189a4 100644
          switch (index) {
              case 1: return R.id.bisub_color_yellow;
 diff --git a/app/src/main/res/drawable/bisub_preview_background.xml b/app/src/main/res/drawable/bisub_preview_background.xml
-index 38d8aa75e..da00593d1 100644
+index 38d8aa7..da00593 100644
 --- a/app/src/main/res/drawable/bisub_preview_background.xml
 +++ b/app/src/main/res/drawable/bisub_preview_background.xml
 @@ -3,6 +3,8 @@
@@ -177,7 +177,7 @@ index 38d8aa75e..da00593d1 100644
 +        android:type="linear" />
  </shape>
 diff --git a/app/src/main/res/layout/dialog_bisub_style.xml b/app/src/main/res/layout/dialog_bisub_style.xml
-index ad15f3e43..d5d40bbba 100644
+index ad15f3e..d5d40bb 100644
 --- a/app/src/main/res/layout/dialog_bisub_style.xml
 +++ b/app/src/main/res/layout/dialog_bisub_style.xml
 @@ -1,199 +1,346 @@
@@ -711,10 +711,10 @@ index ad15f3e43..d5d40bbba 100644
 +</LinearLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 83a0ce23d..8029111a2 100644
+index 1c62fd4..fbbe2d5 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1262,6 +1262,9 @@
+@@ -1359,6 +1359,9 @@
      <string name="bisub_caption_style_title">字幕外观</string>
      <string name="bisub_caption_style_summary">在应用内调整双语字幕的大小、颜色和背景，支持实时预览</string>
      <string name="bisub_style_base_size">字幕大小</string>
@@ -725,10 +725,10 @@ index 83a0ce23d..8029111a2 100644
      <string name="bisub_style_background">背景</string>
      <string name="bisub_style_padding">上下内边距</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index a616ced24..579eb5f62 100644
+index ee94a85..5fb8286 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1266,6 +1266,9 @@
+@@ -1372,6 +1372,9 @@ Only add repositories you trust.</string>
      <string name="bisub_caption_style_summary">Adjust the size, color and background of the bilingual subtitles inside the app, with a live preview</string>
  
      <string name="bisub_style_base_size">Subtitle size</string>
@@ -738,6 +738,3 @@ index a616ced24..579eb5f62 100644
      <string name="bisub_style_text_color">Text color</string>
      <string name="bisub_style_background">Background</string>
      <string name="bisub_style_padding">Vertical padding</string>
--- 
-2.54.0.windows.1
-

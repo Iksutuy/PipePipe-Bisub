@@ -1,7 +1,7 @@
-From dbfbae9052ffc20452a0aeaa694a0ac9cb456b91 Mon Sep 17 00:00:00 2001
+From 8f35ac166e256360e8f2c4034dbe5cf8cb3fdd31 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 14:58:04 +0800
-Subject: [PATCH 10/51] Overhaul the translation pipeline following proven
+Subject: [PATCH 10/61] Overhaul the translation pipeline following proven
  open-source tools
 
 Lessons borrowed from pyvideotrans (19k stars) and YouDub-webui
@@ -40,7 +40,7 @@ translators:
  2 files changed, 242 insertions(+), 37 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index b49fe65ca..3ff1f6f1b 100644
+index b49fe65..3ff1f6f 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -41,6 +41,7 @@ import java.util.concurrent.ExecutionException;
@@ -243,7 +243,7 @@ index b49fe65ca..3ff1f6f1b 100644
                      Log.w(TAG, "Translation attempt " + attempt + " of a "
                              + batch.size() + "-line batch failed (" + remaining.size()
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index af2a3c992..e2de5a07d 100644
+index af2a3c9..e2de5a0 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -28,9 +28,14 @@ import okhttp3.Response;
@@ -453,6 +453,3 @@ index af2a3c992..e2de5a07d 100644
      }
  
      /**
--- 
-2.54.0.windows.1
-

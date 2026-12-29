@@ -1,94 +1,250 @@
 name: Build bisub APK
 
+# Trigger model:
+#   schedule           - probe upstream heads + patch/workflow fingerprint, build
+#                        only when something changed, publish a release on success,
+#                        record .upstream-state and update issues.
+#   workflow_dispatch  - build requested/current refs. Publishing is opt-in via
+#                        publish_release=true; the default is a validation build
+#                        with no tag/release and no .upstream-state or issue writes.
+#   push / pull_request - validation build for patch/workflow changes. Build only:
+#                        no release, no .upstream-state write, no issue mutation.
+#
+# A run is "publishable" when check-upstream outputs publish_release=true
+# (scheduled runs automatically; manual dispatches only with publish_release=true).
 on:
   schedule:
-    # Every 2 hours: probe the upstream heads and build only when they
-    # moved. The probe costs one git ls-remote (~20 s, billed as 1 min);
-    # an unchanged upstream skips the whole build job for free.
+    # Every 2 hours: probe the upstream heads and the patch/workflow tree.
+    # The probe costs one git ls-remote (~20 s, billed as 1 min); unchanged
+    # upstream + unchanged patches skip the whole build job for free.
     - cron: '17 */2 * * *'
+  push:
+    # Patch fixes and workflow changes must not wait for upstream movement.
+    # .upstream-state is deliberately not listed, so recording state never
+    # retriggers a validation build.
+    branches:
+      - '**'
+    paths:
+      - 'patches/**'
+      - 'patches-extractor/**'
+      - '.github/workflows/build.yml'
+      - 'debug.keystore'
+      - '.gitattributes'
+  pull_request:
+    paths:
+      - 'patches/**'
+      - 'patches-extractor/**'
+      - '.github/workflows/build.yml'
+      - 'debug.keystore'
+      - '.gitattributes'
   workflow_dispatch:
     inputs:
       client_ref:
-        description: 'PipePipeClient branch/tag/commit to build from'
+        description: 'PipePipeClient branch/tag/commit; leave empty for current upstream dev head'
         required: false
-        default: "b91f008fb4d25b470c4383dcf42e31ee7696d272"
+        default: ''
       extractor_ref:
-        description: 'PipePipeExtractor branch/tag/commit (must be compatible with the client ref)'
+        description: 'PipePipeExtractor branch/tag/commit; leave empty for the pinned compatible extractor'
         required: false
-        default: '1a09d20e68dbd0892995bc58ffa539049a656690'
+        default: ''
+      publish_release:
+        description: 'Create a GitHub release/tag and update .upstream-state/issues (default: validation build only)'
+        required: false
+        type: boolean
+        default: false
+
+# Serialize runs for the same ref so a scheduled build, a patch push and a manual
+# dispatch cannot race on .upstream-state or publish duplicate releases. Other
+# refs (e.g. PR validation branches) still run independently.
+concurrency:
+  # head_ref makes push and pull_request for the same branch share a group;
+  # ref_name covers schedule (default branch), push and workflow_dispatch.
+  group: bisub-build-${{ github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: false
+
+# Least privilege by default; jobs that need write access request it below.
+permissions:
+  contents: read
 
 jobs:
-  # Lightweight probe: resolves the upstream dev/main heads and compares
-  # them with the .upstream-state file (written back by every scheduled
-  # build). A scheduled run only proceeds to the build when something
-  # actually moved upstream; manual dispatches skip the check entirely.
+  # Lightweight probe: resolves the upstream client dev head (the extractor is
+  # pinned to the release paired with it) and compares the SHAs and patch
+  # fingerprint with the .upstream-state file (written back by publishable
+  # runs). A
+  # scheduled run only proceeds to the build when upstream OR the patch/workflow
+  # fingerprint actually moved; manual dispatches and push/PR validation builds
+  # skip the change check (validation must run even when upstream is unchanged).
   check-upstream:
     runs-on: ubuntu-24.04
     outputs:
       changed: ${{ steps.probe.outputs.changed }}
       client_sha: ${{ steps.probe.outputs.client_sha }}
       extractor_sha: ${{ steps.probe.outputs.extractor_sha }}
+      patch_hash: ${{ steps.probe.outputs.patch_hash }}
+      head_sha: ${{ steps.head.outputs.sha }}
+      publish_release: ${{ steps.mode.outputs.publish_release }}
     steps:
       - name: Checkout this patch project
         uses: actions/checkout@v6
+        with:
+          # Scheduled runs (which can sit queued behind concurrency) take the
+          # latest default-branch tip so they see state commits written while
+          # they waited. Push/PR/dispatch runs validate their exact event commit.
+          ref: ${{ github.event_name == 'schedule' && github.ref || github.sha }}
+
+      - name: Record checked-out revision
+        id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Decide run mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PUBLISH: ${{ github.event.inputs.publish_release }}
+        run: |
+          # Scheduled runs publish automatically. Manual dispatches must opt in
+          # with publish_release=true; push/PR validation builds never publish
+          # and never write .upstream-state or touch issues.
+          PUBLISH=false
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            PUBLISH=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${INPUT_PUBLISH,,}" = "true" ]; then
+            PUBLISH=true
+          fi
+          echo "publish_release=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "Event=$EVENT_NAME publish_release=$PUBLISH"
 
       - name: Probe upstream heads
         id: probe
+        env:
+          CLIENT_URL: https://codeberg.org/NullPointerException/PipePipeClient.git
+          # Keep the extractor on the version paired with the client. The
+          # extractor main head can be ahead of the client dev head (v5.7.x
+          # removed exception classes that client v5.6.2 still references), so
+          # blindly pairing both heads does not compile. Update this pin when
+          # the client patch stack is rebased to a newer extractor release.
+          EXTRACTOR_REF: 60fbf00ea3e4bad4570b1788195008f73d46d0e6
         run: |
-          CLIENT_SHA=$(git ls-remote https://codeberg.org/NullPointerException/PipePipeClient.git dev | cut -f1)
-          EXTRACTOR_SHA=$(git ls-remote https://codeberg.org/NullPointerException/PipePipeExtractor.git main | cut -f1)
-          if [ -z "$CLIENT_SHA" ] || [ -z "$EXTRACTOR_SHA" ]; then
-            # Network hiccup: treat as unchanged, the next run retries.
-            echo "Probe failed, treating upstream as unchanged"
+          # GitHub's default run shell is `bash -e -o pipefail`. A failed
+          # ls-remote must not abort before the empty-SHA fallback below, so
+          # every network/grep pipeline ends in `|| true` and is validated.
+          CLIENT_SHA=$(timeout 30 git ls-remote "$CLIENT_URL" refs/heads/dev 2>/dev/null | head -n1 | cut -f1 || true)
+          EXTRACTOR_SHA="$EXTRACTOR_REF"
+          # Fingerprint of everything that changes the built artifact. A patch
+          # fix, workflow tweak or signing-key change must force a retry even
+          # when upstream itself did not move (and a previous attempt failed).
+          # .upstream-state and docs are excluded so recording state or editing
+          # documentation cannot trigger rebuilds.
+          PATCH_HASH=$(git ls-tree -r HEAD -- patches patches-extractor .github/workflows/build.yml debug.keystore .gitattributes | sha256sum | cut -d' ' -f1)
+          if [ -z "$PATCH_HASH" ]; then
+            echo "::error::Could not compute the patch/workflow fingerprint"
+            exit 1
+          fi
+          echo "patch_hash=$PATCH_HASH" >> "$GITHUB_OUTPUT"
+          valid_sha() { printf '%s' "$1" | grep -Eq '^[0-9a-f]{40,64}$'; }
+          if ! valid_sha "$CLIENT_SHA" || ! valid_sha "$EXTRACTOR_SHA"; then
+            echo "::warning::Upstream probe failed (client='${CLIENT_SHA}' extractor='${EXTRACTOR_SHA}'); treating upstream as unchanged"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          LAST_CLIENT=$(grep '^client=' .upstream-state 2>/dev/null | cut -d= -f2)
-          LAST_EXTRACTOR=$(grep '^extractor=' .upstream-state 2>/dev/null | cut -d= -f2)
           echo "client_sha=$CLIENT_SHA" >> "$GITHUB_OUTPUT"
           echo "extractor_sha=$EXTRACTOR_SHA" >> "$GITHUB_OUTPUT"
-          if [ "$CLIENT_SHA" = "$LAST_CLIENT" ] && [ "$EXTRACTOR_SHA" = "$LAST_EXTRACTOR" ]; then
-            echo "Upstream unchanged (client ${CLIENT_SHA:0:10}), skipping the build"
+          LAST_CLIENT=$(grep '^client=' .upstream-state 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)
+          LAST_EXTRACTOR=$(grep '^extractor=' .upstream-state 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)
+          LAST_PATCH_HASH=$(grep '^patch_hash=' .upstream-state 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)
+          if [ "$CLIENT_SHA" = "$LAST_CLIENT" ] \
+             && [ "$EXTRACTOR_SHA" = "$LAST_EXTRACTOR" ] \
+             && [ "$PATCH_HASH" = "$LAST_PATCH_HASH" ]; then
+            echo "Upstream and patch set unchanged (client ${CLIENT_SHA:0:10}, patch ${PATCH_HASH:0:10}), skipping the build"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Upstream moved (client ${LAST_CLIENT:0:10} -> ${CLIENT_SHA:0:10}, extractor ${LAST_EXTRACTOR:0:10} -> ${EXTRACTOR_SHA:0:10})"
+            echo "Build needed: client ${LAST_CLIENT:0:10} -> ${CLIENT_SHA:0:10}, extractor ${LAST_EXTRACTOR:0:10} -> ${EXTRACTOR_SHA:0:10}, patch ${LAST_PATCH_HASH:0:10} -> ${PATCH_HASH:0:10}"
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
   build:
     needs: check-upstream
-    if: github.event_name == 'workflow_dispatch' || needs.check-upstream.outputs.changed == 'true'
+    # Scheduled runs build only when the probe saw a move (client upstream or
+    # patch tree). Push/PR are validation builds; manual dispatch always builds.
+    if: >-
+      github.event_name == 'push' || github.event_name == 'pull_request'
+      || github.event_name == 'workflow_dispatch'
+      || needs.check-upstream.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      client_sha: ${{ steps.resolved.outputs.client_sha }}
+      extractor_sha: ${{ steps.resolved.outputs.extractor_sha }}
+      apk_built: ${{ steps.build.outputs.apk_built }}
+      build_num: ${{ steps.version.outputs.build_num }}
+      version_name: ${{ steps.version.outputs.version_name }}
     steps:
       - name: Checkout this patch project
         uses: actions/checkout@v6
+        with:
+          # Build exactly the patch-tree revision the probe fingerprinted and
+          # reported SHAs for (important for queued scheduled runs).
+          ref: ${{ needs.check-upstream.outputs.head_sha }}
 
       - name: Resolve upstream refs
+        id: refs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CLIENT: ${{ github.event.inputs.client_ref }}
+          INPUT_EXTRACTOR: ${{ github.event.inputs.extractor_ref }}
+          PROBE_CLIENT: ${{ needs.check-upstream.outputs.client_sha }}
+          PROBE_EXTRACTOR: ${{ needs.check-upstream.outputs.extractor_sha }}
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            echo "CLIENT_REF=${{ needs.check-upstream.outputs.client_sha }}" >> "$GITHUB_ENV"
-            echo "EXTRACTOR_REF=${{ needs.check-upstream.outputs.extractor_sha }}" >> "$GITHUB_ENV"
+          STATE_CLIENT=$(grep '^client=' .upstream-state 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)
+          STATE_EXTRACTOR=$(grep '^extractor=' .upstream-state 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            # Empty inputs mean "current upstream head", not a stale pinned SHA.
+            CLIENT_REF="${INPUT_CLIENT:-${PROBE_CLIENT:-$STATE_CLIENT}}"
+            EXTRACTOR_REF="${INPUT_EXTRACTOR:-${PROBE_EXTRACTOR:-$STATE_EXTRACTOR}}"
           else
-            echo "CLIENT_REF=${{ github.event.inputs.client_ref }}" >> "$GITHUB_ENV"
-            echo "EXTRACTOR_REF=${{ github.event.inputs.extractor_ref }}" >> "$GITHUB_ENV"
+            # Scheduled and validation builds target the upstream heads the
+            # probe just resolved; fall back to recorded state if the probe
+            # was unavailable (e.g. a transient Codeberg outage).
+            CLIENT_REF="${PROBE_CLIENT:-$STATE_CLIENT}"
+            EXTRACTOR_REF="${PROBE_EXTRACTOR:-$STATE_EXTRACTOR}"
           fi
+          if [ -z "$CLIENT_REF" ] || [ -z "$EXTRACTOR_REF" ]; then
+            echo "::error::Could not resolve upstream refs: probe failed and .upstream-state has no SHAs"
+            exit 1
+          fi
+          echo "client_ref=$CLIENT_REF" >> "$GITHUB_OUTPUT"
+          echo "extractor_ref=$EXTRACTOR_REF" >> "$GITHUB_OUTPUT"
+          echo "CLIENT_REF=$CLIENT_REF" >> "$GITHUB_ENV"
+          echo "EXTRACTOR_REF=$EXTRACTOR_REF" >> "$GITHUB_ENV"
+          echo "PipePipeClient ref: $CLIENT_REF"
+          echo "PipePipeExtractor ref: $EXTRACTOR_REF"
 
       # PipePipeClient's settings.gradle contains includeBuild('../PipePipeExtractor'),
       # so BOTH repositories must be cloned side by side with their original names
       # under the same parent directory.
       - name: Clone upstream PipePipeClient
         run: |
-          git clone https://codeberg.org/NullPointerException/PipePipeClient.git src/PipePipeClient
+          git -c core.autocrlf=false clone https://codeberg.org/NullPointerException/PipePipeClient.git src/PipePipeClient
           cd src/PipePipeClient
+          git config core.autocrlf false
           git checkout "$CLIENT_REF"
 
       - name: Clone upstream PipePipeExtractor
         run: |
-          git clone https://codeberg.org/NullPointerException/PipePipeExtractor.git src/PipePipeExtractor
+          git -c core.autocrlf=false clone https://codeberg.org/NullPointerException/PipePipeExtractor.git src/PipePipeExtractor
           cd src/PipePipeExtractor
+          git config core.autocrlf false
           git checkout "$EXTRACTOR_REF"
+
+      - name: Resolve upstream commits
+        id: resolved
+        run: |
+          CLIENT_SHA=$(git -C src/PipePipeClient rev-parse HEAD)
+          EXTRACTOR_SHA=$(git -C src/PipePipeExtractor rev-parse HEAD)
+          echo "client_sha=$CLIENT_SHA" >> "$GITHUB_OUTPUT"
+          echo "extractor_sha=$EXTRACTOR_SHA" >> "$GITHUB_OUTPUT"
+          echo "Resolved PipePipeClient=$CLIENT_SHA PipePipeExtractor=$EXTRACTOR_SHA"
 
       - name: Set up JDK 25
         uses: actions/setup-java@v5
@@ -116,107 +272,387 @@ jobs:
           fi
 
       - name: Inject bisub version number
+        id: version
         working-directory: src/PipePipeClient
         run: |
-          RUN_NUM=${{ github.run_number }}
-          BISUB_VC=$((1110 + RUN_NUM))
-          sed -i -E "s/def baseVersionCode = [0-9]+/def baseVersionCode = $BISUB_VC/" app/build.gradle
-          sed -i -E "s/(def appVersionName = ).*/\1\"5.5.0-bisub${RUN_NUM}\"/" app/build.gradle
+          set -euo pipefail
+          # Read the real upstream version (e.g. 5.6.2) instead of hardcoding it;
+          # fail loudly if upstream changes the declaration format.
+          UPSTREAM_VERSION=$(sed -n -E "s/^[[:space:]]*def appVersionName[[:space:]]*=[[:space:]]*[\"']([^\"']+)[\"'].*/\1/p" app/build.gradle | head -n1)
+          if [ -z "$UPSTREAM_VERSION" ]; then
+            echo "::error::Could not parse appVersionName from upstream app/build.gradle"
+            grep -n 'appVersionName' app/build.gradle || true
+            exit 1
+          fi
+          if ! printf '%s' "$UPSTREAM_VERSION" | grep -Eq '^[0-9][0-9A-Za-z._+-]*$'; then
+            echo "::error::Unexpected upstream version string: $UPSTREAM_VERSION"
+            exit 1
+          fi
+          # Build number is derived from the published bypipe-* tags (not the
+          # workflow run number, which is noisy and resets in forks). Start at
+          # 1 for the first ByPipe release and never reuse a tag number.
+          MAX_TAG=$(timeout 30 git -C "$GITHUB_WORKSPACE" ls-remote --tags origin 'refs/tags/bypipe-*' 2>/dev/null \
+            | sed -n -E 's#.*refs/tags/bypipe-([0-9]+)(\^\{\})?$#\1#p' \
+            | sort -n | tail -n1 || true)
+          BUILD_NUM=1
+          if [ -n "$MAX_TAG" ]; then
+            if ! printf '%s' "$MAX_TAG" | grep -Eq '^[0-9]{1,8}$'; then
+              echo "::error::Existing bypipe tag number '$MAX_TAG' is out of supported range"
+              exit 1
+            fi
+            BUILD_NUM=$((MAX_TAG + 1))
+          fi
+          # Fork-safe versionCode: baseVersionCode = 100000 + build number, so
+          # APK versionCode = 100 * base + ABI offset (10,000,101..10,000,104 for
+          # bypipe1). That is far above legacy 1110+run builds (bisub-112 ends
+          # at 122,204), so a fresh ByPipe build installs over existing releases,
+          # and stays below the 2.1B Android/Play versionCode cap.
+          BASE_VC=$((100000 + BUILD_NUM))
+          MAX_APK_VC=$((100 * BASE_VC + 4))
+          if [ "$MAX_APK_VC" -gt 2100000000 ]; then
+            echo "::error::Build number $BUILD_NUM overflows the versionCode cap (max APK versionCode $MAX_APK_VC > 2100000000)"
+            exit 1
+          fi
+          VERSION_NAME="${UPSTREAM_VERSION}-ByPipe${BUILD_NUM}"
+          sed -i -E "s/^([[:space:]]*def baseVersionCode = )[0-9]+/\1${BASE_VC}/" app/build.gradle
+          sed -i -E "s/^([[:space:]]*def appVersionName = )[\"'][^\"']*[\"']/\1\"${VERSION_NAME}\"/" app/build.gradle
           # Fail loudly if upstream changed those lines: a silently un-injected
           # build ships without the bisub run number, and every installed copy
           # then believes it is out of date forever.
-          grep -q "def baseVersionCode = $BISUB_VC" app/build.gradle \
-            || { echo "::error::versionCode injection failed"; exit 1; }
-          grep -q "def appVersionName = \"5.5.0-bisub${RUN_NUM}\"" app/build.gradle \
-            || { echo "::error::versionName injection failed"; exit 1; }
-          echo "Injected versionCode=$BISUB_VC versionName=5.5.0-bisub${RUN_NUM}"
+          grep -q "def baseVersionCode = ${BASE_VC}" app/build.gradle \
+            || { echo "::error::baseVersionCode injection failed"; exit 1; }
+          grep -q "def appVersionName = \"${VERSION_NAME}\"" app/build.gradle \
+            || { echo "::error::appVersionName injection failed"; exit 1; }
+          echo "Injected upstream=${UPSTREAM_VERSION} versionName=${VERSION_NAME} baseVersionCode=${BASE_VC} (APK versionCode = 100 x ${BASE_VC} + ABI offset)"
+          {
+            echo "build_num=$BUILD_NUM"
+            echo "base_version_code=$BASE_VC"
+            echo "upstream_version=$UPSTREAM_VERSION"
+            echo "version_name=$VERSION_NAME"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Build debug APK
-        working-directory: src/PipePipeClient
-        # KEY_PATH makes app/build.gradle sign the debug APK with the committed
-        # keystore instead of the random per-machine debug key AGP would generate
-        # (patch 0061). Ephemeral CI runners otherwise produce a new signature on
-        # every build, which breaks in-app updates.
+      - name: Prepare release signing
         env:
-          KEY_PATH: ${{ github.workspace }}/debug.keystore
-          KEY_STORE_PASSWORD: android
-          KEY_ALIAS: androiddebugkey
-          KEY_PASSWORD: android
-        run: ./gradlew assembleDebug --stacktrace -DskipFormatKtlint
+          KEYSTORE_BASE64: ${{ secrets.BYPIPE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.BYPIPE_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.BYPIPE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BYPIPE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/bypipe-release.jks"
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            # Fork PRs do not receive repository secrets. Such runs still build
+            # a release APK for validation, but the publishable path below
+            # refuses to continue without a real signing key.
+            echo "::warning::BYPIPE_KEYSTORE_BASE64 is not available; building an unsigned release APK for validation"
+            rm -f "$KEYSTORE_PATH"
+          else
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            {
+              echo "KEY_PATH=$KEYSTORE_PATH"
+              echo "KEY_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$KEYSTORE_ALIAS"
+              echo "KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          fi
+          if [ "${{ needs.check-upstream.outputs.publish_release }}" = "true" ] \
+              && [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::A publishable build requires the BYPIPE_KEYSTORE_* secrets"
+            exit 1
+          fi
+
+      - name: Build release APK
+        id: build
+        working-directory: src/PipePipeClient
+        run: |
+          # Keep the in-app update checker pointed at the repository that built
+          # this APK (fork builds must not offer the parent/upstream releases).
+          ./gradlew assembleRelease --stacktrace -DskipFormatKtlint \
+            "-PbisubUpdateRepo=${{ github.repository }}"
+          echo "apk_built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release APK signature
+        if: needs.check-upstream.outputs.publish_release == 'true'
+        working-directory: src/PipePipeClient
+        run: |
+          set -euo pipefail
+          APKS=$(find app/build/outputs/apk/release -name '*.apk' -type f | sort)
+          if [ -z "$APKS" ]; then
+            echo "::error::No release APK was produced"
+            exit 1
+          fi
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f 2>/dev/null \
+            | sort -V | tail -n1)
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDK/build-tools"
+            exit 1
+          fi
+          EXPECTED="8b53f9a03df6e25a814a108cb85f230bee3635619734052a2278653666449e05"
+          for apk in $APKS; do
+            echo "Verifying $apk"
+            "$APKSIGNER" verify --print-certs "$apk" | tee "$RUNNER_TEMP/apksigner.txt"
+            if ! grep -qi "SHA-256 digest: $EXPECTED" "$RUNNER_TEMP/apksigner.txt"; then
+              echo "::error::Unexpected signing certificate for $apk"
+              exit 1
+            fi
+          done
+
+      - name: Run bisub unit tests
+        working-directory: src/PipePipeClient
+        run: |
+          ./gradlew testDebugUnitTest --stacktrace -DskipFormatKtlint \
+            --tests "org.schabi.newpipe.bisub.VttParserTest"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: pipepipe-bisub-apk
-          path: src/PipePipeClient/app/build/outputs/apk/debug/*.apk
+          name: bypipe-release-apk
+          path: src/PipePipeClient/app/build/outputs/apk/release/*.apk
+          # Releases keep the published APKs; validation artifacts only need to
+          # survive long enough to inspect a failed/PR build.
+          retention-days: 7
+          if-no-files-found: error
 
-      - name: Create release (on success)
+      - name: Verify release tag is unused
+        if: needs.check-upstream.outputs.publish_release == 'true'
+        env:
+          TAG: bypipe-${{ steps.version.outputs.build_num }}
+        run: |
+          # Never let action-gh-release overwrite or move an existing tag/release.
+          if REMOTE=$(timeout 30 git ls-remote --tags origin "refs/tags/$TAG" 2>&1); then
+            if [ -n "$REMOTE" ]; then
+              echo "::error::Tag $TAG already exists; refusing to overwrite an existing release/tag"
+              exit 1
+            fi
+          else
+            echo "::error::Could not verify that tag $TAG is unused: $REMOTE"
+            exit 1
+          fi
+          echo "Tag $TAG is unused"
+
+      - name: Create release (scheduled runs, or manual dispatch with publish_release=true)
+        if: needs.check-upstream.outputs.publish_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: bisub-${{ github.run_number }}
-          name: PipePipe bisub build ${{ github.run_number }}
+          tag_name: bypipe-${{ steps.version.outputs.build_num }}
+          name: ByPipe ${{ steps.version.outputs.version_name }}
+          # Tag the exact patch-tree revision that was built, not a tip that
+          # may have moved while the build ran.
+          target_commitish: ${{ needs.check-upstream.outputs.head_sha }}
           body: |
-            PipePipe (${{ env.CLIENT_REF }}) + bisub patches.
+            ByPipe ${{ steps.version.outputs.version_name }} — PipePipe ${{ steps.version.outputs.upstream_version }} + bisub patches.
 
-            - PipePipeClient: ${{ env.CLIENT_REF }}
-            - PipePipeExtractor: ${{ env.EXTRACTOR_REF }}
-            - Version: 5.5.0-bisub${{ github.run_number }} (baseVersionCode 1110 + ${{ github.run_number }}; APK versionCode = 100 x base + ABI offset)
-          files: src/PipePipeClient/app/build/outputs/apk/debug/*.apk
+            - PipePipeClient: ${{ steps.resolved.outputs.client_sha }} (ref: ${{ steps.refs.outputs.client_ref }})
+            - PipePipeExtractor: ${{ steps.resolved.outputs.extractor_sha }} (ref: ${{ steps.refs.outputs.extractor_ref }})
+            - Version: ${{ steps.version.outputs.version_name }} (baseVersionCode ${{ steps.version.outputs.base_version_code }}; APK versionCode = 100 x base + ABI offset)
+          files: src/PipePipeClient/app/build/outputs/apk/release/*.apk
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Records the upstream SHAs a scheduled run attempted - on success AND
-  # on failure. Without the failure case, a broken build (e.g. a patch
-  # conflict after an upstream refactor) never writes the state, every
-  # probe keeps seeing "upstream moved", and the same failing build
-  # re-runs every two hours forever. Recording the attempt stops the
-  # retries; the next actual upstream movement re-triggers the build.
+  # Records the upstream commits AND the patch/workflow fingerprint a publishable
+  # run reached (success or failure). The probe skips only when upstream + the
+  # fingerprint are both unchanged, so a fixed patch stack retries on the next
+  # scheduled run (and immediately on push validation), while a broken stack
+  # does not rebuild every 2h. Failure state is written only when the APK never
+  # built; a release failure after a successful build leaves the old state so
+  # the next run can retry publication.
+  #
+  # push/PR validation and manual dispatch with publish_release=false never run
+  # this job, so they do not mutate .upstream-state.
   record-state:
     # `check-upstream` MUST be a direct dependency: GitHub only exposes a
-    # job's outputs to jobs that list it in `needs`, so through `build`
-    # alone the SHA outputs are empty. That wrote an empty .upstream-state,
-    # the probe then saw "upstream moved" on every run, and this job has
-    # failed with "nothing to commit" ever since - rebuilding every 2h.
+    # job's outputs to jobs that list it in `needs`.
     needs: [check-upstream, build]
-    # Only record a state when the probe really saw a move and produced
-    # both SHAs; otherwise there is nothing new to write.
     if: >-
-      always() && github.event_name == 'schedule' && !cancelled()
-      && needs.check-upstream.outputs.changed == 'true'
-      && needs.check-upstream.outputs.client_sha != ''
-      && needs.check-upstream.outputs.extractor_sha != ''
+      always() && !cancelled()
+      && startsWith(github.ref, 'refs/heads/')
+      && needs.check-upstream.outputs.publish_release == 'true'
+      && (needs.build.result == 'success' || needs.build.result == 'failure')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      issues: write
     steps:
       - name: Checkout this patch project
         uses: actions/checkout@v6
+        with:
+          # Check out the latest branch tip (not the possibly older event SHA),
+          # so the state commit can fast-forward even if the branch moved while
+          # the build ran. If it did move, the recorded patch_hash is stale and
+          # the next probe rebuilds the new patch set.
+          ref: ${{ github.ref }}
 
-      - name: Record the attempted upstream state
+      - name: Record attempted upstream state
+        # On a release failure after APK build, apk_built=true and build result
+        # is failure: leave state untouched so the next run can retry publishing.
+        if: needs.build.result == 'success' || needs.build.outputs.apk_built != 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BUILD_CLIENT_SHA: ${{ needs.build.outputs.client_sha }}
+          BUILD_EXTRACTOR_SHA: ${{ needs.build.outputs.extractor_sha }}
+          PROBE_CLIENT_SHA: ${{ needs.check-upstream.outputs.client_sha }}
+          PROBE_EXTRACTOR_SHA: ${{ needs.check-upstream.outputs.extractor_sha }}
+          PATCH_HASH: ${{ needs.check-upstream.outputs.patch_hash }}
+          BUILD_RESULT: ${{ needs.build.result }}
         run: |
-          printf 'client=%s\nextractor=%s\n' "${{ needs.check-upstream.outputs.client_sha }}" "${{ needs.check-upstream.outputs.extractor_sha }}" > .upstream-state
+          CLIENT_SHA="${BUILD_CLIENT_SHA:-}"
+          EXTRACTOR_SHA="${BUILD_EXTRACTOR_SHA:-}"
+          # Scheduled builds always have probe SHAs; use them if a build failed
+          # before its commit-resolution step ran (e.g. checkout/network error).
+          if [ -z "$CLIENT_SHA" ] || [ -z "$EXTRACTOR_SHA" ]; then
+            if [ "$EVENT_NAME" = "schedule" ]; then
+              CLIENT_SHA="${CLIENT_SHA:-$PROBE_CLIENT_SHA}"
+              EXTRACTOR_SHA="${EXTRACTOR_SHA:-$PROBE_EXTRACTOR_SHA}"
+            fi
+          fi
+          if [ -z "$CLIENT_SHA" ] || [ -z "$EXTRACTOR_SHA" ]; then
+            echo "::warning::No resolved upstream SHAs available; leaving .upstream-state untouched"
+            exit 0
+          fi
+          if [ "$BUILD_RESULT" = "success" ]; then
+            STATUS=success
+            MESSAGE="Track upstream client ${CLIENT_SHA} extractor ${EXTRACTOR_SHA}"
+          else
+            STATUS=failed
+            MESSAGE="Record failed build for upstream client ${CLIENT_SHA} extractor ${EXTRACTOR_SHA}"
+          fi
+          printf 'client=%s\nextractor=%s\nstatus=%s\npatch_hash=%s\n' \
+            "$CLIENT_SHA" "$EXTRACTOR_SHA" "$STATUS" "$PATCH_HASH" > .upstream-state
+          # Record the patch tree that was actually attempted. If main moved
+          # while the build ran, this stale hash makes the next probe rebuild
+          # against the new patch set instead of silently skipping it.
+          if [ -z "$(git status --porcelain -- .upstream-state)" ]; then
+            echo "Upstream state unchanged; nothing to commit"
+            exit 0
+          fi
           git config user.name "bisub-bot"
           git config user.email "bot@users.noreply.github.com"
           git add .upstream-state
-          git commit -m "Track upstream client ${{ needs.check-upstream.outputs.client_sha }} extractor ${{ needs.check-upstream.outputs.extractor_sha }}"
-          git push
+          git commit -m "$MESSAGE"
+          # Push explicitly to the triggering branch so the state commit lands
+          # on that branch even if the checkout is detached.
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+
+      - name: Close open patch-broken issues
+        if: needs.build.result == 'success'
+        uses: actions/github-script@v8
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          BUILD_NUM: ${{ needs.build.outputs.build_num }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
+            const version = process.env.VERSION_NAME || 'unknown version';
+            const tag = process.env.BUILD_NUM ? `bisub-${process.env.BUILD_NUM}` : 'unknown tag';
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              labels: 'patch-broken',
+              per_page: 100,
+            });
+            const targets = issues.filter((issue) => !issue.pull_request);
+            for (const issue of targets) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: `Build succeeded: ${version} (${tag}) is published. Run: ${runUrl}\n\nClosing this issue because the patched build now applies and compiles against the requested upstream refs.`,
+              });
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: issue.number,
+                state: 'closed',
+              });
+            }
+            console.log(`Closed ${targets.length} open patch-broken issue(s)`);
 
   report-failure:
-    needs: build
-    if: failure()
+    needs: [check-upstream, build]
+    # Only publishable failures maintain the issue. Push/PR validation failures
+    # stay visible in the Actions run / PR checks and never spam issues.
+    if: >-
+      always() && !cancelled()
+      && needs.check-upstream.outputs.publish_release == 'true'
+      && needs.build.result == 'failure'
     runs-on: ubuntu-24.04
     permissions:
       issues: write
     steps:
-      - name: Create issue about patch failure
+      - name: Create or update patch failure issue
         uses: actions/github-script@v8
+        env:
+          CLIENT_SHA: ${{ needs.build.outputs.client_sha || needs.check-upstream.outputs.client_sha || '' }}
+          EXTRACTOR_SHA: ${{ needs.build.outputs.extractor_sha || needs.check-upstream.outputs.extractor_sha || '' }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name || '' }}
+          EVENT_NAME: ${{ github.event_name }}
         with:
           script: |
-            const runUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: 'Patch application or build failed against upstream',
-              body: `The bisub build failed. Either the patches no longer apply against the requested PipePipeClient/PipePipeExtractor ref, or the patched code has compile errors.\n\nCheck the run: ${runUrl}\n\nIf a patch failed to apply, the resolver/player hooks (0003/0005) most likely need a manual update — PipePipe refactors its player controllers frequently. See README for instructions. Extractor patches live in patches-extractor/ and must stay compatible with the client patches (0019+ remove four services on both sides).`,
-              labels: ['patch-broken']
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
+            const clientSha = process.env.CLIENT_SHA || 'unknown';
+            const extractorSha = process.env.EXTRACTOR_SHA || 'unknown';
+            const version = process.env.VERSION_NAME || 'not injected';
+            const eventName = process.env.EVENT_NAME || 'unknown';
+            const title = 'Patch application or build failed against upstream';
+            const detail = [
+              `The bisub build failed on a ${eventName} run. Either the patches no longer apply against the requested PipePipeClient/PipePipeExtractor refs, the patched code has compile errors, or publishing the release failed.`,
+              '',
+              `Check the run: ${runUrl}`,
+              '',
+              `- PipePipeClient: ${clientSha}`,
+              `- PipePipeExtractor: ${extractorSha}`,
+              `- Version: ${version}`,
+              '',
+              'If a patch failed to apply, the resolver/player hooks (0003/0005) most likely need a manual update — PipePipe refactors its player controllers frequently. See README for instructions. Extractor patches live in patches-extractor/ and must stay compatible with the client patches (0019+ remove four services on both sides).',
+              '',
+              'The failed upstream/patch state is recorded only for publishable runs; pushing a patch fix (or dispatching with publish_release=true) retries the build promptly.',
+            ].join('\n');
+            // Ensure the label exists (forks do not inherit labels).
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: 'patch-broken' });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({
+                owner,
+                repo,
+                name: 'patch-broken',
+                color: 'd93f0b',
+                description: 'Patch application or build failed against upstream',
+              });
+            }
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              labels: 'patch-broken',
+              per_page: 100,
             });
+            const existing = openIssues
+              .filter((issue) => !issue.pull_request)
+              .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: existing.number,
+                body: `Another build failed against upstream. Latest run: ${runUrl}\n\n- PipePipeClient: ${clientSha}\n- PipePipeExtractor: ${extractorSha}\n- Version: ${version}`,
+              });
+              console.log(`Commented on existing open issue #${existing.number}`);
+            } else {
+              const { data: created } = await github.rest.issues.create({
+                owner,
+                repo,
+                title,
+                body: detail,
+                labels: ['patch-broken'],
+              });
+              console.log(`Created issue #${created.number}`);
+            }

@@ -1,7 +1,7 @@
-From eff02c89fe113b6f08ea7bbf20cafb1103376a7b Mon Sep 17 00:00:00 2001
+From 4a2c8dc2b0dff1917061ac11fbcbcac2de1103b1 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 19:01:38 +0800
-Subject: [PATCH 14/51] Replace the fixed background modes with an opacity
+Subject: [PATCH 14/61] Replace the fixed background modes with an opacity
  slider and add original-text dimming
 
 The style editor used to offer three fixed background modes
@@ -35,7 +35,7 @@ stand out, like bilingual subtitle browser extensions do.
  8 files changed, 176 insertions(+), 55 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index d2370454e..b1162bb87 100644
+index d237045..b1162bb 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -209,9 +209,10 @@ public final class BisubPrefs {
@@ -138,7 +138,7 @@ index d2370454e..b1162bb87 100644
      }
  
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java
-index 85fad6e15..572e01f88 100644
+index 85fad6e..572e01f 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java
 @@ -14,10 +14,11 @@ import androidx.annotation.NonNull;
@@ -175,7 +175,7 @@ index 85fad6e15..572e01f88 100644
      private BisubStyle() { }
  
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
-index dc995fed6..e19c73314 100644
+index dc995fe..e19c733 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 @@ -29,9 +29,11 @@ import java.util.List;
@@ -270,7 +270,7 @@ index dc995fed6..e19c73314 100644
          canvas.restore();
          return y + layout.getHeight();
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 3b3f7721d..82aa9f828 100644
+index 3b3f772..82aa9f8 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -907,6 +907,12 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
@@ -431,7 +431,7 @@ index 3b3f7721d..82aa9f828 100644
      }
  
 diff --git a/app/src/main/res/layout/dialog_bisub_style.xml b/app/src/main/res/layout/dialog_bisub_style.xml
-index a256c9ac3..92e6e12c7 100644
+index a256c9a..92e6e12 100644
 --- a/app/src/main/res/layout/dialog_bisub_style.xml
 +++ b/app/src/main/res/layout/dialog_bisub_style.xml
 @@ -87,16 +87,10 @@
@@ -486,10 +486,10 @@ index a256c9ac3..92e6e12c7 100644
              android:layout_width="match_parent"
              android:layout_height="wrap_content"
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 3735e411a..1b9b3f458 100644
+index 1eaad29..0e4d071 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1231,13 +1231,13 @@
+@@ -1328,13 +1328,13 @@
      <string name="bisub_provider_libre">LibreTranslate（自建）</string>
      <string name="bisub_base_url_title">API 地址</string>
      <string name="bisub_base_url_summary">OpenAI 兼容接口地址，如 https://api.deepseek.com/v1</string>
@@ -505,7 +505,7 @@ index 3735e411a..1b9b3f458 100644
      <string name="bisub_target_lang_title">目标语言</string>
      <string name="bisub_target_lang_summary">字幕要翻译成的语言，如 Simplified Chinese</string>
      <string name="bisub_source_lang_title">源字幕语言</string>
-@@ -1268,9 +1268,10 @@
+@@ -1365,9 +1365,10 @@
      <string name="bisub_style_corner_radius">圆角半径</string>
      <string name="bisub_style_max_width">文字最大宽度</string>
      <string name="bisub_style_position">垂直位置</string>
@@ -519,10 +519,10 @@ index 3735e411a..1b9b3f458 100644
      <string name="bisub_style_preview_translation">史上最难的题</string>
      <string name="bisub_button_starting">准备中…</string>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index b84e9b88c..f7d7a40a9 100644
+index 735fec4..0c288e6 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1905,10 +1905,12 @@
+@@ -1948,10 +1948,12 @@
      <string name="bisub_style_base_scale_key">bisub_style_base_scale</string>
      <string name="bisub_style_text_color_key">bisub_style_text_color</string>
      <string name="bisub_style_background_key">bisub_style_background</string>
@@ -536,10 +536,10 @@ index b84e9b88c..f7d7a40a9 100644
      <string-array name="bisub_provider_values">
          <item>custom</item>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 40919f6fc..a1b0a4d2e 100644
+index 1b16144..d7ce8a1 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1235,13 +1235,12 @@
+@@ -1341,13 +1341,12 @@ Only add repositories you trust.</string>
      <string name="bisub_provider_libre">LibreTranslate (self-hosted)</string>
      <string name="bisub_base_url_title">API base URL</string>
      <string name="bisub_base_url_summary">OpenAI-compatible endpoint, e.g. https://api.deepseek.com/v1</string>
@@ -554,7 +554,7 @@ index 40919f6fc..a1b0a4d2e 100644
      <string name="bisub_target_lang_title">Target language</string>
      <string name="bisub_target_lang_summary">Language to translate subtitles into, e.g. Simplified Chinese</string>
      <string name="bisub_source_lang_title">Source subtitle language</string>
-@@ -1273,9 +1272,10 @@
+@@ -1379,9 +1378,10 @@ Only add repositories you trust.</string>
      <string name="bisub_style_corner_radius">Corner radius</string>
      <string name="bisub_style_max_width">Maximum text width</string>
      <string name="bisub_style_position">Vertical position</string>
@@ -567,6 +567,3 @@ index 40919f6fc..a1b0a4d2e 100644
      <string name="bisub_style_preview_original">The hardest problem ever set</string>
      <string name="bisub_style_preview_translation">史上最难的题</string>
      <string name="bisub_button_starting">Starting…</string>
--- 
-2.54.0.windows.1
-

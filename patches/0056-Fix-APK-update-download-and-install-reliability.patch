@@ -1,7 +1,7 @@
-From 0df0252782816e401193596615e0e4fbe6952793 Mon Sep 17 00:00:00 2001
+From 8889f97e14ad6f6affeef52e9c3fb326ca738446 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 12:49:27 +0800
-Subject: [PATCH] 0056: Fix APK update download and install reliability
+Subject: [PATCH 56/61] 0056: Fix APK update download and install reliability
 
 - Switch APK storage from cacheDir to externalFilesDir (more persistent,
   not cleared by OS, more reliable with FileProvider)
@@ -20,7 +20,7 @@ Subject: [PATCH] 0056: Fix APK update download and install reliability
  4 files changed, 117 insertions(+), 16 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
-index 590cfde67..ea721add6 100644
+index 590cfde..ea721ad 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 @@ -1,6 +1,7 @@
@@ -220,10 +220,10 @@ index 590cfde67..ea721add6 100644
      }
  
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index baa12cd84..ab366d152 100644
+index 22ade74..81214a7 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1463,6 +1463,7 @@
+@@ -1560,6 +1560,7 @@
      <string name="bisub_update_available_title">发现新版本：%s</string>
      <string name="bisub_update_download">下载并安装</string>
      <string name="bisub_update_downloading">正在下载 APK…</string>
@@ -232,10 +232,10 @@ index baa12cd84..ab366d152 100644
      <!-- bisub cloud backup presets -->
      <string name="bisub_cloud_backup_preset_title">预设服务</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 8a93dab4d..2813aaf52 100644
+index aa94234..dccbf54 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1467,6 +1467,7 @@
+@@ -1573,6 +1573,7 @@ Only add repositories you trust.</string>
      <string name="bisub_update_available_title">Update available: %s</string>
      <string name="bisub_update_download">Download &amp; install</string>
      <string name="bisub_update_downloading">Downloading APK…</string>
@@ -244,7 +244,7 @@ index 8a93dab4d..2813aaf52 100644
      <!-- bisub cloud backup presets -->
      <string name="bisub_cloud_backup_preset_title">Preset service</string>
 diff --git a/app/src/main/res/xml/bisub_file_paths.xml b/app/src/main/res/xml/bisub_file_paths.xml
-index c2f19cb64..aa5a21480 100644
+index c2f19cb..aa5a214 100644
 --- a/app/src/main/res/xml/bisub_file_paths.xml
 +++ b/app/src/main/res/xml/bisub_file_paths.xml
 @@ -1,5 +1,8 @@
@@ -256,6 +256,3 @@ index c2f19cb64..aa5a21480 100644
      <cache-path
          name="bisub_cache"
          path="." />
--- 
-2.54.0.windows.1
-

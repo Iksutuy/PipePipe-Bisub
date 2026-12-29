@@ -1,7 +1,7 @@
-From 46b8ed6572a84552d4847e7f70cfd2c72ef3e058 Mon Sep 17 00:00:00 2001
+From a9071e9dc8e4f6b5e9d1933f95b2d68fae83f50b Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 13:52:06 +0800
-Subject: [PATCH 39/51] Add tap-to-lookup words in the bilingual reader
+Subject: [PATCH 39/61] Add tap-to-lookup words in the bilingual reader
 
 Reading a transcript is the moment unknown words actually appear,
 so every word of the original line is now tappable: tapping it
@@ -39,7 +39,7 @@ already has.
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 new file mode 100644
-index 000000000..3f0bbcfa4
+index 0000000..3f0bbcf
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordBook.java
 @@ -0,0 +1,115 @@
@@ -161,7 +161,7 @@ index 000000000..3f0bbcfa4
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordEntry.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordEntry.java
 new file mode 100644
-index 000000000..fc3deae75
+index 0000000..fc3deae
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordEntry.java
 @@ -0,0 +1,52 @@
@@ -220,7 +220,7 @@ index 000000000..fc3deae75
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
 new file mode 100644
-index 000000000..41d44e7d0
+index 0000000..41d44e7
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/YoudaoDictionary.java
 @@ -0,0 +1,265 @@
@@ -491,7 +491,7 @@ index 000000000..41d44e7d0
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java
-index c4cea4338..4847bfda4 100644
+index c4cea43..4847bfd 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java
 @@ -1,12 +1,23 @@
@@ -878,7 +878,7 @@ index c4cea4338..4847bfda4 100644
 \ No newline at end of file
 diff --git a/app/src/main/res/layout/dialog_bisub_word.xml b/app/src/main/res/layout/dialog_bisub_word.xml
 new file mode 100644
-index 000000000..724a05aa9
+index 0000000..724a05a
 --- /dev/null
 +++ b/app/src/main/res/layout/dialog_bisub_word.xml
 @@ -0,0 +1,80 @@
@@ -964,10 +964,10 @@ index 000000000..724a05aa9
 +</LinearLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index af4fc535f..c56352d5b 100644
+index 72f6518..345bbaf 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1305,6 +1305,13 @@
+@@ -1402,6 +1402,13 @@
      <string name="bisub_button_desc">使用翻译模型生成双语字幕</string>
      <string name="bisub_toast_failed">字幕翻译失败，请检查网络后重试</string>
      <string name="bisub_reader_title">双语字幕</string>
@@ -982,10 +982,10 @@ index af4fc535f..c56352d5b 100644
      <string name="bisub_reader_empty">该文件没有可读的字幕内容</string>
      <string name="bisub_reader_mode_bilingual">双语</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index 0bd45092e..f77f162dd 100644
+index 651eea9..ddefa3f 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -1210,4 +1210,11 @@
+@@ -1306,4 +1306,11 @@
      <string name="bisub_cloud_backup_restoring">正在從雲端還原…</string>
      <string name="bisub_cloud_backup_done">雲端備份完成</string>
      <string name="bisub_cloud_backup_failed">雲端備份失敗：%s</string>
@@ -999,10 +999,10 @@ index 0bd45092e..f77f162dd 100644
  </resources>
 \ No newline at end of file
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 25aa80324..7d399d141 100644
+index 4e0c766..c7c52cf 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1309,6 +1309,13 @@
+@@ -1415,6 +1415,13 @@ Only add repositories you trust.</string>
      <string name="bisub_button_desc">Generate bilingual subtitles with a translation model</string>
      <string name="bisub_toast_failed">Subtitle translation failed. Check your connection and try again.</string>
      <string name="bisub_reader_title">Bilingual subtitles</string>
@@ -1016,6 +1016,3 @@ index 25aa80324..7d399d141 100644
      <string name="bisub_reader_open">Read bilingually</string>
      <string name="bisub_reader_empty">No readable cues in this file</string>
      <string name="bisub_reader_mode_bilingual">Bilingual</string>
--- 
-2.54.0.windows.1
-

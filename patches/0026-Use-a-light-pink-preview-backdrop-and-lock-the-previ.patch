@@ -1,7 +1,7 @@
-From ddc2167038da0f0633ae84e5e342a8cd0f1a6b4d Mon Sep 17 00:00:00 2001
+From 0ef75254ecaa57840c688da9c9985a32751ad6d4 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 07:25:40 +0800
-Subject: [PATCH 26/51] Use a light pink preview backdrop and lock the preview
+Subject: [PATCH 26/61] Use a light pink preview backdrop and lock the preview
  to 16:9
 
 The dark cinema gradient made style adjustments hard to read, so
@@ -22,7 +22,7 @@ playback.
  2 files changed, 17 insertions(+), 9 deletions(-)
 
 diff --git a/app/src/main/res/drawable/bisub_preview_background.xml b/app/src/main/res/drawable/bisub_preview_background.xml
-index da00593d1..1e24572b6 100644
+index da00593..1e24572 100644
 --- a/app/src/main/res/drawable/bisub_preview_background.xml
 +++ b/app/src/main/res/drawable/bisub_preview_background.xml
 @@ -3,8 +3,8 @@
@@ -38,7 +38,7 @@ index da00593d1..1e24572b6 100644
          android:type="linear" />
  </shape>
 diff --git a/app/src/main/res/layout/dialog_bisub_style.xml b/app/src/main/res/layout/dialog_bisub_style.xml
-index d5d40bbba..0bf47a72e 100644
+index d5d40bb..0bf47a7 100644
 --- a/app/src/main/res/layout/dialog_bisub_style.xml
 +++ b/app/src/main/res/layout/dialog_bisub_style.xml
 @@ -8,17 +8,25 @@
@@ -73,6 +73,3 @@ index d5d40bbba..0bf47a72e 100644
  
      <com.google.android.material.tabs.TabLayout
          android:id="@+id/bisub_style_tabs"
--- 
-2.54.0.windows.1
-

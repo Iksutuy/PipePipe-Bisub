@@ -1,7 +1,7 @@
-From 93a03010358d0f6ef4c7ea0aa63eff28111559cb Mon Sep 17 00:00:00 2001
+From 851ef9f6cadcaee4c4ab0b8d557c6e9171bf6760 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 11:32:43 +0800
-Subject: [PATCH 1/2] 0052: Add in-app update checker for GitHub releases
+Subject: [PATCH 52/61] 0052: Add in-app update checker for GitHub releases
 
 Check the PipePipe-Bisub GitHub releases API from a new "Check for
 updates" preference in the bisub settings page. Compare the bisub
@@ -24,7 +24,7 @@ the cache dir.
  create mode 100644 app/src/main/res/xml/bisub_file_paths.xml
 
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index cdfc7496b..e075d4528 100644
+index 7a6569f..e5483ee 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
 @@ -6,6 +6,7 @@
@@ -35,7 +35,7 @@ index cdfc7496b..e075d4528 100644
      <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
      <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-@@ -200,6 +201,15 @@
+@@ -201,6 +202,15 @@
                  android:name="android.support.FILE_PROVIDER_PATHS"
                  android:resource="@xml/nnf_provider_paths" />
          </provider>
@@ -53,7 +53,7 @@ index cdfc7496b..e075d4528 100644
                  android:name=".local.playlist.PlayPlaylistShortcutActivity"
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 new file mode 100644
-index 000000000..590cfde67
+index 0000000..590cfde
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 @@ -0,0 +1,261 @@
@@ -320,7 +320,7 @@ index 000000000..590cfde67
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 60be13be6..5f6356f37 100644
+index 60be13b..5f6356f 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -31,6 +31,7 @@ import com.google.android.material.tabs.TabLayout;
@@ -360,10 +360,10 @@ index 60be13be6..5f6356f37 100644
       * Shows the debug log entries, newest at the bottom, and offers copy,
       * clear and dismiss actions.
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 5edba35d6..4b64bd9cc 100644
+index 50a7523..5c0c8a7 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1449,4 +1449,18 @@
+@@ -1546,4 +1546,18 @@
      <string name="bisub_cloud_backup_restoring">正在从云端恢复…</string>
      <string name="bisub_cloud_backup_done">云备份完成</string>
      <string name="bisub_cloud_backup_failed">云备份失败：%s</string>
@@ -383,10 +383,10 @@ index 5edba35d6..4b64bd9cc 100644
 +    <string name="bisub_update_downloading">正在下载 APK…</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 2ac428637..9cc9b4340 100644
+index d9f9c01..b94995b 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1453,5 +1453,19 @@
+@@ -1559,4 +1559,18 @@ Only add repositories you trust.</string>
      <string name="bisub_cloud_backup_restoring">Restoring from the cloud…</string>
      <string name="bisub_cloud_backup_done">Cloud backup complete</string>
      <string name="bisub_cloud_backup_failed">Cloud backup failed: %s</string>
@@ -405,10 +405,9 @@ index 2ac428637..9cc9b4340 100644
 +    <string name="bisub_update_download">Download &amp; install</string>
 +    <string name="bisub_update_downloading">Downloading APK…</string>
  </resources>
- 
 diff --git a/app/src/main/res/xml/bisub_file_paths.xml b/app/src/main/res/xml/bisub_file_paths.xml
 new file mode 100644
-index 000000000..c2f19cb64
+index 0000000..c2f19cb
 --- /dev/null
 +++ b/app/src/main/res/xml/bisub_file_paths.xml
 @@ -0,0 +1,6 @@
@@ -420,7 +419,7 @@ index 000000000..c2f19cb64
 +</paths>
 \ No newline at end of file
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index b70e899cf..bea3a08f0 100644
+index b70e899..bea3a08 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -170,4 +170,16 @@
@@ -441,6 +440,3 @@ index b70e899cf..bea3a08f0 100644
 +    </PreferenceCategory>
  </PreferenceScreen>
 \ No newline at end of file
--- 
-2.54.0.windows.1
-

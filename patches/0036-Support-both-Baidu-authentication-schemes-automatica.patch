@@ -1,7 +1,7 @@
-From 2a8a855bfda61b83b45acf0171748567c2e7bf3f Mon Sep 17 00:00:00 2001
+From ec374f273cf394a989e4bd14048b5c9e75f46511 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 16:07:04 +0800
-Subject: [PATCH 36/51] Support both Baidu authentication schemes automatically
+Subject: [PATCH 36/61] Support both Baidu authentication schemes automatically
 
 The Baidu LLM translation API accepts two kinds of credentials: an
 API key (created on the console's 'API Key' page, sent as a Bearer
@@ -23,7 +23,7 @@ explains where each of them comes from.
  3 files changed, 232 insertions(+), 69 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 5db03aa6c..ee78df54a 100644
+index 5db03aa..ee78df5 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -20,6 +20,7 @@ import java.util.List;
@@ -379,10 +379,10 @@ index 5db03aa6c..ee78df54a 100644
  
      /**
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 21855101d..ec33164cc 100644
+index c42c6e6..2d704e2 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1237,7 +1237,7 @@
+@@ -1334,7 +1334,7 @@
      <string name="bisub_api_key_title">API 密钥</string>
      <string name="bisub_api_key_unset">未设置</string>
      <string name="bisub_api_key_set">已设置</string>
@@ -392,10 +392,10 @@ index 21855101d..ec33164cc 100644
      <string name="bisub_app_id_title">App ID</string>
      <string name="bisub_app_id_summary">百度翻译与小牛翻译需要在 API 密钥之外填写</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 59ffab20b..011ba4686 100644
+index 4a08727..29ecbf9 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1240,7 +1240,7 @@
+@@ -1346,7 +1346,7 @@ Only add repositories you trust.</string>
      <string name="bisub_api_key_title">API key</string>
      <string name="bisub_api_key_unset">Not set</string>
      <string name="bisub_api_key_set">Set</string>
@@ -404,6 +404,3 @@ index 59ffab20b..011ba4686 100644
      <string name="bisub_api_key_niutrans_hint">The API-KEY from the Niutrans console (API applications)</string>
      <string name="bisub_app_id_title">App ID</string>
      <string name="bisub_app_id_summary">Needed by Baidu and Niutrans, next to the API key</string>
--- 
-2.54.0.windows.1
-

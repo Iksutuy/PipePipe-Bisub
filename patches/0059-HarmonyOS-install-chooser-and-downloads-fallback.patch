@@ -1,7 +1,7 @@
-From 1eaf159d169adc1c0c45f4fe0df90964a47b8290 Mon Sep 17 00:00:00 2001
+From 646065b9a2346242fb8c53b1d837df2a7a7823e5 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 27 Oct 2026 16:52:10 +0800
-Subject: [PATCH] bisub-78: HarmonyOS install compatibility
+Subject: [PATCH 59/61] bisub-78: HarmonyOS install compatibility
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -22,7 +22,7 @@ Strings: bisub_install_chooser_title/hint, bisub_install_fallback_title/msg
  3 files changed, 113 insertions(+), 9 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
-index 7ee9d5211..12fcd1b37 100644
+index 7ee9d52..12fcd1b 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUpdateChecker.java
 @@ -2,11 +2,15 @@ package org.schabi.newpipe.bisub;
@@ -178,10 +178,10 @@ index 7ee9d5211..12fcd1b37 100644
  }
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 930355bd3..8a031b0e5 100644
+index 0209d95..2bdb425 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1468,6 +1468,10 @@
+@@ -1565,6 +1565,10 @@
      <string name="bisub_update_download">下载并安装</string>
      <string name="bisub_update_downloading">正在下载 APK…</string>
      <string name="bisub_update_installing">正在安装已下载的 APK…</string>
@@ -193,10 +193,10 @@ index 930355bd3..8a031b0e5 100644
      <!-- bisub cloud backup presets -->
      <string name="bisub_cloud_backup_preset_title">预设服务</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 70a348317..b984b76c2 100644
+index 3379d22..2599edf 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1472,6 +1472,10 @@
+@@ -1578,6 +1578,10 @@ Only add repositories you trust.</string>
      <string name="bisub_update_download">Download &amp; install</string>
      <string name="bisub_update_downloading">Downloading APK…</string>
      <string name="bisub_update_installing">Installing downloaded APK…</string>
@@ -207,6 +207,3 @@ index 70a348317..b984b76c2 100644
  
      <!-- bisub cloud backup presets -->
      <string name="bisub_cloud_backup_preset_title">Preset service</string>
--- 
-2.54.0.windows.1
-
