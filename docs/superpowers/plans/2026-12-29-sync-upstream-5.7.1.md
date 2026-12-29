@@ -37,20 +37,22 @@
 - 上游基线关系：Codeberg client `889b111` 与 GitHub v5.6.2 `bd446b96` 只差 5 个启动图标 PNG；即本地补丁栈实质基于 v5.6.2。
 - 上游目标：GitHub meta repo `InfinityLoop1308/PipePipe` **v5.7.1** 固定 `PipePipeClient=994c63dd`、`PipePipeExtractor=3f0e7424`；meta `main` 也固定同一对（只多 8 个文档/发布脚本提交）。GitHub client `dev` 已到 `61f7579`、extractor `main` 已到 `8c06357`，均超出 v5.7.1，不能直接跟。
 - 上游差异：client 自 v5.6.2 起 **48 个提交 / 226–231 个文件**；extractor **16 个提交 / 63 个文件**。
+- **详情页架构回退（关键）**：v5.7.x 执行了 `Revert "dev: videodetailfragment refactor"`，删除 Kotlin 版详情页与 tabs 重构文件（`DetailActions.kt`、`DetailTabsController.kt`、`DetailPlayerViewHost.kt`、`MiniPlayerSheetController.kt`、`video_detail_content.xml` 等 20 个文件），恢复 Java `VideoDetailFragment.java` + `fragment_video_detail.xml`。本地 9 个补丁直接触及这些被删文件：`0004/0015/0018/0019/0028/0058/0065/0068/0069`；其余补丁多数仍能对应到 5.7.1 文件。
 - 冲突探测（非正式，`git apply --reject` 顺序重放）：client 74 个中 31 个干净、43 个出现冲突或依赖缺失（含连锁）；`.rej` 命中 `build.gradle`、`MainActivity.java`、`RouterActivity.java`、`ErrorPanelHelper.kt`、`strings.xml`、`settings_keys.xml`。extractor 6 个中 0001/0003/0004 干净，0002 已过时（上游仍保留 `SoundCloudGoPlusContentException`），0005 与 0006 冲突。
 - 已识别的过时/需重写项：
   - client `0072`（旋转重建 Activity 修复全屏）：上游 commit `05` 回退 detail 重构 + `46`/`9` 修全屏，预期删除；若验证仍有问题再重做。
   - extractor `0002`（删除 `SoundCloudGoPlusContentException`）：上游 5.7.1 仍存在且无编译影响，预期删除。
   - extractor `0005`：上游已移除 B 站 SponsorBlock 与 `getSponsorBlockHeaders`，需**重新加回** `bsb.prts.cc` + Origin 头支持，而不是简单改 URL。
   - extractor `0006`：5.7.1 的 `AudioStream` 增加 DRC 变体、extractor 增加 HLS `audioTrackAconts`；标记需覆盖 DASH/SABR/HLS。
-  - client `0058`（mini-player 恢复掉帧）：上游有播放器相关修复，rebase 时评估是否仍需要；若上游已等效修复则删除并记录，否则保留适配。
+  - client `0058`（mini-player 恢复掉帧）：目标文件 `DetailPlayerViewHost.kt`/`MiniPlayerSheetController.kt` 在 5.7.1 已删除，且其 `MainActivity` configChanges 改动已被 0072 撤销；上游 5.7.1 无 `MainActivity` configChanges，另有播放器/详情页修复。预期**删除**，仅在验证发现回归时按新 Java 详情页重做。
+  - client `0004/0015/0018/0019/0028/0065/0068/0069`（详情页按钮/provider 弹窗/字幕菜单/cached 菜单/标题·简介·评论翻译/翻译 UI）：**不是简单解冲突，而是从 Kotlin 详情页移植到 5.7.1 的 Java `VideoDetailFragment` + `fragment_video_detail.xml`**；需新建 `BisubDetailController.java` 承接 `DetailActions.kt` 中的双语控制逻辑，并保留 0019 的去服务/更新开关与 0065 的标题/简介/评论翻译入口。
 
 ## 文件结构
 
 | 文件/目录 | 职责 |
 |---|---|
 | `docs/superpowers/plans/2026-12-29-sync-upstream-5.7.1.md` | 本计划与审查记录 |
-| `patches/` | 重新生成的 client 补丁序列（预计 73 个，若 `0058` 也删除则 72 个；按实际编号更新文档） |
+| `patches/` | 重新生成的 client 补丁序列（删除 0058/0072 后预计 72 个；按实际编号更新文档） |
 | `patches-extractor/` | 重新生成的 extractor 补丁（预计 5 个：0001/0002/0003/0004/0005 重编号） |
 | `.github/workflows/build.yml` | GitHub 源、release tag→submodule pin 探测、构建/发布/测试 |
 | `build.sh` | 本地构建 URL/默认 ref 同步到新源 |
@@ -65,11 +67,12 @@
 | 组 | 补丁 | 处置 | 重点冲突/动作 |
 |---|---|---|---|
 | 双语核心 | 0001–0015 | 保留 | `strings/settings`、`VideoPlaybackResolver`、`DetailActions`、provider profile、debug log |
-| 双语 UI/缓存 | 0016–0023 | 保留 | `MainActivity`/`RouterActivity` 全屏与旋转、菜单、阅读器、样式编辑器；`0019` 去服务/更新检查与上游插件/服务清单合并 |
+| 详情页移植 | 0004、0015、0018、0019、0028、0065、0068、0069 | **移植到 Java 详情页** | 新建 `BisubDetailController.java` + 修改 `VideoDetailFragment.java`/`fragment_video_detail.xml`；`DetailActions.kt`/`DetailTabsController.kt`/`video_detail_content.xml` 已不存在 |
+| 双语 UI/缓存 | 0016–0023 | 保留（0019 见上） | `MainActivity`/`RouterActivity` 全屏与旋转、菜单、阅读器、样式编辑器；`0019` 去服务/更新检查与上游插件/服务清单合并 |
 | 品牌与资源 | 0024–0027、0066 | 保留并重放 | `strings.xml` 多语言、图标、启动页、`applicationId`、ByPipe/`bypipe-`；上游图标/strings 更新不能覆盖本地品牌 |
 | 备份/引擎 | 0028–0038 | 保留 | `settings_keys`、`BisubPrefs`、WebDAV/S3/坚果云、百度/niutrans；上游设置分组变更 |
 | 查词/学习 | 0039–0051 | 保留 | 阅读器/词典/生词本/Maimemo；上游详情重构回退后布局冲突 |
-| 更新/调试/兼容 | 0052–0059 | 保留，`0058` 评估 | 上游 exception refactor、ErrorPanelHelper、HarmonyOS、更新下载安装 |
+| 更新/调试/兼容 | 0052–0059 | 保留，`0058` **删除** | 上游 exception refactor、ErrorPanelHelper、HarmonyOS、更新下载安装；0058 目标文件已删除 |
 | 审计/签名/SRT/翻译 | 0060–0071 | 保留 | 异常层级、R8 keep、B 站 SRT、auto 原音轨、标题/简介/评论翻译、LLM/免费回退 |
 | 近期修复 | 0073–0074 | 保留（合并清理） | 断点续译/严格完成、Retry-After、JSON 解析、prompt 拼接 |
 | 全屏 | 0072 | **删除**（待验证上游修复） | 验证 `Revert detail refactor` + 全屏修复；若仍有半黑屏则重做 |
@@ -120,11 +123,19 @@
 
 ### 任务 4：Client 补丁 rebase 后半与冲突重灾区
 
-**交付物：** 0039–0074 全部重放；`0072` 删除/`0058` 评估；B 站 SponsorBlock、更新检查、品牌、查词、备份等本地功能保留。
+**交付物：** 0039–0074 全部重放；`0072`/`0058` 删除；详情页逻辑移植到 Java；B 站 SponsorBlock、更新检查、品牌、查词、备份等本地功能保留。
 
 - [ ] 继续 rebase 0039–0074；重点处理：`DetailTabsController`/`VideoDetailFragment`（上游 B 站 SponsorBlock 移除仅发生在已回退的 refactor，需确认最终代码仍显示 B 站 tab 并能调用新 extractor）、`ErrorPanelHelper.kt`、`MainActivity.java`、`app/build.gradle`。
 - [ ] `0072`：`git rebase --skip` 并记录；在最终代码中确认上游全屏修复存在（`skip detail pager layout in fullscreen`、`Video stays black...`）。
-- [ ] `0058`：检查上游是否已修 mini-player 恢复掉帧；已修则删除，未修则保留并适配。
+- [ ] `0058`：`git rebase --skip` 删除（目标文件 `DetailPlayerViewHost.kt`/`MiniPlayerSheetController.kt` 在 5.7.1 不存在，configChanges 已被 0072 撤销）；确认上游播放器修复覆盖其性能意图。
+- [ ] **详情页 Java 移植（本任务核心）**：在 5.7.1 的 `VideoDetailFragment.java` + `fragment_video_detail.xml` 上实现本地详情页行为：
+  - [ ] 新建 `app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java`，承接 `DetailActions.kt` 中的 `attachBisubButton`、`showBisubProfileDialog`、`startTranslationWithProfile`/`startTranslation`、provider 选择与进度回调；
+  - [ ] `fragment_video_detail.xml` 增加 `detail_controls_bisub` 按钮（复用 `fragment_video_detail.xml`/`layout-large-land/` 兼容），`VideoDetailFragment.java` 初始化/销毁时绑定/解绑；
+  - [ ] `0018`/`0028`：把 cached 双语字幕菜单条目、置顶逻辑移植到 5.7.1 的 `VideoPlaybackResolver`/`Player`/`PlayerTracksController`；
+  - [ ] `0019`：在 Java 详情页/设置中保留去服务、更新检查与首启项；与 5.7.1 插件/账号/feed 设置合并；
+  - [ ] `0065`：标题/简介/评论翻译入口接到 5.7.1 的 `DescriptionFragment.java`、`CommentsMiniInfoItemHolder.java` 与旧版详情页标题区，确保评论排序/回复 UI 不被破坏；
+  - [ ] `0068`/`0069`：翻译按钮状态/渲染与 checked exception 处理按 5.7.1 的 Java 详情页/异常 API 适配；
+  - [ ] 保留上游 5.7.1 全屏修复（`skip detail pager layout in fullscreen`、`Video stays black...`），不恢复 0058 的 `configChanges`。
 - [ ] 适配上游 `6beb168c` 原音轨优先与 `AudioStreamSelector`/`StreamFilters`：保留本地 `0064` auto 逻辑，优先用 extractor flags，回退到上游 `audioTrackName` 含 original/default 的判定；显式源语言行为不变。
 - [ ] 适配上游异常层级重构：本地 `BisubTextTranslator`/`SubtitleTranslator` 的异常捕获与 `ErrorPanelHelper` 引用按 5.7.1 API 调整（保留本地 0069 的 checked exception 修复语义）。
 - [ ] 结束 rebase：确认 `git log --oneline 994c63d..HEAD` 数量 = 74 − 删除数；`git format-patch --start-number=1 994c63d..HEAD` 生成新 client 补丁，暂存待审。
@@ -175,7 +186,7 @@
 
 ## 风险与回滚
 
-- **主要风险**：74 个补丁中有多个深度耦合 5.6.2 的 `VideoDetailFragment`/播放器/下载/设置结构；上游 5.7.1 同时做了详细页重构回退与异常层级重构，可能出现"解冲突后功能仍在、但行为细节退化"。
+- **主要风险**：74 个补丁中有多个深度耦合 5.6.2 的 `VideoDetailFragment`/播放器/下载/设置结构；上游 5.7.1 回退了 Kotlin 详情页重构（恢复 Java `VideoDetailFragment`）并重构异常层级，9 个补丁目标文件已删除，必须**移植**而非仅解冲突；可能出现"解冲突后功能仍在、但行为细节退化"。
 - **缓解**：逐提交 rebase（不一次性 squash）；每个功能组完成后 `git range-diff`/diff 核查；独立 feature audit；分支 CI 先验证；APK 本地校验后再 merge/release。
 - **停止条件**：若某本地功能在 5.7.1 上无法在合理时间内等价实现（例如播放器 overlay 与新播放器架构冲突），停下来报告选项（保留 5.6.2、分阶段发布、或重做该功能），不强行发布半成品。
 - **回滚**：`main` 在 merge 前不动；`bypipe-3` release 与历史 tag 不改；同步失败可直接丢弃 `sync/upstream-5.7.1` 分支，用户继续用 bypipe-3。
@@ -184,6 +195,7 @@
 
 - [ ] 计划审查：reviewer A（技术/rebase/CI）通过
 - [ ] 计划审查：reviewer B（功能保留/验收）通过
+- [ ] 计划修订：补充 v5.7.1 详情页回退（Kotlin→Java）移植范围、删除 0058、0072 处置（2026-12-29，待复评）
 - [ ] 任务 1 完成
 - [ ] 任务 2 完成
 - [ ] 任务 3 完成
