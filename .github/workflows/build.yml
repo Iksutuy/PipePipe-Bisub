@@ -341,8 +341,17 @@ jobs:
           KEY_ALIAS: androiddebugkey
           KEY_PASSWORD: android
         run: |
-          ./gradlew assembleDebug --stacktrace -DskipFormatKtlint
+          # Keep the in-app update checker pointed at the repository that built
+          # this APK (fork builds must not offer the parent/upstream releases).
+          ./gradlew assembleDebug --stacktrace -DskipFormatKtlint \
+            "-PbisubUpdateRepo=${{ github.repository }}"
           echo "apk_built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Run bisub unit tests
+        working-directory: src/PipePipeClient
+        run: |
+          ./gradlew testDebugUnitTest --stacktrace -DskipFormatKtlint \
+            --tests "org.schabi.newpipe.bisub.VttParserTest"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
