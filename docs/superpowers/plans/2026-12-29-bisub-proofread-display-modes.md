@@ -10,7 +10,7 @@
 
 **规格：** 本计划即规格；需求来自 2026-12-29 用户确认：选方案 A（LLM 可选开关、默认关、只校字幕、失败回退首译）；译文已存在时显示「只显示译文、双语、全文校对、重新翻译」；对争议词/专业名词/生僻词/双关语等加译注；先写计划、独立 review 后交用户审阅，再决定执行。
 
-**状态：** 独立 review 通过（技术 PASS；UX 最终 PASS 待确认）+ 用户审阅；未开始实现；未生成新补丁；未发布。rev.2 处理首轮全部 BLOCKER/MAJOR；rev.3 处理第二轮 R-1–R-7、状态机剩余 MAJOR 与 minors；rev.4 修正 A9 caption-key 表述、译注长度措辞、§6.1 矩阵同步与 src 脆弱性说明（见 §9）。
+**状态：** 独立 review 已通过（技术 PASS + UX PASS）；**待用户审阅**；未开始实现；未生成新补丁；未发布。rev.2 处理首轮全部 BLOCKER/MAJOR；rev.3 处理第二轮 R-1–R-7、状态机剩余 MAJOR 与 minors；rev.4 修正 A9 caption-key 表述、译注长度措辞、§6.1 矩阵同步与 src 脆弱性说明（见 §9）。
 
 ## 全局约束
 
@@ -86,7 +86,7 @@
 - **A6 校对使用当前 active LLM profile（与首译同一模型）；不做独立校对模型配置。
 - **A7 本轮只做字幕；标题/简介/评论不校注、不校译。
 - **A8 译注内联显示，不改 `VttParser`/缓存 schema；「只显示译文」时译注随译文显示。
-- **A9 不自动把 bisub 轨设为下一次播放的默认字幕**（不写 `caption_user_set_key`）；用户仍通过播放器字幕菜单选择 bisub 轨。现有「翻译在播放器打开时完成 → 自动选 bisub 轨并写 caption key」行为保留（只在用户在场观察到完成时触发，不在 attach 时重放）。
+- **A9 不新增 caption key 写入；保留既有例外**：显示模式选择、attach 重放、校对完成不写 `caption_user_set_key`；但「用户在场观察到翻译完成且播放器正放本视频」会由现有 `Player.refreshSourcesAndSelectBilingualTrack` 自动选中 active bisub 轨并写 key（无论此前选中哪条轨，改变全局字幕偏好，下次播放可能优先选 bisub）。用户仍可通过播放器字幕菜单手动选轨。
 - **A10 「只显示译文」时不做译文点词查词**（字典查原文词）；toast/README 明示。后续可评估译文查词。
 - **A11 「争议词语」包含两类：译法有争议的词，以及敏感/争议性议题术语；译注只解释含义/背景，不站队。**
 
@@ -640,11 +640,14 @@ static Map<Integer,String> proofreadBatch(BisubProofreadLogic.ReviewWindow windo
 | proofread-plan-tech | **PASS**（无 blocker；4 个非阻塞 nit） | R-1…R-7 与 minors 均已解决；nit：译注 prompt「汉字≤24 或拉丁≤60」与 guard「CJK≤24 且总≤60」措辞、§6.1 矩阵未同步、`src` 精确匹配脆弱性、`.reviewed` 精确写入点 | 全部采纳：prompt/§2.1 统一为「CJK≤24 且总≤60」；§6.1 同步 §4.9；§7 增加 src 脆弱性说明；Task 4 明确 `.reviewed` 写在 `writeMetaQuietly` 与 `.done` 之间并 try/catch |
 | proofread-plan-ux | **BLOCK（narrow）**：仅 A9 caption-key 表述不精确 | §10.1/L22/L414/smoke 9 把 A9 保留路径说成「选中 active bisub 轨时」；实际翻译完成路径无论此前选中哪条轨都会切到 active bisub 并写 caption key（改变全局偏好）；校对完成才要求 selected 已是 active 轨 | 全部采纳：§10.1/L22/L414 精确描述 A9 既有路径（用户在场观察到翻译完成 + 播放器正放本视频 → 无论原选中轨，切 active bisub + 写 key，改变全局偏好；显示/attach/校对完成不写）；smoke 9 增加 A9 正反用例；待 UX 复核 PASS |
 
-### 第四轮（rev.4，待 UX 最终确认）
+### 第四轮（rev.4，commit 8a76851）
 
 | Reviewer | 结果 | 关键意见 | 处理 |
 |---|---|---|---|
-| proofread-plan-ux（最终确认） | 待确认 | — | — |
+| proofread-plan-ux（最终确认） | **PASS** | rev.4 的 A9 caption-key 表述（L22/§4.7/§10.1/smoke 9）、译注长度 CJK≤24 且总≤60、§6.1 同步均已一致；仅 1 个非阻塞措辞建议（A9 假设 bullet 开头先说“不写”再讲例外） | 采纳并调整 A9 bullet 措辞；无 BLOCKER/MAJOR |
+| proofread-plan-tech（第三轮） | **PASS** | R-1…R-7 与 minors 均解决；4 个非阻塞 nit（译注长度措辞/§6.1 同步/src 脆弱性/.reviewed 写入点） | 已在 rev.4 全部处理；无 BLOCKER/MAJOR |
+
+**结论：计划 review 通过，可交用户审阅；未获用户批准前不执行。**
 
 ## 10. 待用户确认（审阅时）
 
