@@ -1,18 +1,18 @@
-From 9fbbcc9c724bd9a0217e60b2e9278c8588d4ccde Mon Sep 17 00:00:00 2001
+From 553f35c048346fe6f8a09fe6fa4942fe5542e98a Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:55:22 +0000
 Subject: [PATCH 81/81] 0083: Add detail options menu, proofread UX and
  translation-only rendering
 
 ---
- .../newpipe/bisub/BisubDetailController.java  | 650 +++++++++++++++---
+ .../newpipe/bisub/BisubDetailController.java  | 654 +++++++++++++++---
  .../newpipe/bisub/BisubSubtitleView.java      |  65 +-
  .../org/schabi/newpipe/player/Player.java     |  26 +
  .../newpipe/player/PlayerTracksController.kt  |  20 +
- 4 files changed, 649 insertions(+), 112 deletions(-)
+ 4 files changed, 653 insertions(+), 112 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
-index 8ad5fe033..ffa63afa0 100644
+index 8ad5fe033..2adb3e9a1 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
 @@ -8,6 +8,7 @@ import android.widget.Toast;
@@ -425,7 +425,7 @@ index 8ad5fe033..ffa63afa0 100644
          currentInfo = info;
          final String key = info.getServiceId() + ":" + info.getUrl();
          if (!key.equals(titleVideoKey)) {
-@@ -178,9 +388,18 @@ public final class BisubDetailController {
+@@ -178,9 +388,22 @@ public final class BisubDetailController {
              titleTranslateButton.setContentDescription(
                      context.getString(R.string.bisub_title_translate_desc));
          }
@@ -443,10 +443,14 @@ index 8ad5fe033..ffa63afa0 100644
 +        final long gen = generation;
 +        currentListener = createButtonListener(info, gen);
 +        manager.attachButton(info, currentListener);
++        // Render the reset state immediately as a fallback; a synchronous
++        // attachButton callback or an async progress/terminal callback will
++        // refine it with the real in-flight state.
++        applyButtonState();
      }
  
      // BISUB-BEGIN: translate the title with the configured profile, then
-@@ -201,7 +420,7 @@ public final class BisubDetailController {
+@@ -201,7 +424,7 @@ public final class BisubDetailController {
          if (titleTranslated != null) {
              DeArrowBinder.INSTANCE.cancel(titleView);
              if (titleShowingTranslation) {
@@ -455,7 +459,7 @@ index 8ad5fe033..ffa63afa0 100644
                      titleView.setText(titleOriginal);
                  }
                  titleShowingTranslation = false;
-@@ -215,9 +434,12 @@ public final class BisubDetailController {
+@@ -215,9 +438,12 @@ public final class BisubDetailController {
              }
              return;
          }
@@ -470,7 +474,7 @@ index 8ad5fe033..ffa63afa0 100644
          }
          titleOriginal = original;
          titleTranslationPending = true;
-@@ -253,22 +475,176 @@ public final class BisubDetailController {
+@@ -253,22 +479,176 @@ public final class BisubDetailController {
      }
      // BISUB-END
  
@@ -656,7 +660,7 @@ index 8ad5fe033..ffa63afa0 100644
              return;
          }
          final BisubManager manager = BisubManager.getInstance(context);
-@@ -287,10 +663,15 @@ public final class BisubDetailController {
+@@ -287,10 +667,15 @@ public final class BisubDetailController {
                      + (cached[i] ? context.getString(R.string.bisub_picker_cached_suffix) : "")
                      + (!usable ? context.getString(R.string.bisub_picker_incomplete_suffix) : "");
          }
@@ -676,7 +680,7 @@ index 8ad5fe033..ffa63afa0 100644
                      final BisubPrefs.ProviderProfile profile = profiles.get(which);
                      if (!BisubPrefs.configOf(context, profile).isUsable()) {
                          Toast.makeText(context, R.string.bisub_picker_incomplete_toast,
-@@ -300,34 +681,82 @@ public final class BisubDetailController {
+@@ -300,34 +685,82 @@ public final class BisubDetailController {
                      if (cached[which]) {
                          confirmRetranslate(info, profile);
                      } else {
@@ -771,7 +775,7 @@ index 8ad5fe033..ffa63afa0 100644
          currentInfo = null;
          titleVideoKey = null;
          titleOriginal = null;
-@@ -336,6 +765,5 @@ public final class BisubDetailController {
+@@ -336,6 +769,5 @@ public final class BisubDetailController {
          titleTranslationPending = false;
          button.setOnClickListener(null);
          titleTranslateButton.setOnClickListener(null);

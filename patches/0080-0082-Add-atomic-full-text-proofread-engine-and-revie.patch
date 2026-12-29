@@ -1,15 +1,15 @@
-From 9a63827515accd0ba4b8644b8403e86b204a992b Mon Sep 17 00:00:00 2001
+From 643188424a6607d41d24560fffb0c0d92d400962 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:55:22 +0000
 Subject: [PATCH 80/81] 0082: Add atomic full-text proofread engine and
  reviewed-state lifecycle
 
 ---
- .../schabi/newpipe/bisub/BisubManager.java    | 592 +++++++++++++++++-
- 1 file changed, 582 insertions(+), 10 deletions(-)
+ .../schabi/newpipe/bisub/BisubManager.java    | 717 +++++++++++++++++-
+ 1 file changed, 682 insertions(+), 35 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index a7c82a252..a43ee7585 100644
+index a7c82a252..061f6ac1e 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -137,6 +137,15 @@ public final class BisubManager {
@@ -28,7 +28,7 @@ index a7c82a252..a43ee7585 100644
      /**
       * Display name (and player track language) of the bilingual track that
       * the playback resolver appends to the subtitle selection menu once a
-@@ -203,6 +212,18 @@ public final class BisubManager {
+@@ -203,6 +212,26 @@ public final class BisubManager {
      private static final ConcurrentHashMap<String, int[]> LAST_PROGRESS =
              new ConcurrentHashMap<>();
  
@@ -44,10 +44,18 @@ index a7c82a252..a43ee7585 100644
 +    private static final ConcurrentHashMap<String, int[]> LAST_REVIEW_PROGRESS =
 +            new ConcurrentHashMap<>();
 +
++    /**
++     * Serializes listener registration with progress/terminal callbacks. This
++     * closes the window where a listener attaches just as a proofread finishes
++     * (it would otherwise miss the terminal callback or receive a replay after
++     * onProofreadFinished and stay stuck in PROOFREADING).
++     */
++    private static final Object LISTENER_LOCK = new Object();
++
      private static final Handler MAIN = new Handler(Looper.getMainLooper());
  
      private static volatile BisubManager sInstance;
-@@ -276,6 +297,25 @@ public final class BisubManager {
+@@ -276,6 +305,25 @@ public final class BisubManager {
           * @param success whether the complete bilingual file was written
           */
          void onFinished(boolean success);
@@ -73,7 +81,7 @@ index a7c82a252..a43ee7585 100644
      }
  
      /**
-@@ -286,6 +326,7 @@ public final class BisubManager {
+@@ -286,6 +334,7 @@ public final class BisubManager {
          @NonNull final String cacheKey;
          @NonNull final File cacheFile;
          @NonNull final File doneFile;
@@ -81,7 +89,7 @@ index a7c82a252..a43ee7585 100644
          @NonNull final SubtitlesStream source;
          @NonNull final BisubPrefs.Config cfg;
          /** Display title of the video, recorded in the metadata sidecar. */
-@@ -294,12 +335,14 @@ public final class BisubManager {
+@@ -294,12 +343,14 @@ public final class BisubManager {
  
          @SuppressWarnings("checkstyle:ParameterNumber")
          CacheTarget(@NonNull final String cacheKey, @NonNull final File cacheFile,
@@ -97,7 +105,7 @@ index a7c82a252..a43ee7585 100644
              this.source = source;
              this.cfg = cfg;
              this.videoTitle = videoTitle;
-@@ -377,7 +420,9 @@ public final class BisubManager {
+@@ -377,7 +428,9 @@ public final class BisubManager {
          final File cacheFile = new File(new File(appContext.getFilesDir(), CACHE_DIR),
                  fileName + ".vtt");
          final File doneFile = new File(cacheFile.getParentFile(), fileName + ".done");
@@ -108,7 +116,20 @@ index a7c82a252..a43ee7585 100644
                  info.getName(), info.getId());
      }
  
-@@ -397,6 +442,7 @@ public final class BisubManager {
+@@ -388,6 +441,12 @@ public final class BisubManager {
+     private static boolean isDone(@NonNull final CacheTarget target) {
+         if (!target.doneFile.exists()
+                 || !target.cacheFile.exists() || target.cacheFile.length() == 0) {
++            // An orphan .reviewed can remain if the process died between the
++            // reviewed write and .done; clean it, but never while a proofread
++            // is committing (.reviewed is written just before .done).
++            if (!REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++                target.reviewedFile.delete();
++            }
+             return false;
+         }
+         if (isCompleteCache(target.cacheFile)) {
+@@ -397,6 +456,7 @@ public final class BisubManager {
          // source-only cues on screen with no way to tell they were never
          // translated. Drop the stale marker (keep the .vtt for resume) so the
          // next tap repairs the missing lines instead of reporting "done".
@@ -116,7 +137,7 @@ index a7c82a252..a43ee7585 100644
          if (target.doneFile.delete()) {
              BisubLog.w("Cache: dropped stale done marker for incomplete file "
                      + target.cacheFile.getName());
-@@ -453,6 +499,12 @@ public final class BisubManager {
+@@ -453,6 +513,12 @@ public final class BisubManager {
              return;
          }
          if (isDone(target)) {
@@ -129,7 +150,7 @@ index a7c82a252..a43ee7585 100644
              BisubLog.i("Button: video " + target.videoId + " is already translated");
              listener.onFinished(true);
              return;
-@@ -481,6 +533,13 @@ public final class BisubManager {
+@@ -481,12 +547,25 @@ public final class BisubManager {
              listener.onUnavailable();
              return;
          }
@@ -143,7 +164,19 @@ index a7c82a252..a43ee7585 100644
          if (isDone(target)) {
              listener.onFinished(true);
              return;
-@@ -496,14 +555,17 @@ public final class BisubManager {
+         }
+         final boolean alreadyRunning = IN_FLIGHT.containsKey(target.cacheKey);
+         registerListener(target, listener);
++        if (isDone(target)) {
++            // The translation finished between the initial check and listener
++            // registration; registerListener already posted onFinished(true),
++            // so do not post onStarting or start a second translation.
++            return;
++        }
+         if (!alreadyRunning) {
+             MAIN.post(listener::onStarting);
+             BisubLog.i("Translation: starting video " + target.videoId
+@@ -496,14 +575,17 @@ public final class BisubManager {
          IN_FLIGHT.computeIfAbsent(target.cacheKey, key -> WORKER.submit(() -> {
              try {
                  generateAndCache(target);
@@ -164,7 +197,7 @@ index a7c82a252..a43ee7585 100644
              } finally {
                  IN_FLIGHT.remove(key);
              }
-@@ -544,14 +606,376 @@ public final class BisubManager {
+@@ -544,14 +626,402 @@ public final class BisubManager {
          if (target == null) {
              return false;
          }
@@ -255,10 +288,11 @@ index a7c82a252..a43ee7585 100644
 +                BisubLog.e("Proofread: video " + target.videoId + " failed", t);
 +                ok = false;
 +            } finally {
-+                REVIEW_IN_FLIGHT.remove(key);
-+                LAST_REVIEW_PROGRESS.remove(key);
++                // Removes REVIEW_IN_FLIGHT/progress, removes listeners and
++                // posts the terminal callback atomically under LISTENER_LOCK
++                // (write disk -> remove in-flight -> notify).
++                notifyProofreadFinished(key, ok);
 +            }
-+            notifyProofreadFinished(key, ok);
 +            if (fatal instanceof Error) {
 +                throw (Error) fatal;
 +            }
@@ -486,25 +520,50 @@ index a7c82a252..a43ee7585 100644
 +                } catch (final SubtitleTranslator.TranslationTruncatedException e) {
 +                    if (sources.size() > 1 && depth < PROOFREAD_MAX_SPLIT_DEPTH) {
 +                        final int mid = sources.size() / 2;
-+                        final int leftAfterEnd = Math.min(sources.size(),
-+                                mid + BisubProofreadLogic.CONTEXT_LINES);
++                        // Context for the two children combines the parent's
++                        // outer context with the sibling lines, keeping at
++                        // most CONTEXT_LINES on each side.
++                        final int localAfterCount = Math.min(sources.size() - mid,
++                                BisubProofreadLogic.CONTEXT_LINES);
++                        final List<String> leftAfterSources = new ArrayList<>(
++                                sources.subList(mid, mid + localAfterCount));
++                        final List<String> leftAfterDrafts = new ArrayList<>(
++                                drafts.subList(mid, mid + localAfterCount));
++                        final int extraAfter = BisubProofreadLogic.CONTEXT_LINES
++                                - localAfterCount;
++                        if (extraAfter > 0 && !afterSources.isEmpty()) {
++                            final int take = Math.min(extraAfter, afterSources.size());
++                            leftAfterSources.addAll(afterSources.subList(0, take));
++                            leftAfterDrafts.addAll(afterDrafts.subList(0, take));
++                        }
 +                        final ReviewJobResult left = runWindow(
 +                                new ArrayList<>(sources.subList(0, mid)),
 +                                new ArrayList<>(drafts.subList(0, mid)),
 +                                beforeSources, beforeDrafts,
-+                                sources.subList(mid, leftAfterEnd),
-+                                drafts.subList(mid, leftAfterEnd),
++                                leftAfterSources, leftAfterDrafts,
 +                                title, depth + 1);
 +                        if (!left.success) {
 +                            return ReviewJobResult.fail();
 +                        }
-+                        final int rightBeforeStart = Math.max(0,
-+                                mid - BisubProofreadLogic.CONTEXT_LINES);
++                        final int localBeforeCount = Math.min(mid,
++                                BisubProofreadLogic.CONTEXT_LINES);
++                        final List<String> rightBeforeSources = new ArrayList<>(
++                                sources.subList(mid - localBeforeCount, mid));
++                        final List<String> rightBeforeDrafts = new ArrayList<>(
++                                drafts.subList(mid - localBeforeCount, mid));
++                        final int extraBefore = BisubProofreadLogic.CONTEXT_LINES
++                                - localBeforeCount;
++                        if (extraBefore > 0 && !beforeSources.isEmpty()) {
++                            final int take = Math.min(extraBefore, beforeSources.size());
++                            rightBeforeSources.addAll(0, beforeSources.subList(
++                                    beforeSources.size() - take, beforeSources.size()));
++                            rightBeforeDrafts.addAll(0, beforeDrafts.subList(
++                                    beforeDrafts.size() - take, beforeDrafts.size()));
++                        }
 +                        final ReviewJobResult right = runWindow(
 +                                new ArrayList<>(sources.subList(mid, sources.size())),
 +                                new ArrayList<>(drafts.subList(mid, drafts.size())),
-+                                sources.subList(rightBeforeStart, mid),
-+                                drafts.subList(rightBeforeStart, mid),
++                                rightBeforeSources, rightBeforeDrafts,
 +                                afterSources, afterDrafts, title, depth + 1);
 +                        if (!right.success) {
 +                            return ReviewJobResult.fail();
@@ -541,7 +600,7 @@ index a7c82a252..a43ee7585 100644
      /**
       * Makes the given profile the active one and starts (or joins) the
       * background translation of a video with it. Activating the profile
-@@ -563,11 +987,22 @@ public final class BisubManager {
+@@ -563,11 +1033,22 @@ public final class BisubManager {
       * @param listener the listener receiving progress and the final result
       * @param profile  the profile to translate with and to activate
       */
@@ -567,7 +626,7 @@ index a7c82a252..a43ee7585 100644
      }
  
      /**
-@@ -765,6 +1200,7 @@ public final class BisubManager {
+@@ -765,6 +1246,7 @@ public final class BisubManager {
              if (file.getName().endsWith(".vtt") && sibling(file, ".done").exists()) {
                  if (!isCompleteCache(file)) {
                      sibling(file, ".done").delete();
@@ -575,7 +634,7 @@ index a7c82a252..a43ee7585 100644
                      BisubLog.w("Cache: hiding incomplete entry " + file.getName());
                      continue;
                  }
-@@ -825,6 +1261,10 @@ public final class BisubManager {
+@@ -825,6 +1307,10 @@ public final class BisubManager {
              if (deleteCachedSubtitle(entries.get(i))) {
                  deleted++;
              } else {
@@ -586,7 +645,7 @@ index a7c82a252..a43ee7585 100644
                  break;
              }
          }
-@@ -863,11 +1303,28 @@ public final class BisubManager {
+@@ -863,11 +1349,28 @@ public final class BisubManager {
       * @return whether the subtitle file is gone
       */
      public boolean deleteCachedSubtitle(@NonNull final CachedSubtitle entry) {
@@ -615,24 +674,52 @@ index a7c82a252..a43ee7585 100644
      /**
       * Builds the description of one cache entry from its metadata sidecar,
       * with fallbacks for entries that have none.
-@@ -996,6 +1453,16 @@ public final class BisubManager {
-         // otherwise it would receive every callback twice.
-         list.remove(listener);
-         list.add(listener);
-+        if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
-+            final int[] reviewProgress = LAST_REVIEW_PROGRESS.get(target.cacheKey);
-+            if (reviewProgress != null) {
-+                MAIN.post(() -> listener.onProofreadProgress(
-+                        reviewProgress[0], reviewProgress[1]));
-+            } else {
-+                MAIN.post(listener::onProofreadStarting);
+@@ -990,15 +1493,35 @@ public final class BisubManager {
+      */
+     private static void registerListener(@NonNull final CacheTarget target,
+                                          @NonNull final ButtonListener listener) {
+-        final CopyOnWriteArrayList<ButtonListener> list = LISTENERS.computeIfAbsent(
+-                target.cacheKey, key -> new CopyOnWriteArrayList<>());
+-        // A listener re-tapping the button must not be registered twice,
+-        // otherwise it would receive every callback twice.
+-        list.remove(listener);
+-        list.add(listener);
+-        final int[] progress = LAST_PROGRESS.get(target.cacheKey);
+-        if (progress != null) {
+-            MAIN.post(() -> listener.onProgress(progress[0], progress[1]));
++        synchronized (LISTENER_LOCK) {
++            final CopyOnWriteArrayList<ButtonListener> list = LISTENERS.computeIfAbsent(
++                    target.cacheKey, key -> new CopyOnWriteArrayList<>());
++            // A listener re-tapping the button must not be registered twice,
++            // otherwise it would receive every callback twice.
++            list.remove(listener);
++            list.add(listener);
++            if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++                final int[] reviewProgress = LAST_REVIEW_PROGRESS.get(target.cacheKey);
++                if (reviewProgress != null) {
++                    MAIN.post(() -> listener.onProofreadProgress(
++                            reviewProgress[0], reviewProgress[1]));
++                } else {
++                    MAIN.post(listener::onProofreadStarting);
++                }
++                return;
 +            }
-+            return;
-+        }
-         final int[] progress = LAST_PROGRESS.get(target.cacheKey);
-         if (progress != null) {
-             MAIN.post(() -> listener.onProgress(progress[0], progress[1]));
-@@ -1013,6 +1480,10 @@ public final class BisubManager {
++            if (isDone(target)) {
++                // The proofread/translation finished between the caller's
++                // check and this registration: it already removed its
++                // previous listeners, so give the new listener the terminal
++                // replay directly (never a late progress replay).
++                MAIN.post(() -> listener.onFinished(true));
++                return;
++            }
++            final int[] progress = LAST_PROGRESS.get(target.cacheKey);
++            if (progress != null) {
++                MAIN.post(() -> listener.onProgress(progress[0], progress[1]));
++            }
+         }
+     }
+ 
+@@ -1013,6 +1536,10 @@ public final class BisubManager {
       */
      private void generateAndCache(@NonNull final CacheTarget target) throws IOException {
          final long deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS;
@@ -643,7 +730,7 @@ index a7c82a252..a43ee7585 100644
          // Embedded tracks (BiliBili SRT) already carry their content; only URL
          // tracks need the HTTP download (and its ReCaptcha handling).
          final String original = target.source.isUrl()
-@@ -1215,7 +1686,23 @@ public final class BisubManager {
+@@ -1215,7 +1742,23 @@ public final class BisubManager {
          if (!target.cacheFile.exists()) {
              atomicWriteCache(target.cacheFile, VttParser.composeBilingual(cues, translationMap));
          }
@@ -667,7 +754,7 @@ index a7c82a252..a43ee7585 100644
          atomicWriteCache(target.doneFile, "");
          notifyFinished(target.cacheKey, true);
          Log.i(TAG, "Bilingual subtitles generated: " + translatedCount + "/"
-@@ -1226,6 +1713,57 @@ public final class BisubManager {
+@@ -1226,6 +1769,58 @@ public final class BisubManager {
          notifyReady(appContext, translatedCount, totalTarget);
      }
  
@@ -716,33 +803,87 @@ index a7c82a252..a43ee7585 100644
 +                throw (Error) t;
 +            }
 +            return false;
-+        } finally {
-+            REVIEW_IN_FLIGHT.remove(key);
-+            LAST_REVIEW_PROGRESS.remove(key);
 +        }
++        // REVIEW_IN_FLIGHT/LAST_REVIEW_PROGRESS stay set until the translation
++        // worker commits .meta/.reviewed/.done and notifyFinished removes them
++        // atomically, so a late attach/delete can never slip into the commit
++        // gap (it would see isProofreading=false while .done is still absent).
 +    }
 +
      @NonNull
      private static List<String> missingTexts(@NonNull final List<String> targetTexts,
                                               @NonNull final Map<String, String> translations) {
-@@ -1319,6 +1857,41 @@ public final class BisubManager {
+@@ -1288,14 +1883,16 @@ public final class BisubManager {
+      */
+     private static void notifyProgress(@NonNull final String cacheKey, final int translated,
+                                        final int total) {
+-        LAST_PROGRESS.put(cacheKey, new int[]{translated, total});
+-        final List<ButtonListener> list = LISTENERS.get(cacheKey);
+-        if (list != null) {
+-            MAIN.post(() -> {
+-                for (final ButtonListener listener : list) {
+-                    listener.onProgress(translated, total);
+-                }
+-            });
++        synchronized (LISTENER_LOCK) {
++            LAST_PROGRESS.put(cacheKey, new int[]{translated, total});
++            final List<ButtonListener> list = LISTENERS.get(cacheKey);
++            if (list != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : list) {
++                        listener.onProgress(translated, total);
++                    }
++                });
++            }
          }
      }
  
+@@ -1308,14 +1905,65 @@ public final class BisubManager {
+      * @param success  whether the complete bilingual file was written
+      */
+     private static void notifyFinished(@NonNull final String cacheKey, final boolean success) {
+-        LAST_PROGRESS.remove(cacheKey);
+-        final List<ButtonListener> list = LISTENERS.remove(cacheKey);
+-        if (list != null) {
+-            MAIN.post(() -> {
+-                for (final ButtonListener listener : list) {
+-                    listener.onFinished(success);
+-                }
+-            });
++        synchronized (LISTENER_LOCK) {
++            // Translation completion also ends an automatic proofread that ran
++            // inside generateAndCache; clear its state under the same lock that
++            // gates listener registration/replay.
++            REVIEW_IN_FLIGHT.remove(cacheKey);
++            LAST_REVIEW_PROGRESS.remove(cacheKey);
++            LAST_PROGRESS.remove(cacheKey);
++            final List<ButtonListener> list = LISTENERS.remove(cacheKey);
++            if (list != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : list) {
++                        listener.onFinished(success);
++                    }
++                });
++            }
++        }
++    }
++
 +    /**
 +     * Records proofread progress and forwards it to attached listeners on the
 +     * main thread. Only top-level windows are counted.
 +     */
 +    private static void notifyProofreadProgress(@NonNull final String cacheKey,
 +                                               final int done, final int total) {
-+        LAST_REVIEW_PROGRESS.put(cacheKey, new int[] {done, total});
-+        final List<ButtonListener> list = LISTENERS.get(cacheKey);
-+        if (list != null) {
-+            MAIN.post(() -> {
-+                for (final ButtonListener listener : list) {
-+                    listener.onProofreadProgress(done, total);
-+                }
-+            });
++        synchronized (LISTENER_LOCK) {
++            LAST_REVIEW_PROGRESS.put(cacheKey, new int[] {done, total});
++            final List<ButtonListener> list = LISTENERS.get(cacheKey);
++            if (list != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : list) {
++                        listener.onProofreadProgress(done, total);
++                    }
++                });
++            }
 +        }
 +    }
 +
@@ -753,21 +894,25 @@ index a7c82a252..a43ee7585 100644
 +     */
 +    private static void notifyProofreadFinished(@NonNull final String cacheKey,
 +                                                final boolean success) {
-+        LAST_REVIEW_PROGRESS.remove(cacheKey);
-+        final List<ButtonListener> list = LISTENERS.remove(cacheKey);
-+        if (list != null) {
-+            MAIN.post(() -> {
-+                for (final ButtonListener listener : list) {
-+                    listener.onProofreadFinished(success);
-+                }
-+            });
-+        }
-+    }
-+
-     /**
-      * Merges adjacent cues that carry the same text and overlap (or touch)
-      * in time into a single cue that spans both. Auto-generated tracks use
-@@ -1622,8 +2195,7 @@ public final class BisubManager {
++        synchronized (LISTENER_LOCK) {
++            // write disk -> remove in-flight -> remove listeners -> post, all
++            // under the registration lock so a listener attaching concurrently
++            // either receives this callback or a clean onFinished(true) replay
++            // from registerListener, never both and never a stale progress.
++            REVIEW_IN_FLIGHT.remove(cacheKey);
++            LAST_REVIEW_PROGRESS.remove(cacheKey);
++            final List<ButtonListener> list = LISTENERS.remove(cacheKey);
++            if (list != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : list) {
++                        listener.onProofreadFinished(success);
++                    }
++                });
++            }
+         }
+     }
+ 
+@@ -1622,8 +2270,7 @@ public final class BisubManager {
      private static void notifyReady(@NonNull final Context context,
                                      final int translated, final int total) {
          MAIN.post(() -> Toast.makeText(context,
