@@ -1,6 +1,6 @@
 # ByPipe 双语字幕：全文校对、译文/双语显示与译注 实现计划（rev.4）
 
-> **面向 AI 代理的工作者：** 必需子技能：使用 `subagent-driven-development`（推荐）或 `executing-plans` 逐任务实现此计划；步骤使用 `- [ ]` 复选框跟踪进度。本计划经独立 review 通过并交用户审阅后，才允许开始执行（当前状态：**实现与补丁已完成，分支 CI 绿，独立 code review PASS；未合并 main、未发布 bypipe-5，Task 7 待用户另行授权**）。
+> **面向 AI 代理的工作者：** 必需子技能：使用 `subagent-driven-development`（推荐）或 `executing-plans` 逐任务实现此计划；步骤使用 `- [ ]` 复选框跟踪进度。本计划经独立 review 通过并交用户审阅后，才允许开始执行（当前状态：**已合并 main 并发布 bypipe-5；CI 绿、独立 code review PASS、Release 与 APK 已验证**）。
 
 **目标：** 在现有 LLM 双语字幕管线之后增加可选的全文校对，在详情页「双语」按钮上提供「只显示译文 / 双语 / 全文校对 / 重新翻译」选项，并让对争议词、专业名词、生僻词、双关语等必要内容带简短译注。
 
@@ -540,7 +540,7 @@ static Map<Integer,String> proofreadBatch(BisubProofreadLogic.ReviewWindow windo
 
 ### Task 7（需另行授权）：合并与发布 bypipe-5
 
-- [ ] 用户明确批准执行并另行批准发布后：
+- [x] 用户明确批准执行并另行批准发布后：
   - 合并实现 PR 到 main（GitHub 网页/API "Create a merge commit" → web-flow 签名，绿色 ✅）；**合并即视为发布授权**（因会改动 `patches/**` 指纹触发 schedule 自动发布）；合并前检查 queued/in-progress schedule；合并后立即 dispatch `publish_release=true` 并取消抢跑 run。
   - 验证 release/APK/签名/`.upstream-state`；发布说明包含全文校对/显示模式/译注、默认关/成本、已知限制。
 - 未获发布授权前**只保留功能分支与 CI 产物**，不合并 main、不发布。
@@ -669,3 +669,13 @@ static Map<Integer,String> proofreadBatch(BisubProofreadLogic.ReviewWindow windo
   - 第一轮 reviewer：无 BLOCKER/MAJOR；3 MINOR + 1 NIT 已修复并 PASS：①手动校对 0 改动也刷新/创建 `.meta`；②新增 `bisub_toast_proofread_needs_translation`（中英）替换误用失败文案；③translation worker 捕获 `Throwable` 先回调失败再重抛 `Error`；④proofread 进度路径不再在主线程重读/解析整份 VTT。另自行收紧：parser 拒绝对象/代码围栏后的 trailing 内容、规则 6 明示允许规则 7 译注、`zh_`/`cmn_`/`yue_` token、`noteExceedsLimit(null)` 安全。
   - 第二轮 reviewer2：无 BLOCKER/MAJOR；5 个窄竞争/边界 MINOR 已修复并 PASS：①新增 `LISTENER_LOCK` 串行化监听器注册与进度/终态回调，`registerListener` 在 review 已结束时回放 `onFinished(true)`，手动校对 worker 在 finally 调 `notifyProofreadFinished` 原子清理；②自动校对不再提前清 `REVIEW_IN_FLIGHT`，由 `notifyFinished` 在 `.done` 后统一清理；③`isDone` 缺失标记分支仅在非校对中清孤儿 `.reviewed`；④二分窗口上下文合并父级外层 tail/head 并封顶 10；⑤`attach` 后立即 `applyButtonState()`，`startTranslation` 注册后复核 `isDone` 防重复启动/`onStarting`。残留一个亚毫秒 `startProofread` join 竞争（新 listener 收到 `onFinished(true)` 而非 `onProofreadFinished(true)`，不会卡死，仅少一次刷新/toast），不阻塞。
 - **未验证项**：§6.3 真机 smoke 1–11（真实交互、旋转/重进、点词禁用、真实 LLM 译注质量与校对效果、免费引擎提示、播放器选中轨刷新、设置页显示模式在下次选轨生效）；真实 release 发布 `bypipe-5`（Task 7 需另行授权）。
+
+
+## 12. 发布记录（`bypipe-5`，2026-12-29）
+
+- **授权与合并**：用户批准发布；实现 PR #4（`feat/bisub-proofread-display-modes` → `main`）PR 校验 run `52537951767` success 后，以 **Create a merge commit** 合并：merge commit `aef9a85aa94c8f84d37defccc63a7074dc5d84b6`（committer `GitHub`，`verification.verified=true`，author `Yutsuki`）。
+- **发布执行**：合并后 push 校验 run `52539578588` success（`publish_release=false`，验证构建）；随即 dispatch `build.yml` `publish_release=true`（run `52539615039`，ref `main`）success：Build release APK、Verify release APK signature、Run bisub unit tests、Upload APK artifact、Verify release tag is unused、Create release、record-state 全部成功；发布完成于 14:30 UTC，未出现抢跑 schedule（下一 cron 16:17 UTC）。
+- **发布产物**：tag `bypipe-5` 指向 `aef9a85aa94c8f84d37defccc63a7074dc5d84b6`（web-flow 签名，Verified ✅）；Release `ByPipe 5.7.1-ByPipe5`（2026-12-29T14:30:40Z）含 4 个 ABI APK；发布说明已补充全文校对/显示模式/译注、默认关、成本与不可取消、已知限制、构建与证书信息。
+- **发布 APK 验证**（下载 release 的 `arm64-v8a` 资产）：`com.bypipe.app`，`5.7.1-ByPipe5` / versionCode `10000504` / targetSdk 36；证书 SHA-256 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；dex 含 6 个关键类；新增资源 10 项；与 validation APK 一致。
+- **上游状态**：`record-state` 提交 `1471251` 更新 `.upstream-state`：client `994c63ddd3596e713557ba0db6caec796c705f24`、extractor `3f0e7424adbfa2656668c7055dcbfe7aa81f1b27`、`status=success`、`patch_hash=c58870ab73506a58e94e2952f18980f0ecec5bb90edde804e412075c31be6ca6`。
+- **仍未验证**：真机 smoke 1–11（旋转/重进、点词禁用、播放器选轨刷新、设置页显示模式下次生效）、真实 LLM 译注质量与校对效果、真实免费引擎提示交互。
