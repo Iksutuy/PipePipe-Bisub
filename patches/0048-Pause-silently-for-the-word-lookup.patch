@@ -1,7 +1,7 @@
 From aff46204558e9a4426b89bef769751602cead146 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Fri, 23 Oct 2026 16:06:43 +0800
-Subject: [PATCH 48/76] Pause silently for the word lookup
+Subject: [PATCH 48/81] Pause silently for the word lookup
 
 Tapping a word paused the video through the regular pause() path,
 and the playback state controller reacts to every PAUSED transition

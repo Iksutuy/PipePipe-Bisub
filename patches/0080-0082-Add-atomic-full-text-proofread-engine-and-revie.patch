@@ -1,0 +1,927 @@
+From 643188424a6607d41d24560fffb0c0d92d400962 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 11:55:22 +0000
+Subject: [PATCH 80/81] 0082: Add atomic full-text proofread engine and
+ reviewed-state lifecycle
+
+---
+ .../schabi/newpipe/bisub/BisubManager.java    | 717 +++++++++++++++++-
+ 1 file changed, 682 insertions(+), 35 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
+index a7c82a252..061f6ac1e 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
+@@ -137,6 +137,15 @@ public final class BisubManager {
+     private static final int REPAIR_BATCH_SIZE = 5;
+     /** How many repair passes are attempted for still-missing lines. */
+     private static final int REPAIR_MAX_PASSES = 2;
++    /** Independent budget for a full-text proofread pass (translation has its own). */
++    private static final long PROOFREAD_BUDGET_MS = 10 * 60_000L;
++    /** Attempts per proofread window for transient errors. */
++    private static final int PROOFREAD_MAX_ATTEMPTS = 2;
++    /** Maximum recursion depth when splitting a truncated proofread window. */
++    private static final int PROOFREAD_MAX_SPLIT_DEPTH = 3;
++    /** Sidecar marker written only after a complete, committed proofread. */
++    @NonNull
++    private static final String REVIEWED_SUFFIX = ".reviewed";
+     /**
+      * Display name (and player track language) of the bilingual track that
+      * the playback resolver appends to the subtitle selection menu once a
+@@ -203,6 +212,26 @@ public final class BisubManager {
+     private static final ConcurrentHashMap<String, int[]> LAST_PROGRESS =
+             new ConcurrentHashMap<>();
+ 
++    /**
++     * Cache keys with a proofread running (manual or the automatic pass after
++     * translation). Guards cache deletion/re-translation and lets attach
++     * replay proofread progress instead of translation progress.
++     */
++    private static final ConcurrentHashMap<String, Boolean> REVIEW_IN_FLIGHT =
++            new ConcurrentHashMap<>();
++
++    /** Last proofread progress per cache key, for late/attached listeners. */
++    private static final ConcurrentHashMap<String, int[]> LAST_REVIEW_PROGRESS =
++            new ConcurrentHashMap<>();
++
++    /**
++     * Serializes listener registration with progress/terminal callbacks. This
++     * closes the window where a listener attaches just as a proofread finishes
++     * (it would otherwise miss the terminal callback or receive a replay after
++     * onProofreadFinished and stay stuck in PROOFREADING).
++     */
++    private static final Object LISTENER_LOCK = new Object();
++
+     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+ 
+     private static volatile BisubManager sInstance;
+@@ -276,6 +305,25 @@ public final class BisubManager {
+          * @param success whether the complete bilingual file was written
+          */
+         void onFinished(boolean success);
++
++        /** A proofread was requested or attached to. */
++        default void onProofreadStarting() { }
++
++        /**
++         * Proofread window progress.
++         *
++         * @param done  windows finished so far
++         * @param total total top-level windows
++         */
++        default void onProofreadProgress(int done, int total) { }
++
++        /**
++         * The proofread ended. On failure the previous translation and its
++         * reviewed state are untouched.
++         *
++         * @param success whether the proofread completed and was committed
++         */
++        default void onProofreadFinished(boolean success) { }
+     }
+ 
+     /**
+@@ -286,6 +334,7 @@ public final class BisubManager {
+         @NonNull final String cacheKey;
+         @NonNull final File cacheFile;
+         @NonNull final File doneFile;
++        @NonNull final File reviewedFile;
+         @NonNull final SubtitlesStream source;
+         @NonNull final BisubPrefs.Config cfg;
+         /** Display title of the video, recorded in the metadata sidecar. */
+@@ -294,12 +343,14 @@ public final class BisubManager {
+ 
+         @SuppressWarnings("checkstyle:ParameterNumber")
+         CacheTarget(@NonNull final String cacheKey, @NonNull final File cacheFile,
+-                    @NonNull final File doneFile, @NonNull final SubtitlesStream source,
++                    @NonNull final File doneFile, @NonNull final File reviewedFile,
++                    @NonNull final SubtitlesStream source,
+                     @NonNull final BisubPrefs.Config cfg,
+                     @Nullable final String videoTitle, @NonNull final String videoId) {
+             this.cacheKey = cacheKey;
+             this.cacheFile = cacheFile;
+             this.doneFile = doneFile;
++            this.reviewedFile = reviewedFile;
+             this.source = source;
+             this.cfg = cfg;
+             this.videoTitle = videoTitle;
+@@ -377,7 +428,9 @@ public final class BisubManager {
+         final File cacheFile = new File(new File(appContext.getFilesDir(), CACHE_DIR),
+                 fileName + ".vtt");
+         final File doneFile = new File(cacheFile.getParentFile(), fileName + ".done");
+-        return new CacheTarget(cacheKey, cacheFile, doneFile, source, cfg,
++        final File reviewedFile = new File(cacheFile.getParentFile(),
++                fileName + REVIEWED_SUFFIX);
++        return new CacheTarget(cacheKey, cacheFile, doneFile, reviewedFile, source, cfg,
+                 info.getName(), info.getId());
+     }
+ 
+@@ -388,6 +441,12 @@ public final class BisubManager {
+     private static boolean isDone(@NonNull final CacheTarget target) {
+         if (!target.doneFile.exists()
+                 || !target.cacheFile.exists() || target.cacheFile.length() == 0) {
++            // An orphan .reviewed can remain if the process died between the
++            // reviewed write and .done; clean it, but never while a proofread
++            // is committing (.reviewed is written just before .done).
++            if (!REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++                target.reviewedFile.delete();
++            }
+             return false;
+         }
+         if (isCompleteCache(target.cacheFile)) {
+@@ -397,6 +456,7 @@ public final class BisubManager {
+         // source-only cues on screen with no way to tell they were never
+         // translated. Drop the stale marker (keep the .vtt for resume) so the
+         // next tap repairs the missing lines instead of reporting "done".
++        target.reviewedFile.delete();
+         if (target.doneFile.delete()) {
+             BisubLog.w("Cache: dropped stale done marker for incomplete file "
+                     + target.cacheFile.getName());
+@@ -453,6 +513,12 @@ public final class BisubManager {
+             return;
+         }
+         if (isDone(target)) {
++            if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++                BisubLog.i("Button: video " + target.videoId
++                        + " is already translated; proofread in progress");
++                registerListener(target, listener);
++                return;
++            }
+             BisubLog.i("Button: video " + target.videoId + " is already translated");
+             listener.onFinished(true);
+             return;
+@@ -481,12 +547,25 @@ public final class BisubManager {
+             listener.onUnavailable();
+             return;
+         }
++        if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++            // A proofread is running; keep the current button state and do
++            // not start or join a translation.
++            BisubLog.w("Translation: ignoring start request for video "
++                    + target.videoId + " while proofreading");
++            return;
++        }
+         if (isDone(target)) {
+             listener.onFinished(true);
+             return;
+         }
+         final boolean alreadyRunning = IN_FLIGHT.containsKey(target.cacheKey);
+         registerListener(target, listener);
++        if (isDone(target)) {
++            // The translation finished between the initial check and listener
++            // registration; registerListener already posted onFinished(true),
++            // so do not post onStarting or start a second translation.
++            return;
++        }
+         if (!alreadyRunning) {
+             MAIN.post(listener::onStarting);
+             BisubLog.i("Translation: starting video " + target.videoId
+@@ -496,14 +575,17 @@ public final class BisubManager {
+         IN_FLIGHT.computeIfAbsent(target.cacheKey, key -> WORKER.submit(() -> {
+             try {
+                 generateAndCache(target);
+-            } catch (final Exception e) {
+-                Log.w(TAG, "Bilingual subtitle generation failed", e);
+-                BisubLog.e("Translation: video " + target.videoId + " failed", e);
++            } catch (final Throwable t) {
++                Log.w(TAG, "Bilingual subtitle generation failed", t);
++                BisubLog.e("Translation: video " + target.videoId + " failed", t);
+                 final File dump = BisubLog.persistLastFailure(appContext);
+                 if (dump != null) {
+                     BisubLog.i("Translation: failure log dumped to " + dump.getName());
+                 }
+                 notifyFinished(key, false);
++                if (t instanceof Error) {
++                    throw (Error) t;
++                }
+             } finally {
+                 IN_FLIGHT.remove(key);
+             }
+@@ -544,14 +626,402 @@ public final class BisubManager {
+         if (target == null) {
+             return false;
+         }
++        if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++            BisubLog.w("Cache: refusing to delete " + target.cacheFile.getName()
++                    + " while proofreading");
++            return false;
++        }
+         BisubLog.i("Cache: deleting the bilingual subtitle of video "
+                 + target.videoId + " for profile '" + profile.name
+                 + "' to re-translate it");
+         sibling(target.cacheFile, ".done").delete();
+         sibling(target.cacheFile, ".meta").delete();
++        target.reviewedFile.delete();
+         return target.cacheFile.delete() || !target.cacheFile.exists();
+     }
+ 
++    /**
++     * @param info the stream info of the video
++     * @return whether the active profile already has a completed translation
++     */
++    public boolean hasCompletedTranslation(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        return target != null && isDone(target);
++    }
++
++    /**
++     * @param info the stream info of the video
++     * @return whether the active profile's completed translation was proofread
++     */
++    public boolean isProofread(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        return target != null && isDone(target) && target.reviewedFile.exists();
++    }
++
++    /**
++     * @param info the stream info of the video
++     * @return whether a proofread (manual or automatic) is running for it
++     */
++    public boolean isProofreading(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        return target != null && REVIEW_IN_FLIGHT.containsKey(target.cacheKey);
++    }
++
++    /**
++     * @param info the stream info of the video
++     * @return whether the active profile is an LLM that supports proofreading
++     */
++    public boolean isProofreadSupported(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        return target != null
++                && !SubtitleTranslator.isTraditionalEngine(target.cfg.provider);
++    }
++
++    /**
++     * Starts (or joins) a full-text proofread of the already completed cache
++     * of the active profile. The cache is modified only when every window
++     * succeeds and the reviewed result is committed atomically; any failure
++     * keeps the previous cache and its reviewed marker untouched.
++     *
++     * @param info     the stream info of the video
++     * @param listener listener receiving proofread progress/completion
++     * @return false when the video has no completed cache, the active profile
++     *         is not an LLM, or a translation is still in flight
++     */
++    public boolean startProofread(@NonNull final StreamInfo info,
++                                  @NonNull final ButtonListener listener) {
++        cleanLegacyCacheOnce();
++        final CacheTarget target = resolveCacheTarget(info);
++        if (target == null || !isDone(target)
++                || SubtitleTranslator.isTraditionalEngine(target.cfg.provider)) {
++            return false;
++        }
++        final String key = target.cacheKey;
++        if (REVIEW_IN_FLIGHT.putIfAbsent(key, Boolean.TRUE) != null) {
++            registerListener(target, listener);
++            return true;
++        }
++        registerListener(target, listener);
++        WORKER.submit(() -> {
++            boolean ok = false;
++            Throwable fatal = null;
++            try {
++                ok = proofreadTarget(target);
++            } catch (final Throwable t) {
++                fatal = t;
++                Log.w(TAG, "Full-text proofread failed", t);
++                BisubLog.e("Proofread: video " + target.videoId + " failed", t);
++                ok = false;
++            } finally {
++                // Removes REVIEW_IN_FLIGHT/progress, removes listeners and
++                // posts the terminal callback atomically under LISTENER_LOCK
++                // (write disk -> remove in-flight -> notify).
++                notifyProofreadFinished(key, ok);
++            }
++            if (fatal instanceof Error) {
++                throw (Error) fatal;
++            }
++        });
++        BisubLog.i("Proofread: starting video " + target.videoId + " with engine '"
++                + target.cfg.provider + "'");
++        return true;
++    }
++
++    /**
++     * Loads the completed cache, proofreads it on a copy and commits the
++     * reviewed cache + {@code .reviewed} marker only when every window
++     * succeeded. Runs on a coordinator thread.
++     */
++    private boolean proofreadTarget(@NonNull final CacheTarget target) throws IOException {
++        final String content = new String(Files.readAllBytes(target.cacheFile.toPath()),
++                StandardCharsets.UTF_8);
++        final BisubProofreadLogic.ReviewSnapshot snapshot =
++                BisubProofreadLogic.loadReviewSnapshot(content);
++        if (snapshot == null) {
++            throw new IOException("Cached bilingual subtitle is incomplete or unreadable");
++        }
++        final long deadline = System.currentTimeMillis() + PROOFREAD_BUDGET_MS;
++        final ProofreadOutcome outcome = runProofread(target, snapshot.sources,
++                snapshot.translations, target.videoTitle, deadline);
++        if (!outcome.complete) {
++            BisubLog.w("Proofread: video " + target.videoId
++                    + " incomplete; cache and reviewed marker kept unchanged");
++            return false;
++        }
++        if (outcome.changed > 0) {
++            atomicWriteCache(target.cacheFile,
++                    VttParser.composeBilingual(snapshot.cues, outcome.candidate));
++        }
++        // Refresh/create the sidecar even when no line changed, so a legacy
++        // cache without .meta gains its title/model/counts after a proofread.
++        writeMetaQuietly(target, outcome.candidate.size(), snapshot.cues.size());
++        try {
++            atomicWriteCache(target.reviewedFile, "");
++        } catch (final Exception e) {
++            // The cache content is already the reviewed version; a missing
++            // marker is conservative (it never falsely claims reviewed).
++            Log.w(TAG, "Could not write reviewed marker", e);
++            BisubLog.w("Proofread: could not write reviewed marker for video "
++                    + target.videoId, e);
++        }
++        BisubLog.i("Proofread: video " + target.videoId + " done - "
++                + outcome.changed + " line(s) changed");
++        return true;
++    }
++
++    /**
++     * Runs the proofread on a copy of the base translations and returns an
++     * outcome; the base map is never modified.
++     */
++    @NonNull
++    private ProofreadOutcome runProofread(@NonNull final CacheTarget target,
++                                          @NonNull final List<String> sources,
++                                          @NonNull final Map<String, String> base,
++                                          @Nullable final String title,
++                                          final long deadline) {
++        final LinkedHashMap<String, String> candidate = new LinkedHashMap<>(base);
++        final List<BisubProofreadLogic.ReviewWindow> windows =
++                BisubProofreadLogic.buildReviewWindows(sources, candidate, title);
++        if (windows.isEmpty()) {
++            return new ProofreadOutcome(true, 0, candidate);
++        }
++        final int concurrency = Math.max(1,
++                Math.min(target.cfg.concurrency, windows.size()));
++        final ExecutorService pool = Executors.newFixedThreadPool(concurrency, runnable -> {
++            final Thread thread = new Thread(runnable, "bisub-proofread");
++            thread.setDaemon(true);
++            return thread;
++        });
++        final AtomicBoolean reviewAborted = new AtomicBoolean(false);
++        final List<Future<ReviewJobResult>> futures = new ArrayList<>(windows.size());
++        boolean complete = true;
++        int changed = 0;
++        int done = 0;
++        try {
++            for (final BisubProofreadLogic.ReviewWindow window : windows) {
++                futures.add(pool.submit(new ReviewJob(window, target.cfg, deadline,
++                        reviewAborted)));
++            }
++            pool.shutdown();
++            for (int index = 0; index < futures.size(); index++) {
++                ReviewJobResult result = null;
++                try {
++                    result = futures.get(index).get();
++                } catch (final InterruptedException e) {
++                    Thread.currentThread().interrupt();
++                    complete = false;
++                    break;
++                } catch (final ExecutionException e) {
++                    Log.w(TAG, "Proofread window execution failed", e.getCause());
++                    complete = false;
++                }
++                done++;
++                if (result == null || !result.success) {
++                    complete = false;
++                } else {
++                    changed += BisubProofreadLogic.applyReviewChanges(candidate,
++                            windows.get(index).sources, result.changes);
++                }
++                notifyProofreadProgress(target.cacheKey, done, futures.size());
++            }
++        } finally {
++            pool.shutdownNow();
++        }
++        if (reviewAborted.get() || done < windows.size()) {
++            complete = false;
++        }
++        return new ProofreadOutcome(complete, changed, candidate);
++    }
++
++    /** Result of one proofread window (local 1-based indices). */
++    private static final class ReviewJobResult {
++        final boolean success;
++        @NonNull final Map<Integer, String> changes;
++
++        private ReviewJobResult(final boolean success,
++                                @NonNull final Map<Integer, String> changes) {
++            this.success = success;
++            this.changes = changes;
++        }
++
++        @NonNull
++        static ReviewJobResult success(@NonNull final Map<Integer, String> changes) {
++            return new ReviewJobResult(true, changes);
++        }
++
++        @NonNull
++        static ReviewJobResult fail() {
++            return new ReviewJobResult(false, Collections.emptyMap());
++        }
++    }
++
++    /** Outcome of a proofread run; candidate is only used when complete. */
++    private static final class ProofreadOutcome {
++        final boolean complete;
++        final int changed;
++        @NonNull final Map<String, String> candidate;
++
++        ProofreadOutcome(final boolean complete, final int changed,
++                         @NonNull final Map<String, String> candidate) {
++            this.complete = complete;
++            this.changed = changed;
++            this.candidate = candidate;
++        }
++    }
++
++    /**
++     * One proofread window job with bounded retries and recursive splitting
++     * on truncation/context-limit errors. Mirrors {@link BatchJob}.
++     */
++    private static final class ReviewJob implements Callable<ReviewJobResult> {
++        @NonNull private final BisubProofreadLogic.ReviewWindow window;
++        @NonNull private final BisubPrefs.Config cfg;
++        private final long deadline;
++        @NonNull private final AtomicBoolean aborted;
++
++        ReviewJob(@NonNull final BisubProofreadLogic.ReviewWindow window,
++                  @NonNull final BisubPrefs.Config cfg, final long deadline,
++                  @NonNull final AtomicBoolean aborted) {
++            this.window = window;
++            this.cfg = cfg;
++            this.deadline = deadline;
++            this.aborted = aborted;
++        }
++
++        @Override
++        public ReviewJobResult call() {
++            if (aborted.get() || System.currentTimeMillis() >= deadline) {
++                return ReviewJobResult.fail();
++            }
++            return runWindow(new ArrayList<>(window.sources), new ArrayList<>(window.drafts),
++                    window.beforeSources, window.beforeDrafts,
++                    window.afterSources, window.afterDrafts, window.title, 0);
++        }
++
++        @NonNull
++        private ReviewJobResult runWindow(@NonNull final List<String> sources,
++                                          @NonNull final List<String> drafts,
++                                          @NonNull final List<String> beforeSources,
++                                          @NonNull final List<String> beforeDrafts,
++                                          @NonNull final List<String> afterSources,
++                                          @NonNull final List<String> afterDrafts,
++                                          @Nullable final String title,
++                                          final int depth) {
++            long waitMs = BATCH_RETRY_DELAY_MS;
++            for (int attempt = 1; attempt <= PROOFREAD_MAX_ATTEMPTS; attempt++) {
++                if (aborted.get() || System.currentTimeMillis() >= deadline) {
++                    return ReviewJobResult.fail();
++                }
++                if (attempt > 1) {
++                    final long sleepMs = waitMs;
++                    waitMs = BATCH_RETRY_DELAY_MS;
++                    try {
++                        Thread.sleep(sleepMs);
++                    } catch (final InterruptedException e) {
++                        Thread.currentThread().interrupt();
++                        return ReviewJobResult.fail();
++                    }
++                    if (aborted.get() || System.currentTimeMillis() >= deadline) {
++                        return ReviewJobResult.fail();
++                    }
++                }
++                try {
++                    final BisubProofreadLogic.ReviewWindow current =
++                            new BisubProofreadLogic.ReviewWindow(sources, drafts,
++                                    beforeSources, beforeDrafts, afterSources,
++                                    afterDrafts, title);
++                    return ReviewJobResult.success(
++                            SubtitleTranslator.proofreadBatch(current, cfg));
++                } catch (final SubtitleTranslator.TranslationConfigException e) {
++                    aborted.set(true);
++                    Log.e(TAG, "Proofread provider rejected the request: " + e.getMessage());
++                    BisubLog.e("Proofread: provider rejected the request: " + e.getMessage());
++                    return ReviewJobResult.fail();
++                } catch (final SubtitleTranslator.TranslationBusyException e) {
++                    waitMs = Math.max(BATCH_RETRY_DELAY_MS,
++                            Math.min(30000L, Math.max(0L, e.pauseMs)));
++                    Log.w(TAG, "Proofread provider busy (attempt " + attempt + "), waiting "
++                            + waitMs + " ms: " + e.getMessage());
++                } catch (final SubtitleTranslator.TranslationTruncatedException e) {
++                    if (sources.size() > 1 && depth < PROOFREAD_MAX_SPLIT_DEPTH) {
++                        final int mid = sources.size() / 2;
++                        // Context for the two children combines the parent's
++                        // outer context with the sibling lines, keeping at
++                        // most CONTEXT_LINES on each side.
++                        final int localAfterCount = Math.min(sources.size() - mid,
++                                BisubProofreadLogic.CONTEXT_LINES);
++                        final List<String> leftAfterSources = new ArrayList<>(
++                                sources.subList(mid, mid + localAfterCount));
++                        final List<String> leftAfterDrafts = new ArrayList<>(
++                                drafts.subList(mid, mid + localAfterCount));
++                        final int extraAfter = BisubProofreadLogic.CONTEXT_LINES
++                                - localAfterCount;
++                        if (extraAfter > 0 && !afterSources.isEmpty()) {
++                            final int take = Math.min(extraAfter, afterSources.size());
++                            leftAfterSources.addAll(afterSources.subList(0, take));
++                            leftAfterDrafts.addAll(afterDrafts.subList(0, take));
++                        }
++                        final ReviewJobResult left = runWindow(
++                                new ArrayList<>(sources.subList(0, mid)),
++                                new ArrayList<>(drafts.subList(0, mid)),
++                                beforeSources, beforeDrafts,
++                                leftAfterSources, leftAfterDrafts,
++                                title, depth + 1);
++                        if (!left.success) {
++                            return ReviewJobResult.fail();
++                        }
++                        final int localBeforeCount = Math.min(mid,
++                                BisubProofreadLogic.CONTEXT_LINES);
++                        final List<String> rightBeforeSources = new ArrayList<>(
++                                sources.subList(mid - localBeforeCount, mid));
++                        final List<String> rightBeforeDrafts = new ArrayList<>(
++                                drafts.subList(mid - localBeforeCount, mid));
++                        final int extraBefore = BisubProofreadLogic.CONTEXT_LINES
++                                - localBeforeCount;
++                        if (extraBefore > 0 && !beforeSources.isEmpty()) {
++                            final int take = Math.min(extraBefore, beforeSources.size());
++                            rightBeforeSources.addAll(0, beforeSources.subList(
++                                    beforeSources.size() - take, beforeSources.size()));
++                            rightBeforeDrafts.addAll(0, beforeDrafts.subList(
++                                    beforeDrafts.size() - take, beforeDrafts.size()));
++                        }
++                        final ReviewJobResult right = runWindow(
++                                new ArrayList<>(sources.subList(mid, sources.size())),
++                                new ArrayList<>(drafts.subList(mid, drafts.size())),
++                                rightBeforeSources, rightBeforeDrafts,
++                                afterSources, afterDrafts, title, depth + 1);
++                        if (!right.success) {
++                            return ReviewJobResult.fail();
++                        }
++                        final Map<Integer, String> merged = new LinkedHashMap<>();
++                        for (final Map.Entry<Integer, String> entry : left.changes.entrySet()) {
++                            merged.put(entry.getKey(), entry.getValue());
++                        }
++                        for (final Map.Entry<Integer, String> entry : right.changes.entrySet()) {
++                            merged.put(entry.getKey() + mid, entry.getValue());
++                        }
++                        return ReviewJobResult.success(merged);
++                    }
++                    Log.w(TAG, "Proofread reply truncated for " + sources.size()
++                            + " line(s) at depth " + depth);
++                    return ReviewJobResult.fail();
++                } catch (final IOException | JSONException e) {
++                    Log.w(TAG, "Proofread window attempt " + attempt + " failed: "
++                            + e.getMessage());
++                    BisubLog.w("Proofread: window attempt " + attempt + " failed: "
++                            + e.getMessage());
++                }
++            }
++            return ReviewJobResult.fail();
++        }
++    }
++
++    /** Shows the automatic-proofread failure toast; the draft stays usable. */
++    private void notifyAutoProofreadFailed() {
++        MAIN.post(() -> Toast.makeText(appContext,
++                R.string.bisub_toast_proofread_auto_failed, Toast.LENGTH_LONG).show());
++    }
++
+     /**
+      * Makes the given profile the active one and starts (or joins) the
+      * background translation of a video with it. Activating the profile
+@@ -563,11 +1033,22 @@ public final class BisubManager {
+      * @param listener the listener receiving progress and the final result
+      * @param profile  the profile to translate with and to activate
+      */
+-    public void startTranslationWithProfile(@NonNull final StreamInfo info,
+-                                            @NonNull final ButtonListener listener,
+-                                            @NonNull final BisubPrefs.ProviderProfile profile) {
++    public boolean startTranslationWithProfile(@NonNull final StreamInfo info,
++                                               @NonNull final ButtonListener listener,
++                                               @NonNull final BisubPrefs.ProviderProfile profile) {
++        if (isProofreading(info)) {
++            BisubLog.w("Translation: refusing profile switch while the video is proofreading");
++            return false;
++        }
++        final CacheTarget chosen =
++                resolveCacheTarget(info, BisubPrefs.configOf(appContext, profile));
++        if (chosen != null && REVIEW_IN_FLIGHT.containsKey(chosen.cacheKey)) {
++            BisubLog.w("Translation: refusing profile switch; its cache is proofreading");
++            return false;
++        }
+         BisubPrefs.setActiveProfileId(appContext, profile.id);
+         startTranslation(info, listener);
++        return true;
+     }
+ 
+     /**
+@@ -765,6 +1246,7 @@ public final class BisubManager {
+             if (file.getName().endsWith(".vtt") && sibling(file, ".done").exists()) {
+                 if (!isCompleteCache(file)) {
+                     sibling(file, ".done").delete();
++                    sibling(file, REVIEWED_SUFFIX).delete();
+                     BisubLog.w("Cache: hiding incomplete entry " + file.getName());
+                     continue;
+                 }
+@@ -825,6 +1307,10 @@ public final class BisubManager {
+             if (deleteCachedSubtitle(entries.get(i))) {
+                 deleted++;
+             } else {
++                // Stops pruning rather than skipping: a refusal means the
++                // entry is pinned by an in-flight proofread or cannot be
++                // removed, so deleting younger entries would leave an
++                // inconsistent cache; retry cleanup on the next run.
+                 break;
+             }
+         }
+@@ -863,11 +1349,28 @@ public final class BisubManager {
+      * @return whether the subtitle file is gone
+      */
+     public boolean deleteCachedSubtitle(@NonNull final CachedSubtitle entry) {
++        if (REVIEW_IN_FLIGHT.containsKey(cacheKeyOfVttFile(entry.file))) {
++            BisubLog.w("Cache: refusing to delete " + entry.file.getName()
++                    + " while proofreading");
++            return false;
++        }
+         sibling(entry.file, ".done").delete();
+         sibling(entry.file, ".meta").delete();
++        sibling(entry.file, REVIEWED_SUFFIX).delete();
+         return entry.file.delete() || !entry.file.exists();
+     }
+ 
++    @NonNull
++    private static String cacheKeyOfVttFile(@NonNull final File vttFile) {
++        final String name = vttFile.getName();
++        final String prefix = "v" + CACHE_VERSION + "-";
++        if (name.startsWith(prefix) && name.endsWith(".vtt")) {
++            return name.substring(prefix.length(), name.length() - ".vtt".length());
++        }
++        final int dot = name.lastIndexOf('.');
++        return dot > 0 ? name.substring(0, dot) : name;
++    }
++
+     /**
+      * Builds the description of one cache entry from its metadata sidecar,
+      * with fallbacks for entries that have none.
+@@ -990,15 +1493,35 @@ public final class BisubManager {
+      */
+     private static void registerListener(@NonNull final CacheTarget target,
+                                          @NonNull final ButtonListener listener) {
+-        final CopyOnWriteArrayList<ButtonListener> list = LISTENERS.computeIfAbsent(
+-                target.cacheKey, key -> new CopyOnWriteArrayList<>());
+-        // A listener re-tapping the button must not be registered twice,
+-        // otherwise it would receive every callback twice.
+-        list.remove(listener);
+-        list.add(listener);
+-        final int[] progress = LAST_PROGRESS.get(target.cacheKey);
+-        if (progress != null) {
+-            MAIN.post(() -> listener.onProgress(progress[0], progress[1]));
++        synchronized (LISTENER_LOCK) {
++            final CopyOnWriteArrayList<ButtonListener> list = LISTENERS.computeIfAbsent(
++                    target.cacheKey, key -> new CopyOnWriteArrayList<>());
++            // A listener re-tapping the button must not be registered twice,
++            // otherwise it would receive every callback twice.
++            list.remove(listener);
++            list.add(listener);
++            if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++                final int[] reviewProgress = LAST_REVIEW_PROGRESS.get(target.cacheKey);
++                if (reviewProgress != null) {
++                    MAIN.post(() -> listener.onProofreadProgress(
++                            reviewProgress[0], reviewProgress[1]));
++                } else {
++                    MAIN.post(listener::onProofreadStarting);
++                }
++                return;
++            }
++            if (isDone(target)) {
++                // The proofread/translation finished between the caller's
++                // check and this registration: it already removed its
++                // previous listeners, so give the new listener the terminal
++                // replay directly (never a late progress replay).
++                MAIN.post(() -> listener.onFinished(true));
++                return;
++            }
++            final int[] progress = LAST_PROGRESS.get(target.cacheKey);
++            if (progress != null) {
++                MAIN.post(() -> listener.onProgress(progress[0], progress[1]));
++            }
+         }
+     }
+ 
+@@ -1013,6 +1536,10 @@ public final class BisubManager {
+      */
+     private void generateAndCache(@NonNull final CacheTarget target) throws IOException {
+         final long deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS;
++        // A regeneration invalidates any earlier reviewed state; the marker is
++        // only rewritten below after the new translation (and optional
++        // proofread) has been committed.
++        target.reviewedFile.delete();
+         // Embedded tracks (BiliBili SRT) already carry their content; only URL
+         // tracks need the HTTP download (and its ReCaptcha handling).
+         final String original = target.source.isUrl()
+@@ -1215,7 +1742,23 @@ public final class BisubManager {
+         if (!target.cacheFile.exists()) {
+             atomicWriteCache(target.cacheFile, VttParser.composeBilingual(cues, translationMap));
+         }
++        boolean reviewed = false;
++        if (target.cfg.autoProofread
++                && !SubtitleTranslator.isTraditionalEngine(target.cfg.provider)) {
++            reviewed = runAutoProofread(target, targetTexts, translationMap, cues);
++        }
+         writeMetaQuietly(target, translatedCount, cues.size());
++        if (reviewed) {
++            try {
++                atomicWriteCache(target.reviewedFile, "");
++            } catch (final Exception e) {
++                // The reviewed cache is already on disk; a missing marker is
++                // conservative and must not fail the translation.
++                Log.w(TAG, "Could not write reviewed marker", e);
++                BisubLog.w("Proofread: could not write reviewed marker for video "
++                        + target.videoId, e);
++            }
++        }
+         atomicWriteCache(target.doneFile, "");
+         notifyFinished(target.cacheKey, true);
+         Log.i(TAG, "Bilingual subtitles generated: " + translatedCount + "/"
+@@ -1226,6 +1769,58 @@ public final class BisubManager {
+         notifyReady(appContext, translatedCount, totalTarget);
+     }
+ 
++    /**
++     * Runs the opt-in proofread over a freshly completed translation while it
++     * is still held in memory. Returns true only when every window succeeded;
++     * on failure the draft map is left untouched and the user gets a toast.
++     * The reviewed marker is written by the caller after the metadata sidecar.
++     */
++    private boolean runAutoProofread(@NonNull final CacheTarget target,
++                                     @NonNull final List<String> targetTexts,
++                                     @NonNull final Map<String, String> translationMap,
++                                     @NonNull final List<VttParser.Cue> cues) {
++        final String key = target.cacheKey;
++        if (REVIEW_IN_FLIGHT.putIfAbsent(key, Boolean.TRUE) != null) {
++            BisubLog.w("Proofread: automatic pass skipped; another proofread is running");
++            return false;
++        }
++        try {
++            BisubLog.i("Proofread: automatic pass for video " + target.videoId
++                    + " (" + targetTexts.size() + " lines)");
++            final ProofreadOutcome outcome = runProofread(target, targetTexts,
++                    translationMap, target.videoTitle,
++                    System.currentTimeMillis() + PROOFREAD_BUDGET_MS);
++            if (outcome.complete) {
++                translationMap.clear();
++                translationMap.putAll(outcome.candidate);
++                if (outcome.changed > 0) {
++                    atomicWriteCache(target.cacheFile,
++                            VttParser.composeBilingual(cues, translationMap));
++                }
++                BisubLog.i("Proofread: automatic pass for video " + target.videoId
++                        + " done - " + outcome.changed + " line(s) changed");
++                return true;
++            }
++            BisubLog.w("Proofread: automatic pass for video " + target.videoId
++                    + " incomplete; draft kept");
++            notifyAutoProofreadFailed();
++            return false;
++        } catch (final Throwable t) {
++            Log.w(TAG, "Automatic proofread failed", t);
++            BisubLog.e("Proofread: automatic pass for video " + target.videoId
++                    + " failed", t);
++            notifyAutoProofreadFailed();
++            if (t instanceof Error) {
++                throw (Error) t;
++            }
++            return false;
++        }
++        // REVIEW_IN_FLIGHT/LAST_REVIEW_PROGRESS stay set until the translation
++        // worker commits .meta/.reviewed/.done and notifyFinished removes them
++        // atomically, so a late attach/delete can never slip into the commit
++        // gap (it would see isProofreading=false while .done is still absent).
++    }
++
+     @NonNull
+     private static List<String> missingTexts(@NonNull final List<String> targetTexts,
+                                              @NonNull final Map<String, String> translations) {
+@@ -1288,14 +1883,16 @@ public final class BisubManager {
+      */
+     private static void notifyProgress(@NonNull final String cacheKey, final int translated,
+                                        final int total) {
+-        LAST_PROGRESS.put(cacheKey, new int[]{translated, total});
+-        final List<ButtonListener> list = LISTENERS.get(cacheKey);
+-        if (list != null) {
+-            MAIN.post(() -> {
+-                for (final ButtonListener listener : list) {
+-                    listener.onProgress(translated, total);
+-                }
+-            });
++        synchronized (LISTENER_LOCK) {
++            LAST_PROGRESS.put(cacheKey, new int[]{translated, total});
++            final List<ButtonListener> list = LISTENERS.get(cacheKey);
++            if (list != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : list) {
++                        listener.onProgress(translated, total);
++                    }
++                });
++            }
+         }
+     }
+ 
+@@ -1308,14 +1905,65 @@ public final class BisubManager {
+      * @param success  whether the complete bilingual file was written
+      */
+     private static void notifyFinished(@NonNull final String cacheKey, final boolean success) {
+-        LAST_PROGRESS.remove(cacheKey);
+-        final List<ButtonListener> list = LISTENERS.remove(cacheKey);
+-        if (list != null) {
+-            MAIN.post(() -> {
+-                for (final ButtonListener listener : list) {
+-                    listener.onFinished(success);
+-                }
+-            });
++        synchronized (LISTENER_LOCK) {
++            // Translation completion also ends an automatic proofread that ran
++            // inside generateAndCache; clear its state under the same lock that
++            // gates listener registration/replay.
++            REVIEW_IN_FLIGHT.remove(cacheKey);
++            LAST_REVIEW_PROGRESS.remove(cacheKey);
++            LAST_PROGRESS.remove(cacheKey);
++            final List<ButtonListener> list = LISTENERS.remove(cacheKey);
++            if (list != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : list) {
++                        listener.onFinished(success);
++                    }
++                });
++            }
++        }
++    }
++
++    /**
++     * Records proofread progress and forwards it to attached listeners on the
++     * main thread. Only top-level windows are counted.
++     */
++    private static void notifyProofreadProgress(@NonNull final String cacheKey,
++                                               final int done, final int total) {
++        synchronized (LISTENER_LOCK) {
++            LAST_REVIEW_PROGRESS.put(cacheKey, new int[] {done, total});
++            final List<ButtonListener> list = LISTENERS.get(cacheKey);
++            if (list != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : list) {
++                        listener.onProofreadProgress(done, total);
++                    }
++                });
++            }
++        }
++    }
++
++    /**
++     * Ends a proofread session: forgets progress and removes listeners before
++     * posting the terminal callback, so a stale listener cannot receive late
++     * progress after completion.
++     */
++    private static void notifyProofreadFinished(@NonNull final String cacheKey,
++                                                final boolean success) {
++        synchronized (LISTENER_LOCK) {
++            // write disk -> remove in-flight -> remove listeners -> post, all
++            // under the registration lock so a listener attaching concurrently
++            // either receives this callback or a clean onFinished(true) replay
++            // from registerListener, never both and never a stale progress.
++            REVIEW_IN_FLIGHT.remove(cacheKey);
++            LAST_REVIEW_PROGRESS.remove(cacheKey);
++            final List<ButtonListener> list = LISTENERS.remove(cacheKey);
++            if (list != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : list) {
++                        listener.onProofreadFinished(success);
++                    }
++                });
++            }
+         }
+     }
+ 
+@@ -1622,8 +2270,7 @@ public final class BisubManager {
+     private static void notifyReady(@NonNull final Context context,
+                                     final int translated, final int total) {
+         MAIN.post(() -> Toast.makeText(context,
+-                context.getString(R.string.bisub_toast_ready, translated, total,
+-                        BILINGUAL_TRACK_LANGUAGE),
++                context.getString(R.string.bisub_toast_ready, translated, total),
+                 Toast.LENGTH_LONG).show());
+     }
+ 
+-- 
+2.47.3
+

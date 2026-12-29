@@ -1,7 +1,7 @@
 From 3261fa95bdf8e3798a81a5e0cd1a901bef4ae1d4 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 07:57:40 +0800
-Subject: [PATCH 27/76] Show the BiPipe logo on a white splash screen
+Subject: [PATCH 27/81] Show the BiPipe logo on a white splash screen
 
 The opening theme's window background still drew the legacy
 PipePipe vector logo over the theme color, so cold starts kept

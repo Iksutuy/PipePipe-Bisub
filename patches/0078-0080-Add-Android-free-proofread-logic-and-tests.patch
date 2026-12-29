@@ -1,0 +1,771 @@
+From 3c1ad36dae18f3f9e7023fba13071d21b7b79d7a Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 11:39:04 +0000
+Subject: [PATCH 78/81] 0080: Add Android-free proofread logic and tests
+
+---
+ .../newpipe/bisub/BisubProofreadLogic.java    | 453 ++++++++++++++++++
+ .../bisub/BisubProofreadLogicTest.java        | 291 +++++++++++
+ 2 files changed, 744 insertions(+)
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
+ create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
+new file mode 100644
+index 000000000..772501e02
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
+@@ -0,0 +1,453 @@
++package org.schabi.newpipe.bisub;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++
++/**
++ * Android-free pure logic for the full-text proofread pass: windowing,
++ * guard rules, note parsing and cache snapshot reconstruction.
++ *
++ * <p>Keeping this class free of Android and {@code BisubManager} static
++ * initialization lets the unit tests run on the JVM without Robolectric.</p>
++ */
++public final class BisubProofreadLogic {
++
++    private BisubProofreadLogic() { }
++
++    /** Maximum lines in one proofread window. */
++    public static final int WINDOW_LINES = 60;
++    /** Maximum source + draft characters in one window. */
++    public static final int WINDOW_CHARS = 6000;
++    /** Maximum source + draft characters for the single-window shortcut. */
++    public static final int SINGLE_MAX_CHARS = 12000;
++    /** Neighbouring lines sent as read-only context for each window. */
++    public static final int CONTEXT_LINES = 10;
++    /** Absolute ceiling for a revised subtitle line (including notes). */
++    public static final int MAX_LINE_CHARS = 600;
++    /** Minimum allowance for a revised line. */
++    public static final int MIN_LINE_CHARS = 200;
++    /** Extra characters allowed on top of the draft length. */
++    public static final int LINE_EXTRA_CHARS = 100;
++    /** Maximum characters in one translator's note (including punctuation). */
++    public static final int MAX_NOTE_CHARS = 60;
++    /** Maximum Han/CJK characters in one translator's note. */
++    public static final int MAX_CJK_NOTE_CHARS = 24;
++    /** Maximum translator's notes per subtitle line. */
++    public static final int MAX_NOTES_PER_LINE = 1;
++
++    private static final String NOTE_ZH = "(译注:";
++    private static final String NOTE_EN = "(tn:";
++
++    /**
++     * One immutable proofread window. Indices are local to {@link #sources}
++     * (1-based in the prompt); context lists are read-only references.
++     */
++    public static final class ReviewWindow {
++        @NonNull public final List<String> sources;
++        @NonNull public final List<String> drafts;
++        @NonNull public final List<String> beforeSources;
++        @NonNull public final List<String> beforeDrafts;
++        @NonNull public final List<String> afterSources;
++        @NonNull public final List<String> afterDrafts;
++        @Nullable public final String title;
++
++        @SuppressWarnings("checkstyle:ParameterNumber")
++        public ReviewWindow(@NonNull final List<String> sources,
++                            @NonNull final List<String> drafts,
++                            @NonNull final List<String> beforeSources,
++                            @NonNull final List<String> beforeDrafts,
++                            @NonNull final List<String> afterSources,
++                            @NonNull final List<String> afterDrafts,
++                            @Nullable final String title) {
++            this.sources = Collections.unmodifiableList(new ArrayList<>(sources));
++            this.drafts = Collections.unmodifiableList(new ArrayList<>(drafts));
++            this.beforeSources = Collections.unmodifiableList(new ArrayList<>(beforeSources));
++            this.beforeDrafts = Collections.unmodifiableList(new ArrayList<>(beforeDrafts));
++            this.afterSources = Collections.unmodifiableList(new ArrayList<>(afterSources));
++            this.afterDrafts = Collections.unmodifiableList(new ArrayList<>(afterDrafts));
++            this.title = title;
++        }
++    }
++
++    /** A completed bilingual cache reconstructed into source-only cues. */
++    public static final class ReviewSnapshot {
++        @NonNull public final List<VttParser.Cue> cues;
++        @NonNull public final List<String> sources;
++        @NonNull public final Map<String, String> translations;
++
++        public ReviewSnapshot(@NonNull final List<VttParser.Cue> cues,
++                              @NonNull final List<String> sources,
++                              @NonNull final Map<String, String> translations) {
++            this.cues = Collections.unmodifiableList(new ArrayList<>(cues));
++            this.sources = Collections.unmodifiableList(new ArrayList<>(sources));
++            this.translations = Collections.unmodifiableMap(new LinkedHashMap<>(translations));
++        }
++    }
++
++    /**
++     * Splits the full subtitle into proofread windows. The single-window
++     * shortcut is allowed only when the subtitle has at most
++     * {@link #WINDOW_LINES} lines and at most {@link #SINGLE_MAX_CHARS}
++     * characters; otherwise every window is bounded by
++     * {@link #WINDOW_LINES}/{@link #WINDOW_CHARS}.
++     *
++     * @param sources unique source lines in playback order
++     * @param drafts  current translations keyed by source line
++     * @param title   video title, may be {@code null}
++     * @return windows covering every source line exactly once in {@code sources}
++     */
++    @NonNull
++    public static List<ReviewWindow> buildReviewWindows(
++            @NonNull final List<String> sources,
++            @NonNull final Map<String, String> drafts,
++            @Nullable final String title) {
++        final int count = sources.size();
++        final List<ReviewWindow> result = new ArrayList<>();
++        if (count == 0) {
++            return result;
++        }
++        final List<String> draftList = new ArrayList<>(count);
++        int totalChars = 0;
++        for (final String source : sources) {
++            final String draft = drafts.get(source) == null ? "" : drafts.get(source);
++            draftList.add(draft);
++            totalChars += source.length() + draft.length();
++        }
++        if (count <= WINDOW_LINES && totalChars <= SINGLE_MAX_CHARS) {
++            result.add(new ReviewWindow(sources, draftList,
++                    Collections.emptyList(), Collections.emptyList(),
++                    Collections.emptyList(), Collections.emptyList(), title));
++            return result;
++        }
++        int start = 0;
++        while (start < count) {
++            int end = start;
++            int chars = 0;
++            while (end < count) {
++                final int nextChars = sources.get(end).length() + draftList.get(end).length();
++                if (end > start && ((end - start) >= WINDOW_LINES
++                        || chars + nextChars > WINDOW_CHARS)) {
++                    break;
++                }
++                chars += nextChars;
++                end++;
++            }
++            final int beforeStart = Math.max(0, start - CONTEXT_LINES);
++            final int afterEnd = Math.min(count, end + CONTEXT_LINES);
++            result.add(new ReviewWindow(
++                    sources.subList(start, end),
++                    draftList.subList(start, end),
++                    sources.subList(beforeStart, start),
++                    draftList.subList(beforeStart, start),
++                    sources.subList(end, afterEnd),
++                    draftList.subList(end, afterEnd),
++                    title));
++            start = end;
++        }
++        return result;
++    }
++
++    /**
++     * Reconstructs the original source cues and translations from a completed
++     * bilingual WebVTT cache (line 1 = source, remaining lines = translation).
++     *
++     * @param vttContent cached bilingual WebVTT text
++     * @return snapshot, or {@code null} when the cache is missing, malformed
++     *         or incomplete
++     */
++    @Nullable
++    public static ReviewSnapshot loadReviewSnapshot(@Nullable final String vttContent) {
++        if (vttContent == null || vttContent.trim().isEmpty()) {
++            return null;
++        }
++        final List<VttParser.Cue> parsed;
++        try {
++            parsed = VttParser.parse(vttContent);
++        } catch (final Exception e) {
++            return null;
++        }
++        if (parsed.isEmpty()) {
++            return null;
++        }
++        final List<VttParser.Cue> cues = new ArrayList<>(parsed.size());
++        final List<String> sources = new ArrayList<>();
++        final Map<String, String> translations = new LinkedHashMap<>();
++        for (final VttParser.Cue cue : parsed) {
++            if (cue.lines.size() < 2) {
++                return null;
++            }
++            final String original = cue.lines.get(0).trim();
++            final String translated = String.join(" ",
++                    cue.lines.subList(1, cue.lines.size())).trim();
++            if (original.isEmpty() || translated.isEmpty()) {
++                return null;
++            }
++            final String existing = translations.get(original);
++            if (existing != null && !existing.equals(translated)) {
++                return null;
++            }
++            if (existing == null) {
++                translations.put(original, translated);
++                sources.add(original);
++            }
++            cues.add(new VttParser.Cue(cue.startMs, cue.endMs,
++                    Collections.singletonList(original)));
++        }
++        return new ReviewSnapshot(cues, sources, translations);
++    }
++
++    /**
++     * Applies parser-validated changed lines to a candidate translation map.
++     * The caller passes a copy so a failed proofread can discard every change.
++     *
++     * @param candidate     mutable copy of the translation map
++     * @param windowSources source lines of this window (1-based indices)
++     * @param changes       index (1-based) to revised translation
++     * @return number of accepted changes
++     */
++    public static int applyReviewChanges(@NonNull final Map<String, String> candidate,
++                                         @NonNull final List<String> windowSources,
++                                         @NonNull final Map<Integer, String> changes) {
++        int applied = 0;
++        for (final Map.Entry<Integer, String> entry : changes.entrySet()) {
++            final Integer index = entry.getKey();
++            final String raw = entry.getValue();
++            if (index == null || raw == null) {
++                continue;
++            }
++            final int i = index;
++            if (i < 1 || i > windowSources.size()) {
++                continue;
++            }
++            final String source = windowSources.get(i - 1);
++            final String draft = candidate.get(source);
++            if (draft == null) {
++                continue;
++            }
++            final String revised = raw.trim();
++            if (revised.isEmpty() || revised.equals(draft)) {
++                continue;
++            }
++            if (revised.equals(source) && !draft.equals(source)) {
++                continue;
++            }
++            final int limit = Math.min(MAX_LINE_CHARS,
++                    Math.max(MIN_LINE_CHARS, draft.length() + LINE_EXTRA_CHARS));
++            if (revised.length() > limit) {
++                continue;
++            }
++            if (countTranslatorNotes(revised) > MAX_NOTES_PER_LINE
++                    || noteExceedsLimit(revised)
++                    || countTranslatorNotes(revised) > countTranslatorNotes(draft) + 1) {
++                continue;
++            }
++            candidate.put(source, revised);
++            applied++;
++        }
++        return applied;
++    }
++
++    /**
++     * @param targetLanguage the target language label/code
++     * @return the opening marker used for a translator's note
++     */
++    @NonNull
++    static String noteMarker(@Nullable final String targetLanguage) {
++        return isChineseTarget(targetLanguage) ? "（译注：" : "(TN: ";
++    }
++
++    /**
++     * @param targetLanguage target language label/code
++     * @return whether the target should use the Chinese note marker
++     */
++    static boolean isChineseTarget(@Nullable final String targetLanguage) {
++        if (targetLanguage == null) {
++            return false;
++        }
++        final String lower = targetLanguage.trim().toLowerCase(Locale.ROOT);
++        if (lower.isEmpty()) {
++            return false;
++        }
++        if (lower.contains("chinese") || lower.contains("中文")) {
++            return true;
++        }
++        for (final String token : lower.split("[\\s,/()\\[\\]]+")) {
++            if (token.equals("zh") || token.startsWith("zh-")
++                    || token.startsWith("zh_")
++                    || token.equals("cmn") || token.startsWith("cmn-")
++                    || token.startsWith("cmn_")
++                    || token.equals("yue") || token.startsWith("yue-")
++                    || token.startsWith("yue_")) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /**
++     * Counts translator's notes, normalizing half/full-width parentheses and
++     * colons and case so variants cannot bypass the one-note guard.
++     *
++     * @param text translation text, may be {@code null}
++     * @return number of note markers found
++     */
++    public static int countTranslatorNotes(@Nullable final String text) {
++        if (text == null || text.isEmpty()) {
++            return 0;
++        }
++        final String normalized = normalizeNoteText(text);
++        int count = 0;
++        int from = 0;
++        while (from < normalized.length()) {
++            final int zh = normalized.indexOf(NOTE_ZH, from);
++            final int en = normalized.indexOf(NOTE_EN, from);
++            final int next;
++            if (zh < 0) {
++                next = en;
++            } else if (en < 0) {
++                next = zh;
++            } else {
++                next = Math.min(zh, en);
++            }
++            if (next < 0) {
++                break;
++            }
++            count++;
++            from = next + 1;
++        }
++        return count;
++    }
++
++    /**
++     * @param text translation text, may be {@code null}
++     * @return the longest translator's note body length, or 0 without notes
++     */
++    public static int maxTranslatorNoteLength(@Nullable final String text) {
++        final List<String> notes = extractNotes(text);
++        int max = 0;
++        for (final String note : notes) {
++            if (note.length() > max) {
++                max = note.length();
++            }
++        }
++        return max;
++    }
++
++    /**
++     * @param text translation text, may be {@code null}
++     * @return true when any note is unterminated, longer than
++     *         {@link #MAX_NOTE_CHARS}, or contains more than
++     *         {@link #MAX_CJK_NOTE_CHARS} Han characters
++     */
++    public static boolean noteExceedsLimit(@Nullable final String text) {
++        if (text == null || text.isEmpty()) {
++            return false;
++        }
++        final String normalized = normalizeNoteText(text);
++        int from = 0;
++        while (from < normalized.length()) {
++            final int zh = normalized.indexOf(NOTE_ZH, from);
++            final int en = normalized.indexOf(NOTE_EN, from);
++            final int start;
++            final int markerLength;
++            if (zh < 0 && en < 0) {
++                break;
++            } else if (zh < 0) {
++                start = en;
++                markerLength = NOTE_EN.length();
++            } else if (en < 0) {
++                start = zh;
++                markerLength = NOTE_ZH.length();
++            } else if (zh <= en) {
++                start = zh;
++                markerLength = NOTE_ZH.length();
++            } else {
++                start = en;
++                markerLength = NOTE_EN.length();
++            }
++            final int contentStart = start + markerLength;
++            final int close = normalized.indexOf(')', contentStart);
++            if (close < 0) {
++                return true;
++            }
++            final String body = normalized.substring(contentStart, close).trim();
++            if (body.length() > MAX_NOTE_CHARS || countHan(body) > MAX_CJK_NOTE_CHARS) {
++                return true;
++            }
++            from = close + 1;
++        }
++        return false;
++    }
++
++    @NonNull
++    private static List<String> extractNotes(@Nullable final String text) {
++        final List<String> notes = new ArrayList<>();
++        if (text == null || text.isEmpty()) {
++            return notes;
++        }
++        final String normalized = normalizeNoteText(text);
++        int from = 0;
++        while (from < normalized.length()) {
++            final int zh = normalized.indexOf(NOTE_ZH, from);
++            final int en = normalized.indexOf(NOTE_EN, from);
++            final int start;
++            final int markerLength;
++            if (zh < 0 && en < 0) {
++                break;
++            } else if (zh < 0) {
++                start = en;
++                markerLength = NOTE_EN.length();
++            } else if (en < 0) {
++                start = zh;
++                markerLength = NOTE_ZH.length();
++            } else if (zh <= en) {
++                start = zh;
++                markerLength = NOTE_ZH.length();
++            } else {
++                start = en;
++                markerLength = NOTE_EN.length();
++            }
++            final int contentStart = start + markerLength;
++            final int close = normalized.indexOf(')', contentStart);
++            final String body = close < 0
++                    ? normalized.substring(contentStart)
++                    : normalized.substring(contentStart, close);
++            notes.add(body.trim());
++            if (close < 0) {
++                break;
++            }
++            from = close + 1;
++        }
++        return notes;
++    }
++
++    @NonNull
++    private static String normalizeNoteText(@NonNull final String text) {
++        return text.replace('（', '(')
++                .replace('）', ')')
++                .replace('：', ':')
++                .toLowerCase(Locale.ROOT);
++    }
++
++    private static int countHan(@NonNull final String text) {
++        int count = 0;
++        for (int i = 0; i < text.length(); ) {
++            final int cp = text.codePointAt(i);
++            if ((cp >= 0x4E00 && cp <= 0x9FFF)
++                    || (cp >= 0x3400 && cp <= 0x4DBF)
++                    || (cp >= 0xF900 && cp <= 0xFAFF)
++                    || (cp >= 0x20000 && cp <= 0x2FA1F)) {
++                count++;
++            }
++            i += Character.charCount(cp);
++        }
++        return count;
++    }
++}
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java b/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
+new file mode 100644
+index 000000000..04d901651
+--- /dev/null
++++ b/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
+@@ -0,0 +1,291 @@
++package org.schabi.newpipe.bisub;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertNotNull;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++
++public class BisubProofreadLogicTest {
++
++    private static List<String> lines(final int count, final String prefix) {
++        final List<String> result = new ArrayList<>(count);
++        for (int i = 0; i < count; i++) {
++            result.add(prefix + i);
++        }
++        return result;
++    }
++
++    private static Map<String, String> drafts(final List<String> sources) {
++        final Map<String, String> result = new LinkedHashMap<>();
++        for (final String source : sources) {
++            result.put(source, "译:" + source);
++        }
++        return result;
++    }
++
++    private static Map<Integer, String> changes(final int index, final String revised) {
++        final Map<Integer, String> result = new LinkedHashMap<>();
++        result.put(index, revised);
++        return result;
++    }
++
++    @Test
++    public void shortSubtitleUsesSingleWindowWithoutContext() {
++        final List<String> sources = lines(30, "s");
++        final List<BisubProofreadLogic.ReviewWindow> windows =
++                BisubProofreadLogic.buildReviewWindows(sources, drafts(sources), "title");
++        assertEquals(1, windows.size());
++        final BisubProofreadLogic.ReviewWindow window = windows.get(0);
++        assertEquals(30, window.sources.size());
++        assertEquals(30, window.drafts.size());
++        assertTrue(window.beforeSources.isEmpty());
++        assertTrue(window.afterSources.isEmpty());
++        assertEquals("title", window.title);
++    }
++
++    @Test
++    public void sixtyOneShortLinesAlwaysSplitIntoTwoWindows() {
++        final List<String> sources = lines(61, "s");
++        final List<BisubProofreadLogic.ReviewWindow> windows =
++                BisubProofreadLogic.buildReviewWindows(sources, drafts(sources), null);
++        assertEquals(2, windows.size());
++        assertEquals(60, windows.get(0).sources.size());
++        assertEquals(1, windows.get(1).sources.size());
++        assertEquals(1, windows.get(0).afterSources.size());
++        assertEquals(10, windows.get(1).beforeSources.size());
++        assertEquals("s60", windows.get(0).afterSources.get(0));
++        assertEquals("s50", windows.get(1).beforeSources.get(0));
++    }
++
++    @Test
++    public void manyShortLinesRespectWindowLineLimitAndCoverEveryLineOnce() {
++        final List<String> sources = lines(1200, "x");
++        final List<BisubProofreadLogic.ReviewWindow> windows =
++                BisubProofreadLogic.buildReviewWindows(sources, drafts(sources), null);
++        assertEquals(20, windows.size());
++        final List<String> seen = new ArrayList<>();
++        for (final BisubProofreadLogic.ReviewWindow window : windows) {
++            assertTrue(window.sources.size() <= BisubProofreadLogic.WINDOW_LINES);
++            assertTrue(window.drafts.size() == window.sources.size());
++            assertTrue(window.beforeSources.size() <= BisubProofreadLogic.CONTEXT_LINES);
++            assertTrue(window.afterSources.size() <= BisubProofreadLogic.CONTEXT_LINES);
++            seen.addAll(window.sources);
++        }
++        assertEquals(sources, seen);
++    }
++
++    @Test
++    public void longLinesSplitByCharacterBudget() {
++        final List<String> sources = lines(100, "很长的一行字幕内容用来突破字符预算");
++        final Map<String, String> drafts = drafts(sources);
++        final List<BisubProofreadLogic.ReviewWindow> windows =
++                BisubProofreadLogic.buildReviewWindows(sources, drafts, null);
++        assertTrue(windows.size() > 1);
++        final List<String> seen = new ArrayList<>();
++        for (final BisubProofreadLogic.ReviewWindow window : windows) {
++            assertTrue(window.sources.size() <= BisubProofreadLogic.WINDOW_LINES);
++            assertTrue(window.sources.size() >= 1);
++            seen.addAll(window.sources);
++        }
++        assertEquals(sources, seen);
++    }
++
++    @Test
++    public void firstLineAlwaysIncludedEvenWhenOverBudget() {
++        final List<String> sources = Collections.singletonList(
++                "a".repeat(BisubProofreadLogic.WINDOW_CHARS + 10));
++        final List<BisubProofreadLogic.ReviewWindow> windows =
++                BisubProofreadLogic.buildReviewWindows(sources, drafts(sources), null);
++        assertEquals(1, windows.size());
++        assertEquals(sources, windows.get(0).sources);
++    }
++
++    @Test
++    public void appliesValidChangeAndRejectsUnsafeChanges() {
++        final List<String> sources = lines(3, "src");
++        final Map<String, String> candidate = drafts(sources);
++        final Map<Integer, String> all = new LinkedHashMap<>();
++        all.put(1, "corrected");
++        all.put(2, "");
++        all.put(3, "src2"); // echoes source while draft differs
++        all.put(0, "out-of-range");
++        all.put(4, "out-of-range");
++        all.put(null, "null-index");
++        final int applied = BisubProofreadLogic.applyReviewChanges(candidate, sources, all);
++        assertEquals(1, applied);
++        assertEquals("corrected", candidate.get("src0"));
++        assertEquals("译:src1", candidate.get("src1"));
++        assertEquals("译:src2", candidate.get("src2"));
++    }
++
++    @Test
++    public void ignoresEqualDraftAndUnknownSource() {
++        final List<String> sources = Arrays.asList("a", "b");
++        final Map<String, String> candidate = drafts(sources);
++        candidate.remove("b");
++        final Map<Integer, String> all = new LinkedHashMap<>();
++        all.put(1, "译:a");
++        all.put(2, "fixed b");
++        assertEquals(0, BisubProofreadLogic.applyReviewChanges(candidate, sources, all));
++    }
++
++    @Test
++    public void lengthGuardAllowsNormalFixesOnLongDraftsButRejectsExpansion() {
++        final String source = "source";
++        final String draft150 = "d".repeat(150);
++        final String draft250 = "d".repeat(250);
++
++        final Map<String, String> c150 = new LinkedHashMap<>();
++        c150.put(source, draft150);
++        final String fix150 = "f".repeat(200);
++        assertEquals(1, BisubProofreadLogic.applyReviewChanges(
++                c150, Collections.singletonList(source), changes(1, fix150)));
++        assertEquals(fix150, c150.get(source));
++
++        final Map<String, String> c150b = new LinkedHashMap<>();
++        c150b.put(source, draft150);
++        assertEquals(0, BisubProofreadLogic.applyReviewChanges(
++                c150b, Collections.singletonList(source), changes(1, "x".repeat(300))));
++
++        final Map<String, String> c250 = new LinkedHashMap<>();
++        c250.put(source, draft250);
++        final String fix250 = "f".repeat(300);
++        assertEquals(1, BisubProofreadLogic.applyReviewChanges(
++                c250, Collections.singletonList(source), changes(1, fix250)));
++        assertEquals(fix250, c250.get(source));
++
++        final Map<String, String> c250b = new LinkedHashMap<>();
++        c250b.put(source, draft250);
++        assertEquals(0, BisubProofreadLogic.applyReviewChanges(
++                c250b, Collections.singletonList(source), changes(1, "x".repeat(600))));
++    }
++
++    @Test
++    public void noteGuardsRejectMultipleTooLongAndMixedNotes() {
++        final String source = "src";
++        final String draft = "译文";
++
++        final Map<String, String> ok = new LinkedHashMap<>();
++        ok.put(source, draft);
++        final String shortNote = draft + "（译注：" + "汉".repeat(24) + "）";
++        assertEquals(1, BisubProofreadLogic.applyReviewChanges(
++                ok, Collections.singletonList(source), changes(1, shortNote)));
++        assertEquals(shortNote, ok.get(source));
++
++        final Map<String, String> tooManyCjk = new LinkedHashMap<>();
++        tooManyCjk.put(source, draft);
++        assertEquals(0, BisubProofreadLogic.applyReviewChanges(tooManyCjk,
++                Collections.singletonList(source),
++                changes(1, draft + "（译注：" + "汉".repeat(25) + "）")));
++
++        final Map<String, String> tooManyNotes = new LinkedHashMap<>();
++        tooManyNotes.put(source, draft);
++        assertEquals(0, BisubProofreadLogic.applyReviewChanges(tooManyNotes,
++                Collections.singletonList(source),
++                changes(1, draft + "（译注：甲）（译注：乙）")));
++
++        final Map<String, String> englishOk = new LinkedHashMap<>();
++        englishOk.put(source, draft);
++        final String enNote = draft + " (TN: " + "a".repeat(60) + ")";
++        assertEquals(1, BisubProofreadLogic.applyReviewChanges(englishOk,
++                Collections.singletonList(source), changes(1, enNote)));
++
++        final Map<String, String> englishLong = new LinkedHashMap<>();
++        englishLong.put(source, draft);
++        assertEquals(0, BisubProofreadLogic.applyReviewChanges(englishLong,
++                Collections.singletonList(source),
++                changes(1, draft + " (TN: " + "a".repeat(61) + ")")));
++
++        final Map<String, String> mixedLong = new LinkedHashMap<>();
++        mixedLong.put(source, draft);
++        assertEquals(0, BisubProofreadLogic.applyReviewChanges(mixedLong,
++                Collections.singletonList(source),
++                changes(1, draft + "（译注：" + "汉".repeat(20) + "a".repeat(45) + "）")));
++
++        final Map<String, String> unterminated = new LinkedHashMap<>();
++        unterminated.put(source, draft);
++        assertEquals(0, BisubProofreadLogic.applyReviewChanges(unterminated,
++                Collections.singletonList(source),
++                changes(1, draft + "（译注：没有闭合")));
++    }
++
++    @Test
++    public void countsHalfWidthFullWidthAndCaseVariants() {
++        assertEquals(0, BisubProofreadLogic.countTranslatorNotes(null));
++        assertEquals(0, BisubProofreadLogic.countTranslatorNotes("plain"));
++        assertEquals(1, BisubProofreadLogic.countTranslatorNotes("译文（译注：甲）"));
++        assertEquals(1, BisubProofreadLogic.countTranslatorNotes("译文(译注:甲)"));
++        assertEquals(1, BisubProofreadLogic.countTranslatorNotes("translation (TN: a)"));
++        assertEquals(1, BisubProofreadLogic.countTranslatorNotes("translation （tn：a）"));
++        assertEquals(2, BisubProofreadLogic.countTranslatorNotes(
++                "a（译注：甲） b (TN: x)"));
++        assertEquals(5, BisubProofreadLogic.maxTranslatorNoteLength("x（译注：abcde）"));
++        assertFalse(BisubProofreadLogic.noteExceedsLimit(null));
++        assertFalse(BisubProofreadLogic.noteExceedsLimit("plain"));
++        assertTrue(BisubProofreadLogic.noteExceedsLimit("x（译注：abc"));
++    }
++
++    @Test
++    public void targetLanguageSelectsChineseOrTnMarker() {
++        assertTrue(BisubProofreadLogic.isChineseTarget("Simplified Chinese"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("Traditional Chinese"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("zh"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("zh-CN"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("zh_CN"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("cmn"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("cmn-Hans"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("yue"));
++        assertTrue(BisubProofreadLogic.isChineseTarget("yue_HK"));
++        assertFalse(BisubProofreadLogic.isChineseTarget("Zhuang"));
++        assertFalse(BisubProofreadLogic.isChineseTarget("English"));
++        assertFalse(BisubProofreadLogic.isChineseTarget(null));
++        assertEquals("（译注：", BisubProofreadLogic.noteMarker("Simplified Chinese"));
++        assertEquals("(TN: ", BisubProofreadLogic.noteMarker("English"));
++    }
++
++    @Test
++    public void snapshotRoundTripPreservesTimingSourcesAndInlineNotes() {
++        final List<VttParser.Cue> cues = Arrays.asList(
++                new VttParser.Cue(1000L, 2000L, Collections.singletonList("Hello")),
++                new VttParser.Cue(3000L, 4000L, Collections.singletonList("World")));
++        final Map<String, String> translations = new LinkedHashMap<>();
++        translations.put("Hello", "你好（译注：问候语）");
++        translations.put("World", "世界");
++        final String vtt = VttParser.composeBilingual(cues, translations);
++
++        final BisubProofreadLogic.ReviewSnapshot snapshot =
++                BisubProofreadLogic.loadReviewSnapshot(vtt);
++        assertNotNull(snapshot);
++        assertEquals(2, snapshot.cues.size());
++        assertEquals(1000L, snapshot.cues.get(0).startMs);
++        assertEquals(2000L, snapshot.cues.get(0).endMs);
++        assertEquals(Collections.singletonList("Hello"), snapshot.cues.get(0).lines);
++        assertEquals(Collections.singletonList("World"), snapshot.cues.get(1).lines);
++        assertEquals(Arrays.asList("Hello", "World"), snapshot.sources);
++        assertEquals("你好（译注：问候语）", snapshot.translations.get("Hello"));
++        assertEquals("世界", snapshot.translations.get("World"));
++    }
++
++    @Test
++    public void snapshotRejectsIncompleteOrConflictingCaches() {
++        assertNull(BisubProofreadLogic.loadReviewSnapshot(null));
++        assertNull(BisubProofreadLogic.loadReviewSnapshot(""));
++        assertNull(BisubProofreadLogic.loadReviewSnapshot(
++                "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n\n"));
++
++        final String conflicting = "WEBVTT\n\n"
++                + "00:00:01.000 --> 00:00:02.000\nHello\n你好\n\n"
++                + "00:00:03.000 --> 00:00:04.000\nHello\n您好\n\n";
++        assertNull(BisubProofreadLogic.loadReviewSnapshot(conflicting));
++    }
++}
+-- 
+2.47.3
+
