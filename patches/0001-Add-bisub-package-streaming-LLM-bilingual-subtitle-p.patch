@@ -1,7 +1,7 @@
-From 0aee39a469865a24f84abc772fdbcf2f82f6554b Mon Sep 17 00:00:00 2001
+From 00de4a48319d2ec52eed573630e2bfcf91829c2f Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 09:37:34 +0800
-Subject: [PATCH 01/51] Add bisub package: streaming LLM bilingual subtitle
+Subject: [PATCH 01/61] Add bisub package: streaming LLM bilingual subtitle
  pipeline
 
 Self-contained package (org.schabi.newpipe.bisub) with no new gradle
@@ -38,7 +38,7 @@ getUrlAndNonTorrentStreams).
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 new file mode 100644
-index 000000000..5484101f4
+index 0000000..5484101
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -0,0 +1,885 @@
@@ -929,7 +929,7 @@ index 000000000..5484101f4
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 new file mode 100644
-index 000000000..08dc46222
+index 0000000..08dc462
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -0,0 +1,174 @@
@@ -1109,7 +1109,7 @@ index 000000000..08dc46222
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java
 new file mode 100644
-index 000000000..85fad6e15
+index 0000000..85fad6e
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubStyle.java
 @@ -0,0 +1,55 @@
@@ -1170,7 +1170,7 @@ index 000000000..85fad6e15
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 new file mode 100644
-index 000000000..ac09cda42
+index 0000000..ac09cda
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java
 @@ -0,0 +1,300 @@
@@ -1476,7 +1476,7 @@ index 000000000..ac09cda42
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 new file mode 100644
-index 000000000..e06cd4d80
+index 0000000..e06cd4d
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -0,0 +1,241 @@
@@ -1723,7 +1723,7 @@ index 000000000..e06cd4d80
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java b/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java
 new file mode 100644
-index 000000000..a079ca45b
+index 0000000..a079ca4
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/VttParser.java
 @@ -0,0 +1,364 @@
@@ -2091,6 +2091,3 @@ index 000000000..a079ca45b
 +        return s.trim();
 +    }
 +}
--- 
-2.54.0.windows.1
-

@@ -1,7 +1,7 @@
-From fbe6e39a45bbd18cb62386968391d23a4eac118b Mon Sep 17 00:00:00 2001
+From 57440548d88facf9b02b6f5be6172c89dfbad050 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 13:54:18 +0800
-Subject: [PATCH 09/51] Support multiple translation provider profiles
+Subject: [PATCH 09/61] Support multiple translation provider profiles
 
 The single provider/model configuration becomes a list of named
 profiles (provider preset, base URL, API key, model, parallel
@@ -32,7 +32,7 @@ visible in the cache browser.
  6 files changed, 636 insertions(+), 25 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index a7353e695..7f33b5118 100644
+index a7353e6..7f33b51 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -2,13 +2,20 @@ package org.schabi.newpipe.bisub;
@@ -418,7 +418,7 @@ index a7353e695..7f33b5118 100644
  
      /**
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index e49f337ad..2f86d9966 100644
+index e49f337..2f86d99 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -9,6 +9,7 @@ import android.text.TextUtils;
@@ -779,11 +779,11 @@ index e49f337ad..2f86d9966 100644
          }
          if (isBlank(prefs.getString(getString(R.string.bisub_target_lang_key), null))) {
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 6a12cc7cf..1d8251e50 100644
+index 99b485e..7b3bab0 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1204,6 +1204,18 @@
- <string name="audio_quality_medium">中（约 128 kbps）</string>
+@@ -1301,6 +1301,18 @@
+ 
      <!-- Bilingual subtitles (bisub) -->
      <string name="bisub_settings_title">双语字幕</string>
 +
@@ -802,11 +802,11 @@ index 6a12cc7cf..1d8251e50 100644
      <string name="bisub_enable_summary">在视频页显示“双语字幕”按钮，按需生成并缓存翻译字幕</string>
      <string name="bisub_provider_title">提供商</string>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index d40f056c7..3af6ed8ba 100644
+index de594f9..d0505f4 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1887,6 +1887,9 @@
-     <string name="lock_screen_button_key" translatable="false">lock_screen_button</string>
+@@ -1930,6 +1930,9 @@
+ 
      <!-- Bilingual subtitles (bisub) -->
      <string name="bisub_enable_key">bisub_enable</string>
 +    <string name="bisub_profile_key">bisub_profile</string>
@@ -816,10 +816,10 @@ index d40f056c7..3af6ed8ba 100644
      <string name="bisub_base_url_key">bisub_base_url</string>
      <string name="bisub_api_key_key">bisub_api_key</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index e51a634f0..c677c7c29 100644
+index c0c67e1..17d0d9e 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1211,6 +1211,17 @@
+@@ -1317,6 +1317,17 @@ Only add repositories you trust.</string>
      <string name="bisub_settings_title">Bilingual subtitles</string>
      <string name="bisub_enable_title">Enable bilingual subtitles</string>
      <string name="bisub_enable_summary">Show a Bilingual button on video pages that generates translated subtitles on demand</string>
@@ -838,7 +838,7 @@ index e51a634f0..c677c7c29 100644
      <string name="bisub_provider_custom">Custom</string>
      <string name="bisub_provider_openai">OpenAI</string>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index afffeedf7..8959366ca 100644
+index afffeed..8959366 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -12,6 +12,12 @@
@@ -854,6 +854,3 @@ index afffeedf7..8959366ca 100644
      <ListPreference
          android:defaultValue="custom"
          android:entries="@array/bisub_provider_descriptions"
--- 
-2.54.0.windows.1
-

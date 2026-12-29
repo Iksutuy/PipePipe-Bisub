@@ -1,7 +1,7 @@
-From a12712da1b6b84165ec99fff9f16b44bce04b43f Mon Sep 17 00:00:00 2001
+From 45dd3dbee4bf6839ba44b807a9610d69e2eb2a02 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 09:37:41 +0800
-Subject: [PATCH 02/51] Add bilingual subtitle settings screen with provider
+Subject: [PATCH 02/61] Add bilingual subtitle settings screen with provider
  config and style editor
 
 - New BisubSettingsFragment registered in SettingsResourceRegistry and
@@ -19,11 +19,11 @@ Subject: [PATCH 02/51] Add bilingual subtitle settings screen with provider
  .../res/drawable/bisub_preview_background.xml |   8 +
  .../main/res/layout/dialog_bisub_style.xml    | 156 +++++++
  app/src/main/res/values-zh-rCN/strings.xml    |  60 ++-
- app/src/main/res/values/settings_keys.xml     |  34 ++
- app/src/main/res/values/strings.xml           |  62 ++-
+ app/src/main/res/values/settings_keys.xml     |  35 ++
+ app/src/main/res/values/strings.xml           |  61 ++-
  app/src/main/res/xml/bisub_settings.xml       |  75 +++
  app/src/main/res/xml/main_settings.xml        |   6 +
- 9 files changed, 839 insertions(+), 3 deletions(-)
+ 9 files changed, 840 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
  create mode 100644 app/src/main/res/drawable/bisub_preview_background.xml
  create mode 100644 app/src/main/res/layout/dialog_bisub_style.xml
@@ -31,7 +31,7 @@ Subject: [PATCH 02/51] Add bilingual subtitle settings screen with provider
 
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 new file mode 100644
-index 000000000..9fe2ea935
+index 0000000..9fe2ea9
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -0,0 +1,440 @@
@@ -476,7 +476,7 @@ index 000000000..9fe2ea935
 +    }
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java b/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
-index 009a7dd36..7d486cbc9 100644
+index bd78715..6bf0df4 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/SettingsResourceRegistry.java
 @@ -40,6 +40,7 @@ public final class SettingsResourceRegistry {
@@ -489,7 +489,7 @@ index 009a7dd36..7d486cbc9 100644
          add(BackupSettingsFragment.class, R.xml.backup_settings);
 diff --git a/app/src/main/res/drawable/bisub_preview_background.xml b/app/src/main/res/drawable/bisub_preview_background.xml
 new file mode 100644
-index 000000000..38d8aa75e
+index 0000000..38d8aa7
 --- /dev/null
 +++ b/app/src/main/res/drawable/bisub_preview_background.xml
 @@ -0,0 +1,8 @@
@@ -503,7 +503,7 @@ index 000000000..38d8aa75e
 +</shape>
 diff --git a/app/src/main/res/layout/dialog_bisub_style.xml b/app/src/main/res/layout/dialog_bisub_style.xml
 new file mode 100644
-index 000000000..a256c9ac3
+index 0000000..a256c9a
 --- /dev/null
 +++ b/app/src/main/res/layout/dialog_bisub_style.xml
 @@ -0,0 +1,156 @@
@@ -665,16 +665,16 @@ index 000000000..a256c9ac3
 +</ScrollView>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 48559beec..e346e3e18 100644
+index f638f77..d12eb37 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1202,5 +1202,61 @@
- <string name="remove_selected_from_playlist_confirm">确定要从播放列表中移除 %d 项吗？</string>
- <string name="audio_quality_high">高（最高比特率）</string>
- <string name="audio_quality_medium">中（约 128 kbps）</string>
--<string name="audio_quality_low">低（最低比特率，节省流量）</string>
+@@ -1298,4 +1298,62 @@
+ <string name="anti_bot_captcha_hint">%1$s 需要验证您不是机器人。</string>
+ <string name="anti_bot_captcha_action">验证</string>
+ <string name="anti_bot_unknown_service">此服务</string>
 -</resources>
 \ No newline at end of file
++
 +    <!-- Bilingual subtitles (bisub) -->
 +    <string name="bisub_settings_title">双语字幕</string>
 +    <string name="bisub_enable_title">启用双语字幕</string>
@@ -734,13 +734,14 @@ index 48559beec..e346e3e18 100644
 +    <string name="bisub_toast_failed">字幕翻译失败，请检查网络后重试</string>
 +</resources>
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 163e70263..fbd27022e 100644
+index a0fb76e..16d7ee6 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1885,4 +1885,38 @@
-         <item>@string/audio_quality_low</item>
-     </string-array>
-     <string name="lock_screen_button_key" translatable="false">lock_screen_button</string>
+@@ -1927,4 +1927,39 @@
+     <string name="reset_settings_key" translatable="false">reset_settings</string>
+     <string name="logout_keep_webview_session_key">logout_keep_webview_session</string>
+     <string name="login_session_refresh_time_key">login_session_refresh_time</string>
++
 +    <!-- Bilingual subtitles (bisub) -->
 +    <string name="bisub_enable_key">bisub_enable</string>
 +    <string name="bisub_provider_key">bisub_provider</string>
@@ -777,13 +778,13 @@ index 163e70263..fbd27022e 100644
 +    </string-array>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 31ea3e516..6abea7b27 100644
+index 4b86b39..8d45c99 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1206,4 +1206,64 @@
- <string name="audio_quality_low">Low (lowest bitrate, saves data)</string>
- <string name="lock_screen_button_title">Lock screen button</string>
- <string name="lock_screen_button_summary">Show a button in the fullscreen player to lock touch controls</string>
+@@ -1312,4 +1312,63 @@ Only add repositories you trust.</string>
+ <string name="comments_sort_top">Top comments</string>
+ <string name="plugin_revoked">Withdrawn by the repository maintainers. Uninstall it.</string>
+ <string name="plugin_revoked_reason">Withdrawn by the repository maintainers: %1$s. Uninstall it.</string>
 -</resources>
 \ No newline at end of file
 +
@@ -846,10 +847,9 @@ index 31ea3e516..6abea7b27 100644
 +    <string name="bisub_button_desc">Generate bilingual subtitles with a translation model</string>
 +    <string name="bisub_toast_failed">Subtitle translation failed. Check your connection and try again.</string>
 +</resources>
-+
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
 new file mode 100644
-index 000000000..305682886
+index 0000000..3056828
 --- /dev/null
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -0,0 +1,75 @@
@@ -930,7 +930,7 @@ index 000000000..305682886
 +</PreferenceScreen>
 \ No newline at end of file
 diff --git a/app/src/main/res/xml/main_settings.xml b/app/src/main/res/xml/main_settings.xml
-index e45b33762..13cad822c 100644
+index 322e906..38e6059 100644
 --- a/app/src/main/res/xml/main_settings.xml
 +++ b/app/src/main/res/xml/main_settings.xml
 @@ -10,6 +10,12 @@
@@ -946,6 +946,3 @@ index e45b33762..13cad822c 100644
      <PreferenceScreen
          android:fragment="org.schabi.newpipe.settings.GestureSettingsFragment"
          android:icon="@drawable/ic_button_pointer"
--- 
-2.54.0.windows.1
-

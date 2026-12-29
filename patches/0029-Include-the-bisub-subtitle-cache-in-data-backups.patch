@@ -1,7 +1,7 @@
-From 59e5854207e9427c257744a66fbe68da0158ea4a Mon Sep 17 00:00:00 2001
+From 7030368558308d18b680c46dd6c540da0cd326de Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 10:11:11 +0800
-Subject: [PATCH 29/51] Include the bisub subtitle cache in data backups
+Subject: [PATCH 29/61] Include the bisub subtitle cache in data backups
 
 The backup zip carried the database and every SharedPreferences
 entry, which already covers all bisub settings and provider
@@ -19,15 +19,15 @@ traversal inside the archive; backups without cache entries import
 unchanged.
 ---
  .../settings/BackupSettingsFragment.java      |  5 ++
- .../settings/ContentSettingsManager.kt        | 67 +++++++++++++++++++
+ .../settings/ContentSettingsManager.kt        | 66 +++++++++++++++++++
  .../newpipe/settings/NewPipeFileLocator.kt    |  2 +
- 3 files changed, 74 insertions(+)
+ 3 files changed, 73 insertions(+)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BackupSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BackupSettingsFragment.java
-index 66bb0c3ec..ae48c25e6 100644
+index 8bd644a..5104065 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BackupSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BackupSettingsFragment.java
-@@ -228,6 +228,11 @@ public class BackupSettingsFragment extends BasePreferenceFragment {
+@@ -393,6 +393,11 @@ public class BackupSettingsFragment extends BasePreferenceFragment {
                  return;
              }
  
@@ -40,14 +40,10 @@ index 66bb0c3ec..ae48c25e6 100644
              if (manager.extractSettings(file)) {
                  final AlertDialog.Builder alert = new AlertDialog.Builder(requireContext());
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
-index 3ac275695..ccd095d68 100644
+index bc21bf1..d8b7727 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
 +++ b/app/src/main/java/org/schabi/newpipe/settings/ContentSettingsManager.kt
-@@ -2,20 +2,30 @@ package org.schabi.newpipe.settings
- 
- import android.content.SharedPreferences
- import android.util.Log
-+import org.schabi.newpipe.streams.io.SharpInputStream
+@@ -9,18 +9,27 @@ import org.schabi.newpipe.streams.io.SharpInputStream
  import org.schabi.newpipe.streams.io.SharpOutputStream
  import org.schabi.newpipe.streams.io.StoredFileHelper
  import org.schabi.newpipe.util.ZipHelper
@@ -56,9 +52,10 @@ index 3ac275695..ccd095d68 100644
 +import java.io.File
  import java.io.FileInputStream
  import java.io.FileOutputStream
+ import java.io.InputStream
  import java.io.IOException
- import java.io.ObjectInputStream
  import java.io.ObjectOutputStream
+ import java.io.OutputStream
 +import java.util.zip.ZipEntry
 +import java.util.zip.ZipInputStream
  import java.util.zip.ZipOutputStream
@@ -74,15 +71,19 @@ index 3ac275695..ccd095d68 100644
      }
  
      /**
-@@ -39,7 +49,25 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
-                 }
+@@ -48,6 +57,8 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
  
-                 ZipHelper.addFileToZip(outZip, fileLocator.settings.path, "newpipe.settings")
+                 writePreferencesJson(preferences, FileOutputStream(fileLocator.settingsJson))
+                 ZipHelper.addFileToZip(outZip, fileLocator.settingsJson.path, "preferences.json")
 +
 +                addBisubCacheToZip(outZip)
-+            }
-+    }
-+
+             }
+     }
+ 
+@@ -68,6 +79,22 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
+         preferences.edit().clear().commit()
+     }
+ 
 +    /**
 +     * Adds every top-level file of the bisub subtitle cache directory to the
 +     * backup zip as "bisub/<file name>". Translated subtitles cost API quota
@@ -95,13 +96,15 @@ index 3ac275695..ccd095d68 100644
 +        for (cacheFile in files) {
 +            if (cacheFile.isFile) {
 +                ZipHelper.addFileToZip(outZip, cacheFile.path, BISUB_CACHE_PREFIX + cacheFile.name)
-             }
++            }
 +        }
-     }
- 
++    }
++
      fun deleteSettingsFile() {
-@@ -70,6 +98,45 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
-         return ZipHelper.extractFileFromZip(file, fileLocator.settings.path, "newpipe.settings")
+         fileLocator.settings.delete()
+         fileLocator.settingsJson.delete()
+@@ -104,6 +131,45 @@ class ContentSettingsManager(private val fileLocator: NewPipeFileLocator) {
+             ZipHelper.extractFileFromZip(file, fileLocator.settings.path, "newpipe.settings")
      }
  
 +    /**
@@ -145,18 +148,15 @@ index 3ac275695..ccd095d68 100644
 +
      fun loadSharedPreferences(preferences: SharedPreferences) {
          try {
-             val preferenceEditor = preferences.edit()
+             if (fileLocator.settingsJson.exists()) {
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/NewPipeFileLocator.kt b/app/src/main/java/org/schabi/newpipe/settings/NewPipeFileLocator.kt
-index c2f93d15f..2dde96933 100644
+index b042af3..a959540 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/NewPipeFileLocator.kt
 +++ b/app/src/main/java/org/schabi/newpipe/settings/NewPipeFileLocator.kt
-@@ -18,4 +18,6 @@ class NewPipeFileLocator(private val homeDir: File) {
-     val dbWal by lazy { File(homeDir, "/databases/newpipe.db-wal") }
- 
+@@ -20,4 +20,6 @@ class NewPipeFileLocator(private val homeDir: File) {
      val settings by lazy { File(homeDir, "/databases/newpipe.settings") }
+ 
+     val settingsJson by lazy { File(homeDir, "/databases/preferences.json") }
 +
 +    val bisubDir by lazy { File(homeDir, "/files/bisub") }
  }
--- 
-2.54.0.windows.1
-

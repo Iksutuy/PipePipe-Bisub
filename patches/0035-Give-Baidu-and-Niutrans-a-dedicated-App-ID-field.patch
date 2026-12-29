@@ -1,7 +1,7 @@
-From 88c0f3d1d30e00c943db0d97fe8e6d0fcdaccafa Mon Sep 17 00:00:00 2001
+From e9f28508e1f2d02d3a5b9e1cc660364dd0e79811 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 15:27:44 +0800
-Subject: [PATCH 35/51] Give Baidu and Niutrans a dedicated App ID field
+Subject: [PATCH 35/61] Give Baidu and Niutrans a dedicated App ID field
 
 The two new engines kept both credentials joined as "appid#secret"
 in the single API key field, which failed in practice: switching
@@ -31,7 +31,7 @@ is gone.
  7 files changed, 160 insertions(+), 60 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
-index b83d6c707..36c784ab7 100644
+index b83d6c7..36c784a 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
 @@ -42,6 +42,9 @@ public final class BisubPrefs {
@@ -200,7 +200,7 @@ index b83d6c707..36c784ab7 100644
                          Config.CONCURRENCY_DEFAULT, Config.CONCURRENCY_MIN,
                          Config.CONCURRENCY_MAX),
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 9fa947b96..5db03aa6c 100644
+index 9fa947b..5db03aa 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -680,11 +680,10 @@ public final class SubtitleTranslator {
@@ -272,7 +272,7 @@ index 9fa947b96..5db03aa6c 100644
          // The request length limit is 5000 characters; stay below it.
          final List<int[]> bounds = chunkBounds(lines, 40, 4000, false);
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
-index 26b3eca15..60be13be6 100644
+index 26b3eca..60be13b 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
 @@ -109,6 +109,7 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
@@ -449,10 +449,10 @@ index 26b3eca15..60be13be6 100644
          }
  
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 9b3c0f28b..21855101d 100644
+index 09858b8..c42c6e6 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1237,8 +1237,11 @@
+@@ -1334,8 +1334,11 @@
      <string name="bisub_api_key_title">API 密钥</string>
      <string name="bisub_api_key_unset">未设置</string>
      <string name="bisub_api_key_set">已设置</string>
@@ -467,10 +467,10 @@ index 9b3c0f28b..21855101d 100644
      <string name="bisub_model_summary">模型名称，如 deepseek-chat</string>
  
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 23b5f58ec..30c946dbf 100644
+index 05801d9..e5e8617 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1904,6 +1904,7 @@
+@@ -1949,6 +1949,7 @@
      <string name="bisub_style_translation_alpha_key">bisub_style_translation_alpha</string>
  
      <string name="bisub_cloud_backup_key">bisub_cloud_backup</string>
@@ -479,10 +479,10 @@ index 23b5f58ec..30c946dbf 100644
      <string name="bisub_cloud_backup_webdav_url_key">bisub_cloud_backup_webdav_url</string>
      <string name="bisub_cloud_backup_webdav_username_key">bisub_cloud_backup_webdav_username</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 5589fe8d2..59ffab20b 100644
+index 0973f35..4a08727 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1240,8 +1240,11 @@
+@@ -1346,8 +1346,11 @@ Only add repositories you trust.</string>
      <string name="bisub_api_key_title">API key</string>
      <string name="bisub_api_key_unset">Not set</string>
      <string name="bisub_api_key_set">Set</string>
@@ -497,7 +497,7 @@ index 5589fe8d2..59ffab20b 100644
      <string name="bisub_model_summary">Model name, e.g. deepseek-chat</string>
  
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index bdf4d793f..91a8cb92e 100644
+index bdf4d79..91a8cb9 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -35,6 +35,13 @@
@@ -514,6 +514,3 @@ index bdf4d793f..91a8cb92e 100644
      <EditTextPreference
          android:inputType="textPassword"
          android:key="@string/bisub_api_key_key"
--- 
-2.54.0.windows.1
-

@@ -1,7 +1,7 @@
-From bc5899f38a3909de8b0b0988a64e5a89c6713804 Mon Sep 17 00:00:00 2001
+From fe64222e6780381f6066ca2ab21ebe4f27a7e1fb Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 12:47:04 +0800
-Subject: [PATCH 32/51] Show backup sizes with a fitting unit
+Subject: [PATCH 32/61] Show backup sizes with a fitting unit
 
 The restore list formatted every file size as megabytes with one
 decimal, so small backups (a fresh install produces a zip of a few
@@ -13,7 +13,7 @@ megabytes.
  1 file changed, 21 insertions(+), 2 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java b/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java
-index 59841e811..c1e520896 100644
+index 59841e8..c1e5208 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/CloudBackupFragment.java
 @@ -267,6 +267,26 @@ public final class CloudBackupFragment extends BasePreferenceFragment {
@@ -53,6 +53,3 @@ index 59841e811..c1e520896 100644
                      + "  ·  " + format.format(new Date(file.lastModified));
          }
          final Context context = requireContext();
--- 
-2.54.0.windows.1
-

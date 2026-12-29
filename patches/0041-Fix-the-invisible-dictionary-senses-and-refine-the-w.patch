@@ -1,7 +1,7 @@
-From 56c16d9c89a8c415ac84e56ae926d788391a5c9f Mon Sep 17 00:00:00 2001
+From 5f67ed2ddfca50f812c63c793879ed015bcb4226 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 15:35:36 +0800
-Subject: [PATCH 41/51] Fix the invisible dictionary senses and refine the word
+Subject: [PATCH 41/61] Fix the invisible dictionary senses and refine the word
  popup
 
 The dictionary senses were rendered but invisible: the content rows
@@ -47,7 +47,7 @@ challenges make it unusable from a plain HTTP client.)
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index dea2f1344..fc2ae582a 100644
+index dea2f13..fc2ae58 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -1333,7 +1333,7 @@ public final class SubtitleTranslator {
@@ -70,7 +70,7 @@ index dea2f1344..fc2ae582a 100644
          if ("microsoft".equals(engine)) {
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MicrosoftDictionary.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MicrosoftDictionary.java
 new file mode 100644
-index 000000000..634ee9d15
+index 0000000..634ee9d
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/MicrosoftDictionary.java
 @@ -0,0 +1,102 @@
@@ -178,7 +178,7 @@ index 000000000..634ee9d15
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
-index 73047da8c..3634268ac 100644
+index 73047da..3634268 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordDialogHelper.java
 @@ -1,14 +1,17 @@
@@ -498,7 +498,7 @@ index 73047da8c..3634268ac 100644
       * audio clip; when no clip exists, the word itself is spoken.
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
 new file mode 100644
-index 000000000..e509f421b
+index 0000000..e509f42
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/wordlookup/WordLookupService.java
 @@ -0,0 +1,64 @@
@@ -568,7 +568,7 @@ index 000000000..e509f421b
 +}
 \ No newline at end of file
 diff --git a/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt b/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
-index 27755900e..8468bdbd6 100644
+index 8504592..3a5cab2 100644
 --- a/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
 +++ b/app/src/main/java/org/schabi/newpipe/player/PlayerLayoutController.kt
 @@ -12,6 +12,7 @@ import androidx.appcompat.content.res.AppCompatResources
@@ -579,7 +579,7 @@ index 27755900e..8468bdbd6 100644
  import com.google.android.exoplayer2.PlaybackParameters
  import com.google.android.exoplayer2.text.CueGroup
  import org.schabi.newpipe.R
-@@ -65,10 +66,26 @@ class PlayerLayoutController(private val player: Player) {
+@@ -64,10 +65,26 @@ class PlayerLayoutController(private val player: Player) {
          // touch returns false and flows on to the player gestures untouched
          // (tap-to-show-controls, double-tap seek, swipes). The gate is
          // re-evaluated on every touch-down, so no state needs syncing here.
@@ -608,7 +608,7 @@ index 27755900e..8468bdbd6 100644
              },
              {
 diff --git a/app/src/main/res/layout/dialog_bisub_word.xml b/app/src/main/res/layout/dialog_bisub_word.xml
-index 724a05aa9..a8410ea4f 100644
+index 724a05a..a8410ea 100644
 --- a/app/src/main/res/layout/dialog_bisub_word.xml
 +++ b/app/src/main/res/layout/dialog_bisub_word.xml
 @@ -3,23 +3,23 @@
@@ -681,10 +681,10 @@ index 724a05aa9..a8410ea4f 100644
  </LinearLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index c56352d5b..2cc665aa5 100644
+index 345bbaf..9e1f309 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1312,6 +1312,12 @@
+@@ -1409,6 +1409,12 @@
      <string name="bisub_word_book_remove">从生词本移除</string>
      <string name="bisub_word_book_added">已加入生词本</string>
      <string name="bisub_word_book_removed">已从生词本移除</string>
@@ -698,10 +698,10 @@ index c56352d5b..2cc665aa5 100644
      <string name="bisub_reader_empty">该文件没有可读的字幕内容</string>
      <string name="bisub_reader_mode_bilingual">双语</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index f77f162dd..b9c89c621 100644
+index ddefa3f..003aa69 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -1217,4 +1217,10 @@
+@@ -1313,4 +1313,10 @@
      <string name="bisub_word_book_remove">從生詞本移除</string>
      <string name="bisub_word_book_added">已加入生詞本</string>
      <string name="bisub_word_book_removed">已從生詞本移除</string>
@@ -714,10 +714,10 @@ index f77f162dd..b9c89c621 100644
  </resources>
 \ No newline at end of file
 diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
-index 30c946dbf..23c262f44 100644
+index e5e8617..1797d3e 100644
 --- a/app/src/main/res/values/settings_keys.xml
 +++ b/app/src/main/res/values/settings_keys.xml
-@@ -1922,6 +1922,17 @@
+@@ -1967,6 +1967,17 @@
      <string name="bisub_cloud_backup_auto_interval_key">bisub_cloud_backup_auto_interval</string>
      <string name="bisub_cloud_backup_retention_key">bisub_cloud_backup_retention</string>
      <string name="bisub_cloud_backup_last_run_key">bisub_cloud_backup_last_run</string>
@@ -736,10 +736,10 @@ index 30c946dbf..23c262f44 100644
      <string-array name="bisub_cloud_backup_providers">
          <item>@string/bisub_cloud_backup_provider_webdav</item>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 7d399d141..b7ea9c00e 100644
+index c7c52cf..b256945 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1316,6 +1316,12 @@
+@@ -1422,6 +1422,12 @@ Only add repositories you trust.</string>
      <string name="bisub_word_book_remove">Remove from word book</string>
      <string name="bisub_word_book_added">Added to the word book</string>
      <string name="bisub_word_book_removed">Removed from the word book</string>
@@ -753,7 +753,7 @@ index 7d399d141..b7ea9c00e 100644
      <string name="bisub_reader_empty">No readable cues in this file</string>
      <string name="bisub_reader_mode_bilingual">Bilingual</string>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
-index 91a8cb92e..d9e3474b8 100644
+index 91a8cb9..d9e3474 100644
 --- a/app/src/main/res/xml/bisub_settings.xml
 +++ b/app/src/main/res/xml/bisub_settings.xml
 @@ -112,6 +112,29 @@
@@ -786,6 +786,3 @@ index 91a8cb92e..d9e3474b8 100644
      <PreferenceCategory
          android:title="@string/bisub_debug_category_title"
          app:iconSpaceReserved="false">
--- 
-2.54.0.windows.1
-

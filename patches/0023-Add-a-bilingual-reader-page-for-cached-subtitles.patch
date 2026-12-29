@@ -1,7 +1,7 @@
-From abc4c8c5648a39d2773b5604383b6625671e6faa Mon Sep 17 00:00:00 2001
+From 80593cdcc8c32111e1fb84402cbb01d6e59a7da7 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 21:55:34 +0800
-Subject: [PATCH 23/51] Add a bilingual reader page for cached subtitles
+Subject: [PATCH 23/61] Add a bilingual reader page for cached subtitles
 
 The cached subtitles were only viewable as raw VTT text in a dialog.
 They are a valuable learning resource, so tapping an entry keeps the
@@ -27,7 +27,7 @@ showing the original and the translation as parallel lines.
  create mode 100644 app/src/main/res/layout/item_bisub_reader.xml
 
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java
-index b411e85dd..d1a4e8bfa 100644
+index b411e85..d1a4e8b 100644
 --- a/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubCacheFragment.java
 @@ -167,16 +167,39 @@ public final class BisubCacheFragment extends Fragment {
@@ -89,7 +89,7 @@ index b411e85dd..d1a4e8bfa 100644
          /**
 diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java
 new file mode 100644
-index 000000000..c4cea4338
+index 0000000..c4cea43
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSubtitleReaderFragment.java
 @@ -0,0 +1,229 @@
@@ -325,7 +325,7 @@ index 000000000..c4cea4338
 \ No newline at end of file
 diff --git a/app/src/main/res/layout/fragment_bisub_reader.xml b/app/src/main/res/layout/fragment_bisub_reader.xml
 new file mode 100644
-index 000000000..7844f3a3a
+index 0000000..7844f3a
 --- /dev/null
 +++ b/app/src/main/res/layout/fragment_bisub_reader.xml
 @@ -0,0 +1,57 @@
@@ -389,7 +389,7 @@ index 000000000..7844f3a3a
 \ No newline at end of file
 diff --git a/app/src/main/res/layout/item_bisub_reader.xml b/app/src/main/res/layout/item_bisub_reader.xml
 new file mode 100644
-index 000000000..6b305584d
+index 0000000..6b30558
 --- /dev/null
 +++ b/app/src/main/res/layout/item_bisub_reader.xml
 @@ -0,0 +1,23 @@
@@ -418,10 +418,10 @@ index 000000000..6b305584d
 +</LinearLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 8029111a2..76761ac5d 100644
+index fbbe2d5..313e2c1 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -1295,6 +1295,12 @@
+@@ -1392,6 +1392,12 @@
      <string name="bisub_button_failed">重试</string>
      <string name="bisub_button_desc">使用翻译模型生成双语字幕</string>
      <string name="bisub_toast_failed">字幕翻译失败，请检查网络后重试</string>
@@ -435,10 +435,10 @@ index 8029111a2..76761ac5d 100644
      <string name="bisub_cached_list_summary">查看已翻译视频的缩略图与详情，支持导出和删除字幕文件</string>
      <string name="bisub_cached_list_empty">还没有已翻译的双语字幕。打开视频页并点击“双语”按钮即可生成。</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 579eb5f62..a411dc0bf 100644
+index 5fb8286..d252256 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1299,6 +1299,12 @@
+@@ -1405,6 +1405,12 @@ Only add repositories you trust.</string>
      <string name="bisub_button_failed">Retry</string>
      <string name="bisub_button_desc">Generate bilingual subtitles with a translation model</string>
      <string name="bisub_toast_failed">Subtitle translation failed. Check your connection and try again.</string>
@@ -451,6 +451,3 @@ index 579eb5f62..a411dc0bf 100644
      <string name="bisub_cached_list_title">Cached subtitles</string>
      <string name="bisub_cached_list_summary">Browse the translated videos with thumbnails, inspect, export and delete their subtitle files</string>
      <string name="bisub_cached_list_empty">No bilingual subtitles have been translated yet. Open a video page and tap the Bilingual button.</string>
--- 
-2.54.0.windows.1
-

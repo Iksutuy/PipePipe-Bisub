@@ -1,4 +1,4 @@
-From 378b5667749a0ed60bf362b647a92126ca2313ac Mon Sep 17 00:00:00 2001
+From ea2bfe3eeb6ebe83ad5c6154fb4fc8dca011a810 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 13:14:13 +0800
 Subject: [PATCH 4/4] Fall back to timestamped comments when the watch data
@@ -22,7 +22,7 @@ autoplay.
  1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
-index 8b525605..c5836a82 100644
+index 8b52560..c5836a8 100644
 --- a/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
 +++ b/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeBulletCommentsExtractor.java
 @@ -98,7 +98,17 @@ public class YoutubeBulletCommentsExtractor extends BulletCommentsExtractor {
@@ -44,6 +44,3 @@ index 8b525605..c5836a82 100644
          }
      }
  
--- 
-2.54.0.windows.1
-

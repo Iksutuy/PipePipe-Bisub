@@ -1,8 +1,8 @@
-From 3faa0bf2aae822605a4387a4f0c56cc684ac9994 Mon Sep 17 00:00:00 2001
+From e1aa22fbde68db8985e31468ef643894f90dc6e4 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 12:30:09 +0800
-Subject: [PATCH] 0054: Launch ReCaptchaActivity when subtitle download hits
- reCaptcha
+Subject: [PATCH 54/61] 0054: Launch ReCaptchaActivity when subtitle download
+ hits reCaptcha
 
 Instead of silently swallowing ReCaptchaException and converting it
 to an IOException, launch ReCaptchaActivity so the user can solve
@@ -13,7 +13,7 @@ and the next subtitle download attempt will succeed.
  1 file changed, 12 insertions(+), 4 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 49695c2e3..37cfb0356 100644
+index 49695c2..37cfb03 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -1,6 +1,7 @@
@@ -64,6 +64,3 @@ index 49695c2e3..37cfb0356 100644
              throw new IOException("ReCaptcha challenge while downloading subtitle", e);
          }
          final String body = response.responseBody();
--- 
-2.54.0.windows.1
-

@@ -1,4 +1,4 @@
-From 43db7a7023ec22bd426f68fa7d5a16c40545d769 Mon Sep 17 00:00:00 2001
+From c0ed0244b187c470c3466ae7e3d0efdaebab55a5 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Thu, 22 Oct 2026 12:57:51 +0800
 Subject: [PATCH 2/4] Remove the leftover SoundCloudGoPlusContentException
@@ -13,13 +13,13 @@ has no references left.
 
 diff --git a/extractor/src/main/java/org/schabi/newpipe/extractor/exceptions/SoundCloudGoPlusContentException.java b/extractor/src/main/java/org/schabi/newpipe/extractor/exceptions/SoundCloudGoPlusContentException.java
 deleted file mode 100644
-index 072624b5..00000000
+index 4e0e5ad..0000000
 --- a/extractor/src/main/java/org/schabi/newpipe/extractor/exceptions/SoundCloudGoPlusContentException.java
 +++ /dev/null
 @@ -1,11 +0,0 @@
 -package org.schabi.newpipe.extractor.exceptions;
 -
--public class SoundCloudGoPlusContentException extends ContentNotAvailableException {
+-public class SoundCloudGoPlusContentException extends PaidContentException {
 -    public SoundCloudGoPlusContentException() {
 -        super("This track is a SoundCloud Go+ track");
 -    }
@@ -28,6 +28,3 @@ index 072624b5..00000000
 -        super("This track is a SoundCloud Go+ track", cause);
 -    }
 -}
--- 
-2.54.0.windows.1
-
