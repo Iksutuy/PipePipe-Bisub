@@ -72,13 +72,13 @@
 
 **从旧 BiPipe 迁移**：ByPipe 使用了新的包名和新的 release 签名，无法覆盖安装旧 BiPipe，也不会自动读取旧应用数据。请先在旧版「备份与恢复」导出备份，安装 ByPipe 后再恢复；旧版可以保留或卸载。
 
-签名：Release APK 由 CI 使用仓库 Secrets 中的 release keystore 签名（`BYPIPE_KEYSTORE_BASE64` / `BYPIPE_KEYSTORE_PASSWORD` / `BYPIPE_KEY_ALIAS` / `BYPIPE_KEY_PASSWORD`），证书 SHA-256 为 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；发布前 CI 会用 `apksigner` 校验证书。版本号形如 `5.7.1-ByPipeN`（本次发布 `5.7.1-ByPipe4`，历史发布为 `5.6.2-ByPipe1..3`）；versionCode 使用 `100000 + 构建号` 作为基数（APK versionCode = `100 × base + ABI offset`），Release tag 为 `bypipe-<构建号>`。本地 `./build.sh` 构建的是 debug 变体（包名 `com.bypipe.app.debug`，用仓库根的 `debug.keystore` 签名），用于开发验证；正式发布只通过 CI。
+签名：Release APK 由 CI 使用仓库 Secrets 中的 release keystore 签名（`BYPIPE_KEYSTORE_BASE64` / `BYPIPE_KEYSTORE_PASSWORD` / `BYPIPE_KEY_ALIAS` / `BYPIPE_KEY_PASSWORD`），证书 SHA-256 为 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；发布前 CI 会用 `apksigner` 校验证书。版本号形如 `5.7.1-ByPipeN`（本次发布 `5.7.1-ByPipe5`，历史发布为 `bypipe-1..4`）；versionCode 使用 `100000 + 构建号` 作为基数（APK versionCode = `100 × base + ABI offset`），Release tag 为 `bypipe-<构建号>`。本地 `./build.sh` 构建的是 debug 变体（包名 `com.bypipe.app.debug`，用仓库根的 `debug.keystore` 签名），用于开发验证；正式发布只通过 CI。
 
 ### Release 页的绿色 Verified 与签名
 
 Releases 页资产旁/标题处的绿色 ✅ **Verified** 是 GitHub 的 commit/tag 签名验证，悬停文字为 "This commit was created on GitHub.com and signed with GitHub's verified signature."；它验证的是 release 指向的 commit/tag，**不是 APK 签名**，也不代表 GitHub 构建或云签名了应用。
 
-- **当前状态**：已发布的 `bypipe-4` tag 指向本地 `git merge` 后 push 的 merge commit，未做 GPG/SSH 签名，因此没有绿色 ✅；APK 本身由上面的 release keystore 签名，CI 用 `apksigner` 校验。
+- **当前状态**：`bypipe-5`（2026-12-29，含全文校对/显示模式/译注）指向通过 PR #4 web-flow 合并的 merge commit，带绿色 ✅（`verification.verified=true`）；更早的 `bypipe-4` 为本地 merge 未签名。APK 本身由上面的 release keystore 签名，CI 用 `apksigner` 校验。
 - **后续发版流程（让 release 拥有 GitHub 绿色 ✅）**：
   1. 功能/同步分支推到 GitHub，开 PR；
   2. 在 GitHub 网页或 `gh pr merge <n> --merge` 选择 **Create a merge commit** 合并；GitHub 会用 web-flow 密钥签名该 merge commit；
@@ -126,7 +126,7 @@ CI 流程（`.github/workflows/build.yml`）：
 - 每 2 小时探测 GitHub 官方 meta 仓库 `InfinityLoop1308/PipePipe` 的最新稳定 release tag（如 `v5.7.1`），并读取该 tag 固定的 `PipePipeClient`/`PipePipeExtractor` submodule SHA；探测失败时回退到固定的 v5.7.1 pin（`994c63dd`/`3f0e7424`）。同时比对 `patches/**`、`patches-extractor/**`、工作流和 `debug.keystore` 的指纹；任一变化才构建并自动发布 Release。成功后写入 `.upstream-state` 并关闭全部 `patch-broken` issue。
 - 推送修改上述路径的任意分支或 PR 会触发**仅验证构建**：不发布 Release、不写 `.upstream-state`、不改 issue，便于在 fork 上验证补丁修复。
 - 手动 `workflow_dispatch` 默认 `publish_release=false`（仅验证构建）；`client_ref`/`extractor_ref` 留空表示使用探测到的最新稳定 release pin；需要发布时勾选 `publish_release=true`。验证构建在签名密钥可用时也会执行 APK 签名校验。
-- 版本号：`<上游真实版本>-ByPipe<构建号>`（如 `5.7.1-ByPipe4`）；`baseVersionCode = 100000 + 构建号`，APK versionCode = `100 × base + ABI offset`，保证新构建高于历史 `1110+run` 版本且低于 Android 2.1B 上限。Release tag 为 `bypipe-<构建号>`；构建号从已发布的 `bypipe-*` tag 推算（首个为 1），应用内更新检查器同时兼容旧的 `bisub-*` 格式。
+- 版本号：`<上游真实版本>-ByPipe<构建号>`（如 `5.7.1-ByPipe5`）；`baseVersionCode = 100000 + 构建号`，APK versionCode = `100 × base + ABI offset`，保证新构建高于历史 `1110+run` 版本且低于 Android 2.1B 上限。Release tag 为 `bypipe-<构建号>`；构建号从已发布的 `bypipe-*` tag 推算（首个为 1），应用内更新检查器同时兼容旧的 `bisub-*` 格式。
 - 失败时记录 `status=failed` + 补丁指纹，不会每 2 小时重复构建/刷 issue；同一个 `patch-broken` issue 只追加最新失败评论。修好补丁推送后，push/PR 触发验证构建，下一次定时运行（或 `publish_release=true` 手动触发）会重新发布并关闭 issue。
 
 上游基线：PipePipe v5.7.1（client `994c63dd` + extractor `3f0e7424`；官方 GitHub release v5.7.1 的 submodule pin）；补丁栈与上游升级流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
