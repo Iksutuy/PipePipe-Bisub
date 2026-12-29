@@ -71,6 +71,18 @@
 
 签名：Release APK 由 CI 使用仓库 Secrets 中的 release keystore 签名（`BYPIPE_KEYSTORE_BASE64` / `BYPIPE_KEYSTORE_PASSWORD` / `BYPIPE_KEY_ALIAS` / `BYPIPE_KEY_PASSWORD`），证书 SHA-256 为 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`；发布前 CI 会用 `apksigner` 校验证书。版本号形如 `5.7.1-ByPipeN`（本次发布 `5.7.1-ByPipe4`，历史发布为 `5.6.2-ByPipe1..3`）；versionCode 使用 `100000 + 构建号` 作为基数（APK versionCode = `100 × base + ABI offset`），Release tag 为 `bypipe-<构建号>`。本地 `./build.sh` 构建的是 debug 变体（包名 `com.bypipe.app.debug`，用仓库根的 `debug.keystore` 签名），用于开发验证；正式发布只通过 CI。
 
+### Release 页的绿色 Verified 与签名
+
+Releases 页资产旁/标题处的绿色 ✅ **Verified** 是 GitHub 的 commit/tag 签名验证，悬停文字为 "This commit was created on GitHub.com and signed with GitHub's verified signature."；它验证的是 release 指向的 commit/tag，**不是 APK 签名**，也不代表 GitHub 构建或云签名了应用。
+
+- **当前状态**：已发布的 `bypipe-4` tag 指向本地 `git merge` 后 push 的 merge commit，未做 GPG/SSH 签名，因此没有绿色 ✅；APK 本身由上面的 release keystore 签名，CI 用 `apksigner` 校验。
+- **后续发版流程（让 release 拥有 GitHub 绿色 ✅）**：
+  1. 功能/同步分支推到 GitHub，开 PR；
+  2. 在 GitHub 网页或 `gh pr merge <n> --merge` 选择 **Create a merge commit** 合并；GitHub 会用 web-flow 密钥签名该 merge commit；
+  3. 在合并后的 `main` 上 dispatch `publish_release=true`；workflow 创建的 release tag 指向该 merge commit，Release 页会显示绿色 Verified；
+  4. 不要本地 merge 后直接 push（commit 无签名，不会显示 Verified）。`record-state` 会在发布后直接推一个 state commit，但 tag 已落在 merge commit 上；下一次发版前先通过 PR 合入新改动即可。
+- **不是 GitHub 云签名**：APK 的签名密钥仍是你自己的 keystore，放在 GitHub Secrets（可放 organization secrets 给多个项目共用）；GitHub 不托管 APK 签名私钥，也不提供 Android 应用云签名服务。GitHub 提供的云端签名/验签能力是：PR/网页/API 创建 commit 的 web-flow 签名、Sigstore keyless 的 artifact attestations（`actions/attest-build-provenance`），以及 immutable releases 的 release attestations。commit 级 GPG/SSH 私钥仍需自己保管（可放 org secrets 让所有项目共用）。
+
 ## 配置
 
 ### 翻译引擎
