@@ -1,19 +1,19 @@
-From d48bc36d4a388f1f3730ac358bf5a604f5da9442 Mon Sep 17 00:00:00 2001
+From 10f7b28905d7ac50626dd32c81d67bc4ccd96398 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 06:59:00 +0000
 Subject: [PATCH 84/86] 0086: Queue subtitle tasks with progress, failure and
  review state
 
 ---
- .../schabi/newpipe/bisub/BisubManager.java    | 1943 +++++++++++++----
+ .../schabi/newpipe/bisub/BisubManager.java    | 1985 +++++++++++++----
  .../org/schabi/newpipe/bisub/BisubPrefs.java  |   17 +
  .../newpipe/bisub/BisubProofreadLogic.java    |   18 +
  app/src/main/res/values/settings_keys.xml     |   11 +
  .../bisub/BisubProofreadLogicTest.java        |   12 +
- 5 files changed, 1569 insertions(+), 432 deletions(-)
+ 5 files changed, 1611 insertions(+), 432 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 061f6ac1e..f3978b940 100644
+index 061f6ac1e..68880ccd5 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -30,6 +30,8 @@ import org.schabi.newpipe.extractor.stream.SubtitlesStream;
@@ -955,7 +955,7 @@ index 061f6ac1e..f3978b940 100644
 +                    record.failure = failure;
 +                    record.stage = TaskStage.FAILED;
 +                    BisubLog.e("Proofread: failed for video " + target.videoId
-+                            + ": " + failure.kind + " - " + failure.detail);
++                            + ": " + failureLogDetail(failure));
 +                    BisubLog.persistLastFailure(appContext);
 +                }
 +            }
@@ -966,7 +966,7 @@ index 061f6ac1e..f3978b940 100644
 +            record.stage = TaskStage.FAILED;
 +            Log.w(TAG, "Subtitle task failed: " + record.request.title, t);
 +            BisubLog.e("Task: " + record.request.kind + " failed for video "
-+                    + target.videoId + ": " + failure.kind + " - " + failure.detail, t);
++                    + target.videoId + ": " + failureLogDetail(failure), t);
 +            final File dump = BisubLog.persistLastFailure(appContext);
 +            if (dump != null) {
 +                BisubLog.i("Task: failure log dumped to " + dump.getName());
@@ -1252,7 +1252,7 @@ index 061f6ac1e..f3978b940 100644
          }
          if (outcome.changed > 0) {
              atomicWriteCache(target.cacheFile,
-@@ -766,260 +1464,601 @@ public final class BisubManager {
+@@ -766,260 +1464,644 @@ public final class BisubManager {
          }
          BisubLog.i("Proofread: video " + target.videoId + " done - "
                  + outcome.changed + " line(s) changed");
@@ -1432,13 +1432,29 @@ index 061f6ac1e..f3978b940 100644
 +        BisubFailure failure = null;
 +        if (!complete) {
 +            failed.sort(Integer::compareTo);
++            Integer failureIndex = null;
 +            for (final Integer index : failed) {
 +                final WindowOutcome outcome = outcomes.get(index);
-+                if (outcome != null && outcome.result.failure != null) {
-+                    failure = withWindow(outcome.result.failure, index + 1,
-+                            windows.size(), failed.size());
++                if (outcome != null && outcome.result.failure != null
++                        && outcome.result.failure.kind
++                        == BisubFailure.Kind.CONFIG_REJECTED) {
++                    failureIndex = index;
 +                    break;
 +                }
++            }
++            if (failureIndex == null) {
++                for (final Integer index : failed) {
++                    final WindowOutcome outcome = outcomes.get(index);
++                    if (outcome != null && outcome.result.failure != null) {
++                        failureIndex = index;
++                        break;
++                    }
++                }
++            }
++            if (failureIndex != null) {
++                final WindowOutcome outcome = outcomes.get(failureIndex);
++                failure = withWindow(outcome.result.failure, failureIndex + 1,
++                        windows.size(), failed.size());
 +            }
 +            if (failure == null) {
 +                if (cancelled) {
@@ -1470,6 +1486,33 @@ index 061f6ac1e..f3978b940 100644
 +                failure.httpCode, failure.rawExcerpt);
 +    }
 +
++    /**
++     * Formats the full structured failure for the debug log / last-failure
++     * dump: kind + detail plus window/attempt/HTTP and a bounded raw excerpt.
++     */
++    @NonNull
++    private static String failureLogDetail(@NonNull final BisubFailure failure) {
++        final StringBuilder sb = new StringBuilder();
++        sb.append(failure.kind).append(" - ").append(failure.detail);
++        if (failure.windowIndex > 0 || failure.windowCount > 0) {
++            sb.append(" | window=").append(failure.windowIndex)
++                    .append('/').append(failure.windowCount);
++        }
++        if (failure.failedWindows > 0) {
++            sb.append(" | failedWindows=").append(failure.failedWindows);
++        }
++        if (failure.attempt > 0) {
++            sb.append(" | attempt=").append(failure.attempt);
++        }
++        if (failure.httpCode > 0) {
++            sb.append(" | http=").append(failure.httpCode);
++        }
++        if (failure.rawExcerpt != null && !failure.rawExcerpt.isEmpty()) {
++            sb.append(" | raw=").append(failure.rawExcerpt);
++        }
++        return sb.toString();
++    }
++
 +    /** Completion-service payload for one top-level window. */
 +    private static final class WindowTask implements Callable<WindowOutcome> {
 +        final int index;
@@ -1485,11 +1528,9 @@ index 061f6ac1e..f3978b940 100644
 +        @Override
 +        public WindowOutcome call() {
 +            return new WindowOutcome(index, job.call(), lines);
-         }
--        return new ProofreadOutcome(complete, changed, candidate);
-     }
- 
--    /** Result of one proofread window (local 1-based indices). */
++        }
++    }
++
 +    private static final class WindowOutcome {
 +        final int index;
 +        @NonNull final ReviewJobResult result;
@@ -1500,9 +1541,11 @@ index 061f6ac1e..f3978b940 100644
 +            this.index = index;
 +            this.result = result;
 +            this.lines = lines;
-+        }
-+    }
-+
+         }
+-        return new ProofreadOutcome(complete, changed, candidate);
+     }
+ 
+-    /** Result of one proofread window (local 1-based indices). */
 +    /** Result of one proofread window/sub-window (local 1-based indices). */
      private static final class ReviewJobResult {
          final boolean success;
@@ -1605,7 +1648,10 @@ index 061f6ac1e..f3978b940 100644
 -                return ReviewJobResult.fail();
 +            if (isStopped()) {
 +                return ReviewJobResult.fail(stoppedFailure());
-+            }
+             }
+-            return runWindow(new ArrayList<>(window.sources), new ArrayList<>(window.drafts),
+-                    window.beforeSources, window.beforeDrafts,
+-                    window.afterSources, window.afterDrafts, window.title, 0);
 +            if (fallback && window.sources.size() > FALLBACK_MAX_LINES) {
 +                final List<BisubProofreadLogic.SplitWindow> children =
 +                        BisubProofreadLogic.splitWindow(window, FALLBACK_MAX_LINES);
@@ -1633,10 +1679,7 @@ index 061f6ac1e..f3978b940 100644
 +                return new BisubFailure(BisubFailure.Kind.TIMEOUT,
 +                        "budget exhausted", 0, 0, 0,
 +                        PROOFREAD_MAX_ATTEMPTS, 0, null);
-             }
--            return runWindow(new ArrayList<>(window.sources), new ArrayList<>(window.drafts),
--                    window.beforeSources, window.beforeDrafts,
--                    window.afterSources, window.afterDrafts, window.title, 0);
++            }
 +            return BisubFailure.unknown("window stopped");
 +        }
 +
@@ -1857,7 +1900,15 @@ index 061f6ac1e..f3978b940 100644
 +                    if (attempt < PROOFREAD_MAX_ATTEMPTS) {
 +                        waitMs = BATCH_RETRY_DELAY_MS;
 +                        continue;
-+                    }
+                     }
+-                    Log.w(TAG, "Proofread reply truncated for " + sources.size()
+-                            + " line(s) at depth " + depth);
+-                    return ReviewJobResult.fail();
+-                } catch (final IOException | JSONException e) {
+-                    Log.w(TAG, "Proofread window attempt " + attempt + " failed: "
+-                            + e.getMessage());
+-                    BisubLog.w("Proofread: window attempt " + attempt + " failed: "
+-                            + e.getMessage());
 +                    if (canSplit(current, depth)) {
 +                        return splitHalves(current, depth);
 +                    }
@@ -1869,15 +1920,7 @@ index 061f6ac1e..f3978b940 100644
 +                        repairHint = safeMessage(e);
 +                        waitMs = 0;
 +                        continue;
-                     }
--                    Log.w(TAG, "Proofread reply truncated for " + sources.size()
--                            + " line(s) at depth " + depth);
--                    return ReviewJobResult.fail();
--                } catch (final IOException | JSONException e) {
--                    Log.w(TAG, "Proofread window attempt " + attempt + " failed: "
--                            + e.getMessage());
--                    BisubLog.w("Proofread: window attempt " + attempt + " failed: "
--                            + e.getMessage());
++                    }
 +                    if (canSplit(current, depth)) {
 +                        return splitHalves(current, depth);
 +                    }
@@ -1943,11 +1986,15 @@ index 061f6ac1e..f3978b940 100644
 +            }
 +            return new BisubFailure(BisubFailure.Kind.NETWORK_ERROR, message,
 +                    0, 0, 0, 0, 0, null);
-+        }
+         }
 +        return new BisubFailure(BisubFailure.Kind.UNKNOWN, message,
 +                0, 0, 0, 0, 0, null);
-+    }
-+
+     }
+ 
+-    /** Shows the automatic-proofread failure toast; the draft stays usable. */
+-    private void notifyAutoProofreadFailed() {
+-        MAIN.post(() -> Toast.makeText(appContext,
+-                R.string.bisub_toast_proofread_auto_failed, Toast.LENGTH_LONG).show());
 +    private static boolean isTimeout(@NonNull final Throwable t) {
 +        Throwable cur = t;
 +        int guard = 0;
@@ -1987,14 +2034,10 @@ index 061f6ac1e..f3978b940 100644
 +            code = code * 10 + (c - '0');
 +            digits++;
 +            pos++;
-         }
++        }
 +        return digits == 3 ? code : 0;
-     }
- 
--    /** Shows the automatic-proofread failure toast; the draft stays usable. */
--    private void notifyAutoProofreadFailed() {
--        MAIN.post(() -> Toast.makeText(appContext,
--                R.string.bisub_toast_proofread_auto_failed, Toast.LENGTH_LONG).show());
++    }
++
 +    @NonNull
 +    private static String safeMessage(@Nullable final Throwable t) {
 +        if (t == null) {
@@ -2008,7 +2051,7 @@ index 061f6ac1e..f3978b940 100644
      }
  
      /**
-@@ -1042,7 +2081,7 @@ public final class BisubManager {
+@@ -1042,7 +2124,7 @@ public final class BisubManager {
          }
          final CacheTarget chosen =
                  resolveCacheTarget(info, BisubPrefs.configOf(appContext, profile));
@@ -2017,7 +2060,7 @@ index 061f6ac1e..f3978b940 100644
              BisubLog.w("Translation: refusing profile switch; its cache is proofreading");
              return false;
          }
-@@ -1349,9 +2388,9 @@ public final class BisubManager {
+@@ -1349,9 +2431,9 @@ public final class BisubManager {
       * @return whether the subtitle file is gone
       */
      public boolean deleteCachedSubtitle(@NonNull final CachedSubtitle entry) {
@@ -2029,7 +2072,7 @@ index 061f6ac1e..f3978b940 100644
              return false;
          }
          sibling(entry.file, ".done").delete();
-@@ -1492,7 +2531,8 @@ public final class BisubManager {
+@@ -1492,7 +2574,8 @@ public final class BisubManager {
       * @param listener the listener to register
       */
      private static void registerListener(@NonNull final CacheTarget target,
@@ -2039,7 +2082,7 @@ index 061f6ac1e..f3978b940 100644
          synchronized (LISTENER_LOCK) {
              final CopyOnWriteArrayList<ButtonListener> list = LISTENERS.computeIfAbsent(
                      target.cacheKey, key -> new CopyOnWriteArrayList<>());
-@@ -1500,27 +2540,50 @@ public final class BisubManager {
+@@ -1500,27 +2583,50 @@ public final class BisubManager {
              // otherwise it would receive every callback twice.
              list.remove(listener);
              list.add(listener);
@@ -2106,7 +2149,7 @@ index 061f6ac1e..f3978b940 100644
              }
          }
      }
-@@ -1534,7 +2597,8 @@ public final class BisubManager {
+@@ -1534,7 +2640,8 @@ public final class BisubManager {
       * @param target the cache target to produce
       * @throws IOException when downloading or writing fails
       */
@@ -2116,7 +2159,7 @@ index 061f6ac1e..f3978b940 100644
          final long deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS;
          // A regeneration invalidates any earlier reviewed state; the marker is
          // only rewritten below after the new translation (and optional
-@@ -1556,8 +2620,7 @@ public final class BisubManager {
+@@ -1556,8 +2663,7 @@ public final class BisubManager {
                      + target.source.isAutoGenerated() + ", downloaded "
                      + original.length() + " chars)");
              BisubLog.persistLastFailure(appContext);
@@ -2126,7 +2169,7 @@ index 061f6ac1e..f3978b940 100644
          }
          // Auto-generated tracks use rolling windows: adjacent cues overlap in
          // time and often repeat the same text, which a subtitle renderer draws
-@@ -1643,7 +2706,7 @@ public final class BisubManager {
+@@ -1643,7 +2749,7 @@ public final class BisubManager {
                  + " target lines (" + toTranslate.size() + " to request) split into "
                  + futures.size() + " batch(es)");
          if (translatedCount > 0) {
@@ -2135,7 +2178,7 @@ index 061f6ac1e..f3978b940 100644
          }
  
          // Results are merged strictly in submission order, even though the
-@@ -1671,7 +2734,7 @@ public final class BisubManager {
+@@ -1671,7 +2777,7 @@ public final class BisubManager {
              translationMap.putAll(part);
              atomicWriteCache(target.cacheFile, VttParser.composeBilingual(cues, translationMap));
              translatedCount = totalTarget - missingTexts(targetTexts, translationMap).size();
@@ -2144,7 +2187,7 @@ index 061f6ac1e..f3978b940 100644
              Log.i(TAG, "Bilingual subtitle progress: " + translatedCount + "/"
                      + totalTarget + " unique lines translated");
              BisubLog.i("Translation: video " + target.videoId + " progress "
-@@ -1705,7 +2768,7 @@ public final class BisubManager {
+@@ -1705,7 +2811,7 @@ public final class BisubManager {
                                  VttParser.composeBilingual(cues, translationMap));
                          translatedCount = totalTarget
                                  - missingTexts(targetTexts, translationMap).size();
@@ -2153,7 +2196,7 @@ index 061f6ac1e..f3978b940 100644
                      }
                  }
                  missing = missingTexts(targetTexts, translationMap);
-@@ -1745,7 +2808,9 @@ public final class BisubManager {
+@@ -1745,7 +2851,9 @@ public final class BisubManager {
          boolean reviewed = false;
          if (target.cfg.autoProofread
                  && !SubtitleTranslator.isTraditionalEngine(target.cfg.provider)) {
@@ -2164,7 +2207,7 @@ index 061f6ac1e..f3978b940 100644
          }
          writeMetaQuietly(target, translatedCount, cues.size());
          if (reviewed) {
-@@ -1760,7 +2825,6 @@ public final class BisubManager {
+@@ -1760,7 +2868,6 @@ public final class BisubManager {
              }
          }
          atomicWriteCache(target.doneFile, "");
@@ -2172,7 +2215,7 @@ index 061f6ac1e..f3978b940 100644
          Log.i(TAG, "Bilingual subtitles generated: " + translatedCount + "/"
                  + totalTarget + " lines translated (" + target.cacheFile.getName() + ")");
          BisubLog.i("Translation: video " + target.videoId + " done - " + translatedCount
-@@ -1771,25 +2835,42 @@ public final class BisubManager {
+@@ -1771,25 +2878,42 @@ public final class BisubManager {
  
      /**
       * Runs the opt-in proofread over a freshly completed translation while it
@@ -2231,7 +2274,7 @@ index 061f6ac1e..f3978b940 100644
              if (outcome.complete) {
                  translationMap.clear();
                  translationMap.putAll(outcome.candidate);
-@@ -1797,28 +2878,38 @@ public final class BisubManager {
+@@ -1797,28 +2921,37 @@ public final class BisubManager {
                      atomicWriteCache(target.cacheFile,
                              VttParser.composeBilingual(cues, translationMap));
                  }
@@ -2253,8 +2296,7 @@ index 061f6ac1e..f3978b940 100644
 +            record.reviewFailure = failure;
 +            record.reviewed = false;
 +            BisubLog.e("Proofread: automatic pass for video " + target.videoId
-+                    + " incomplete; draft kept (" + failure.kind + " - "
-+                    + failure.detail + ")");
++                    + " incomplete; draft kept (" + failureLogDetail(failure) + ")");
 +            BisubLog.persistLastFailure(appContext);
 +            notifyAutoProofreadFinished(record, false, failure);
 +            return failure;
@@ -2266,7 +2308,7 @@ index 061f6ac1e..f3978b940 100644
              BisubLog.e("Proofread: automatic pass for video " + target.videoId
 -                    + " failed", t);
 -            notifyAutoProofreadFailed();
-+                    + " failed: " + failure.kind + " - " + failure.detail, t);
++                    + " failed: " + failureLogDetail(failure), t);
 +            BisubLog.persistLastFailure(appContext);
 +            notifyAutoProofreadFinished(record, false, failure);
              if (t instanceof Error) {
@@ -2282,7 +2324,7 @@ index 061f6ac1e..f3978b940 100644
      }
  
      @NonNull
-@@ -1873,19 +2964,15 @@ public final class BisubManager {
+@@ -1873,19 +3006,15 @@ public final class BisubManager {
          }
      }
  
@@ -2310,7 +2352,7 @@ index 061f6ac1e..f3978b940 100644
              if (list != null) {
                  MAIN.post(() -> {
                      for (final ButtonListener listener : list) {
-@@ -1893,77 +2980,69 @@ public final class BisubManager {
+@@ -1893,77 +3022,69 @@ public final class BisubManager {
                      }
                  });
              }

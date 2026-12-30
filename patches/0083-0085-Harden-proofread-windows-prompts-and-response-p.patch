@@ -1,4 +1,4 @@
-From 389944164e1f5195ba04f7115b16952380744f62 Mon Sep 17 00:00:00 2001
+From 268e588c54da7f90dbc8a70fe613b42abe56fe11 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 05:39:47 +0000
 Subject: [PATCH 83/86] 0085: Harden proofread windows, prompts and response
@@ -6,10 +6,10 @@ Subject: [PATCH 83/86] 0085: Harden proofread windows, prompts and response
 
 ---
  .../newpipe/bisub/BisubProofreadLogic.java    |  86 +++-
- .../newpipe/bisub/SubtitleTranslator.java     | 417 +++++++++++++++---
- .../bisub/BisubProofreadLogicTest.java        | 104 ++++-
- .../newpipe/bisub/SubtitleTranslatorTest.java | 154 ++++++-
- 4 files changed, 668 insertions(+), 93 deletions(-)
+ .../newpipe/bisub/SubtitleTranslator.java     | 456 +++++++++++++++---
+ .../bisub/BisubProofreadLogicTest.java        | 104 +++-
+ .../newpipe/bisub/SubtitleTranslatorTest.java | 156 +++++-
+ 4 files changed, 709 insertions(+), 93 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
 index 772501e02..d8587347b 100644
@@ -118,7 +118,7 @@ index 772501e02..d8587347b 100644
      public static final class ReviewSnapshot {
          @NonNull public final List<VttParser.Cue> cues;
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 345a1c15d..799780bc4 100644
+index 345a1c15d..0cb902cf6 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -12,6 +12,7 @@ import org.json.JSONTokener;
@@ -259,7 +259,7 @@ index 345a1c15d..799780bc4 100644
          messages.put(new JSONObject().put("role", "user")
                  .put("content", new JSONObject(buildProofreadUserMessage(window)).toString()));
          final JSONObject payload = new JSONObject();
-@@ -1813,108 +1883,313 @@ public final class SubtitleTranslator {
+@@ -1813,108 +1883,352 @@ public final class SubtitleTranslator {
      }
  
      /**
@@ -308,16 +308,8 @@ index 345a1c15d..799780bc4 100644
 +        }
 +        final String excerpt = BisubFailure.truncateRaw(content);
 +        final String trimmed = content.trim();
-+        if (trimmed.startsWith("[")) {
++        if (containsTopLevelArray(trimmed)) {
 +            throw parseError("top-level array is not supported", excerpt);
-+        }
-+        if (trimmed.startsWith("```")) {
-+            final int lineEnd = trimmed.indexOf('\n');
-+            final int close = lineEnd < 0 ? -1 : trimmed.indexOf("```", lineEnd + 1);
-+            if (lineEnd > 0 && close > lineEnd
-+                    && trimmed.substring(lineEnd + 1, close).trim().startsWith("[")) {
-+                throw parseError("top-level array is not supported", excerpt);
-+            }
 +        }
 +        final List<String> candidates = extractJsonCandidates(trimmed);
 +        JSONObject chosen = null;
@@ -374,7 +366,10 @@ index 345a1c15d..799780bc4 100644
              final JSONObject item = (JSONObject) rawItem;
 -            if (!item.has("i")) {
 -                throw new JSONException("Proofread item has no i");
--            }
++            final int index = parseIndex(item, sources.size(), excerpt);
++            if (!seen.add(index)) {
++                throw parseError("duplicate i=" + index, excerpt);
+             }
 -            final Object rawIndex = item.opt("i");
 -            if (!(rawIndex instanceof Number)) {
 -                throw new JSONException("Proofread item i is not a number");
@@ -391,10 +386,7 @@ index 345a1c15d..799780bc4 100644
 -            final int index = (int) longIndex;
 -            if (result.containsKey(index)) {
 -                throw new JSONException("Duplicate proofread index: " + index);
-+            final int index = parseIndex(item, sources.size(), excerpt);
-+            if (!seen.add(index)) {
-+                throw parseError("duplicate i=" + index, excerpt);
-             }
+-            }
 -            if (!item.has("src")) {
 -                throw new JSONException("Proofread item has no src");
 +            if (!item.has("src") || item.isNull("src")) {
@@ -555,6 +547,53 @@ index 345a1c15d..799780bc4 100644
 +            }
 +        }
 +        return sb.toString();
++    }
++
++    /**
++     * Detects an array used as the reply's top-level JSON value, even when it
++     * follows prose or a code fence (for example {@code [{...}]} or
++     * {@code Here: ```json\n[{...}]\n```}). Arrays nested inside a JSON object
++     * (such as {@code {"t":[...]}}) and bracketed prose like {@code [note]} are
++     * not top-level arrays.
++     */
++    private static boolean containsTopLevelArray(@NonNull final String text) {
++        boolean inString = false;
++        boolean escaped = false;
++        int braceDepth = 0;
++        for (int i = 0; i < text.length(); i++) {
++            final char c = text.charAt(i);
++            if (inString) {
++                if (escaped) {
++                    escaped = false;
++                } else if (c == '\\') {
++                    escaped = true;
++                } else if (c == '"') {
++                    inString = false;
++                }
++                continue;
++            }
++            if (c == '"') {
++                inString = true;
++            } else if (c == '{') {
++                braceDepth++;
++            } else if (c == '}') {
++                if (braceDepth > 0) {
++                    braceDepth--;
++                }
++            } else if (c == '[' && braceDepth == 0) {
++                int j = i + 1;
++                while (j < text.length() && Character.isWhitespace(text.charAt(j))) {
++                    j++;
++                }
++                if (j < text.length()) {
++                    final char next = text.charAt(j);
++                    if (next == '{' || next == '[' || next == ']') {
++                        return true;
++                    }
++                }
++            }
++        }
++        return false;
 +    }
 +
 +    @NonNull
@@ -774,7 +813,7 @@ index 04d901651..414ebcef3 100644
      public void appliesValidChangeAndRejectsUnsafeChanges() {
          final List<String> sources = lines(3, "src");
 diff --git a/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java b/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
-index 3dbce9240..05a2ad792 100644
+index 3dbce9240..b6698e830 100644
 --- a/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
 +++ b/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
 @@ -14,8 +14,8 @@ import java.util.List;
@@ -909,13 +948,15 @@ index 3dbce9240..05a2ad792 100644
      @Test
      public void rejectsUnsafeProofreadResponses() {
          final List<String> sources = Arrays.asList("Hello", "World", "Third");
-@@ -153,31 +244,68 @@ public final class SubtitleTranslatorTest {
+@@ -153,31 +244,70 @@ public final class SubtitleTranslatorTest {
                  "   ",
                  "not json",
                  "{\"changes\":[]}",
 -                "{\"translations\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}]}",
 +                "{\"t\":{\"i\":1}}",
                  "[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}]",
++                "Here: [{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}]",
++                "Here is the result:\n```json\n[{\"t\":[]}]\n```",
 +                "{\"translations\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}],"
 +                        + "\"items\":[{\"i\":2,\"src\":\"World\",\"r\":\"世界\"}]}",
                  "{\"t\":[{\"src\":\"Hello\",\"r\":\"你好\"}]}",

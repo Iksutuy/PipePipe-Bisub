@@ -1,21 +1,21 @@
-From 16fcf70dc0c98fb5d61ba4bd81d3ae290152942a Mon Sep 17 00:00:00 2001
+From 4f88ee3533ba9aa4dbde5a26c1f1397e4984763f Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 06:59:00 +0000
 Subject: [PATCH 86/86] 0088: Show task progress, review state, cancel and
  failure actions on detail
 
 ---
- .../newpipe/bisub/BisubDetailController.java  | 531 ++++++++++++------
+ .../newpipe/bisub/BisubDetailController.java  | 535 ++++++++++++------
  .../fragments/detail/VideoDetailFragment.java |  60 +-
  .../fragment_video_detail.xml                 |   8 +-
  .../main/res/layout/fragment_video_detail.xml |   8 +-
- 4 files changed, 423 insertions(+), 184 deletions(-)
+ 4 files changed, 427 insertions(+), 184 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
-index 2adb3e9a1..17812784e 100644
+index 2adb3e9a1..40ce11722 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
-@@ -17,64 +17,50 @@ import org.schabi.newpipe.player.Player;
+@@ -17,64 +17,52 @@ import org.schabi.newpipe.player.Player;
  import org.schabi.newpipe.util.dearrow.DeArrowBinder;
  
  import java.util.List;
@@ -35,7 +35,9 @@ index 2adb3e9a1..17812784e 100644
 - * ignored and can never refresh or switch tracks on the wrong video.</p>
 + * <p>State is owned by {@link BisubUiState.ButtonFlags}; cache flags
 + * ({@code hasTranslation}/{@code reviewed}) are refreshed only on attach and
-+ * terminal callbacks, never on progress ticks. Every attach creates a fresh
++ * terminal callbacks, never on progress ticks. On attach they are cleared
++ * synchronously and the manager callback refreshes them from disk, so a
++ * previous video's DONE state never flashes for the new video. Every attach creates a fresh
 + * listener bound to a generation counter so queued callbacks for an older
 + * video/attach are ignored.</p>
   */
@@ -105,7 +107,7 @@ index 2adb3e9a1..17812784e 100644
      private boolean titleShowingTranslation;
      private boolean titleTranslationPending;
  
-@@ -83,7 +69,9 @@ public final class BisubDetailController {
+@@ -83,7 +71,9 @@ public final class BisubDetailController {
                                   @NonNull final TextView titleView,
                                   @NonNull final ImageView titleTranslateButton,
                                   @NonNull final Supplier<Player> playerSupplier,
@@ -116,7 +118,7 @@ index 2adb3e9a1..17812784e 100644
          this.context = context;
          this.appContext = context.getApplicationContext();
          this.button = button;
-@@ -91,6 +79,8 @@ public final class BisubDetailController {
+@@ -91,6 +81,8 @@ public final class BisubDetailController {
          this.titleTranslateButton = titleTranslateButton;
          this.playerSupplier = playerSupplier;
          this.currentInfoSupplier = currentInfoSupplier;
@@ -125,7 +127,7 @@ index 2adb3e9a1..17812784e 100644
          button.setOnClickListener(view -> onBisubButtonClicked());
          titleTranslateButton.setOnClickListener(view -> translateTitle());
      }
-@@ -100,6 +90,11 @@ public final class BisubDetailController {
+@@ -100,6 +92,11 @@ public final class BisubDetailController {
              return;
          }
          final BisubManager manager = BisubManager.getInstance(appContext);
@@ -137,7 +139,7 @@ index 2adb3e9a1..17812784e 100644
          if (manager.hasCompletedTranslation(currentInfo)) {
              showTranslationOptionsDialog();
          } else {
-@@ -107,10 +102,6 @@ public final class BisubDetailController {
+@@ -107,10 +104,6 @@ public final class BisubDetailController {
          }
      }
  
@@ -148,7 +150,7 @@ index 2adb3e9a1..17812784e 100644
      @NonNull
      private BisubManager.ButtonListener createButtonListener(@NonNull final StreamInfo info,
                                                               final long gen) {
-@@ -137,6 +128,17 @@ public final class BisubDetailController {
+@@ -137,6 +130,17 @@ public final class BisubDetailController {
                  }
                  resetProgress();
                  flags.onIdle();
@@ -166,7 +168,7 @@ index 2adb3e9a1..17812784e 100644
                  applyButtonState();
              }
  
-@@ -162,20 +164,54 @@ public final class BisubDetailController {
+@@ -162,20 +166,54 @@ public final class BisubDetailController {
              }
  
              @Override
@@ -225,7 +227,7 @@ index 2adb3e9a1..17812784e 100644
                      return;
                  }
                  final Player player = playerSupplier.get();
-@@ -185,51 +221,31 @@ public final class BisubDetailController {
+@@ -185,51 +223,31 @@ public final class BisubDetailController {
                  final String track = BisubManager.getInstance(appContext)
                          .activeBilingualTrackLanguage(info);
                  if (track != null) {
@@ -287,7 +289,7 @@ index 2adb3e9a1..17812784e 100644
                  if (!apply) {
                      return;
                  }
-@@ -242,70 +258,147 @@ public final class BisubDetailController {
+@@ -242,70 +260,147 @@ public final class BisubDetailController {
                  final String selected = player.getCurrentCaptionLanguage();
                  if (activeTrack != null && selected != null
                          && activeTrack.equalsIgnoreCase(selected)) {
@@ -463,7 +465,7 @@ index 2adb3e9a1..17812784e 100644
                  break;
          }
      }
-@@ -317,6 +410,17 @@ public final class BisubDetailController {
+@@ -317,6 +412,17 @@ public final class BisubDetailController {
          reviewTotal = 0;
      }
  
@@ -481,7 +483,7 @@ index 2adb3e9a1..17812784e 100644
      private boolean isPlayerOnCurrentVideo(@Nullable final Player player,
                                             @NonNull final StreamInfo info) {
          if (player == null) {
-@@ -331,10 +435,6 @@ public final class BisubDetailController {
+@@ -331,10 +437,6 @@ public final class BisubDetailController {
                  .orElse(false);
      }
  
@@ -492,7 +494,7 @@ index 2adb3e9a1..17812784e 100644
      private void showGuardDialog(@NonNull final AlertDialog dialog) {
          optionsDialog = dialog;
          optionsDialogShowing = true;
-@@ -356,11 +456,7 @@ public final class BisubDetailController {
+@@ -356,11 +458,7 @@ public final class BisubDetailController {
          optionsDialogShowing = false;
      }
  
@@ -505,7 +507,7 @@ index 2adb3e9a1..17812784e 100644
      public void attach(@NonNull final StreamInfo info) {
          if (!alive) {
              return;
-@@ -377,8 +473,6 @@ public final class BisubDetailController {
+@@ -377,8 +475,6 @@ public final class BisubDetailController {
              titleTranslateButton.setContentDescription(
                      context.getString(R.string.bisub_title_translate_desc));
          } else if (titleTranslated != null && titleShowingTranslation) {
@@ -514,10 +516,12 @@ index 2adb3e9a1..17812784e 100644
              DeArrowBinder.INSTANCE.cancel(titleView);
              titleView.setText(titleTranslated);
              titleTranslateButton.setContentDescription(
-@@ -397,17 +491,16 @@ public final class BisubDetailController {
+@@ -397,17 +493,18 @@ public final class BisubDetailController {
          generation++;
          flags.resetForAttach();
          resetProgress();
++        hasTranslation = false;
++        reviewed = false;
 +        // Cache state is refreshed by attachButton callbacks (onIdle /
 +        // onFinished / onCancelled / onProofreadFinished); this avoids parsing
 +        // the VTT on the main thread while a proofread is committing.
@@ -536,7 +540,7 @@ index 2adb3e9a1..17812784e 100644
      private void translateTitle() {
          final StreamInfo info = currentInfo;
          if (info == null || !alive || titleTranslationPending) {
-@@ -479,9 +572,7 @@ public final class BisubDetailController {
+@@ -479,9 +576,7 @@ public final class BisubDetailController {
      }
      // BISUB-END
  
@@ -547,7 +551,7 @@ index 2adb3e9a1..17812784e 100644
      private void showTranslationOptionsDialog() {
          final StreamInfo info = currentInfo;
          if (info == null || !alive || optionsDialogShowing || flags.isBusy()) {
-@@ -492,7 +583,10 @@ public final class BisubDetailController {
+@@ -492,7 +587,10 @@ public final class BisubDetailController {
          final int current = translationOnly
                  ? BisubUiState.OPTION_TRANSLATION_ONLY
                  : BisubUiState.OPTION_BILINGUAL;
@@ -559,7 +563,7 @@ index 2adb3e9a1..17812784e 100644
          items[BisubUiState.OPTION_TRANSLATION_ONLY] = optionLabel(current,
                  BisubUiState.OPTION_TRANSLATION_ONLY,
                  context.getString(R.string.bisub_option_translation_only));
-@@ -504,15 +598,31 @@ public final class BisubDetailController {
+@@ -504,15 +602,31 @@ public final class BisubDetailController {
                  : context.getString(R.string.bisub_option_proofread);
          items[BisubUiState.OPTION_RETRANSLATE] =
                  context.getString(R.string.bisub_option_retranslate);
@@ -594,7 +598,7 @@ index 2adb3e9a1..17812784e 100644
                      onTranslationOptionSelected(info, which);
                  })
                  .setNegativeButton(android.R.string.cancel, null)
-@@ -556,8 +666,6 @@ public final class BisubDetailController {
+@@ -556,8 +670,6 @@ public final class BisubDetailController {
          BisubPrefs.setDisplayMode(context, mode);
          final Player player = playerSupplier.get();
          if (isPlayerOnCurrentVideo(player, info)) {
@@ -603,7 +607,7 @@ index 2adb3e9a1..17812784e 100644
              player.refreshBisubDisplayMode();
          }
          Toast.makeText(appContext, R.string.bisub_toast_display_mode_saved,
-@@ -565,6 +673,50 @@ public final class BisubDetailController {
+@@ -565,6 +677,50 @@ public final class BisubDetailController {
          applyButtonState();
      }
  
@@ -654,7 +658,7 @@ index 2adb3e9a1..17812784e 100644
      private void confirmProofread(@NonNull final StreamInfo info) {
          if (!alive || currentInfo != info || optionsDialogShowing || flags.isBusy()) {
              return;
-@@ -576,8 +728,7 @@ public final class BisubDetailController {
+@@ -576,8 +732,7 @@ public final class BisubDetailController {
              return;
          }
          if (!manager.hasCompletedTranslation(info)) {
@@ -664,7 +668,7 @@ index 2adb3e9a1..17812784e 100644
                      Toast.LENGTH_SHORT).show();
              return;
          }
-@@ -586,8 +737,8 @@ public final class BisubDetailController {
+@@ -586,8 +741,8 @@ public final class BisubDetailController {
                      Toast.LENGTH_SHORT).show();
              return;
          }
@@ -675,7 +679,7 @@ index 2adb3e9a1..17812784e 100644
                  ? R.string.bisub_proofread_again_message
                  : R.string.bisub_proofread_confirm_message;
          final AlertDialog dialog = new AlertDialog.Builder(context)
-@@ -598,19 +749,26 @@ public final class BisubDetailController {
+@@ -598,19 +753,26 @@ public final class BisubDetailController {
                          flags.setBusy(false);
                          return;
                      }
@@ -715,7 +719,7 @@ index 2adb3e9a1..17812784e 100644
                  })
                  .setNegativeButton(android.R.string.cancel, (d, which) ->
                          flags.setBusy(false))
-@@ -624,17 +782,13 @@ public final class BisubDetailController {
+@@ -624,17 +786,13 @@ public final class BisubDetailController {
          }
          final BisubManager manager = BisubManager.getInstance(appContext);
          if (manager.isProofreading(info)) {
@@ -734,7 +738,7 @@ index 2adb3e9a1..17812784e 100644
      private void showProfileDialog(@StringRes final int titleRes) {
          final StreamInfo info = currentInfo;
          if (info == null || !alive || optionsDialogShowing || flags.isBusy()
-@@ -685,14 +839,20 @@ public final class BisubDetailController {
+@@ -685,14 +843,20 @@ public final class BisubDetailController {
                      if (cached[which]) {
                          confirmRetranslate(info, profile);
                      } else {
@@ -763,7 +767,7 @@ index 2adb3e9a1..17812784e 100644
                      }
                  })
                  .setNegativeButton(android.R.string.cancel, (d, which) ->
-@@ -722,26 +882,35 @@ public final class BisubDetailController {
+@@ -722,26 +886,35 @@ public final class BisubDetailController {
                          flags.setBusy(false);
                          return;
                      }

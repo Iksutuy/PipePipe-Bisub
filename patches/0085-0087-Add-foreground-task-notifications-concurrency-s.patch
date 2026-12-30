@@ -1,4 +1,4 @@
-From db4e814d3ee7f39342615c390f6d6c8607c2bf00 Mon Sep 17 00:00:00 2001
+From 567ff5867c10ef81a7985e8f5606a51b7142e30c Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 06:59:00 +0000
 Subject: [PATCH 85/86] 0087: Add foreground task notifications, concurrency
@@ -10,8 +10,8 @@ Subject: [PATCH 85/86] 0087: Add foreground task notifications, concurrency
  .../schabi/newpipe/bisub/BisubLogDialog.java  |  86 +++
  .../BisubNotificationPermissionGate.java      |  16 +
  .../bisub/BisubTaskActionReceiver.java        |  35 +
- .../newpipe/bisub/BisubTaskNotifications.java | 597 ++++++++++++++++++
- .../newpipe/bisub/BisubTaskService.java       | 106 ++++
+ .../newpipe/bisub/BisubTaskNotifications.java | 598 ++++++++++++++++++
+ .../newpipe/bisub/BisubTaskService.java       | 105 +++
  .../settings/BisubSettingsFragment.java       |  37 +-
  app/src/main/res/values-zh-rCN/strings.xml    | 103 ++-
  app/src/main/res/values/strings.xml           | 105 ++-
@@ -301,10 +301,10 @@ index 000000000..ab0299b6e
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java
 new file mode 100644
-index 000000000..3f1d58980
+index 000000000..05276ac53
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,598 @@
 +package org.schabi.newpipe.bisub;
 +
 +import android.app.Notification;
@@ -623,12 +623,13 @@ index 000000000..3f1d58980
 +    /** Cancels one task's notification (queued task cancelled before it ran). */
 +    public static void cancelNotification(@NonNull final Context context,
 +                                          @NonNull final String taskId) {
++        final int id = notificationId(context, taskId);
 +        removeActive(context, taskId);
 +        prefs(context).edit().remove(PREFS_ID_MAP_PREFIX + taskId).apply();
 +        final Set<String> dismissed = stringSet(prefs(context), PREFS_DISMISSED_IDS);
 +        dismissed.add(taskId);
 +        saveSet(prefs(context), PREFS_DISMISSED_IDS, dismissed);
-+        NotificationManagerCompat.from(context).cancel(notificationId(context, taskId));
++        NotificationManagerCompat.from(context).cancel(id);
 +    }
 +
 +    public static boolean areNotificationsEnabled(@NonNull final Context context) {
@@ -904,10 +905,10 @@ index 000000000..3f1d58980
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java
 new file mode 100644
-index 000000000..bbf128108
+index 000000000..420f8b8b1
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,105 @@
 +package org.schabi.newpipe.bisub;
 +
 +import android.app.Notification;
@@ -968,7 +969,6 @@ index 000000000..bbf128108
 +            running = true;
 +        }
 +        BisubTaskNotifications.ensureChannels(this);
-+        BisubTaskNotifications.cleanupOrphans(this);
 +    }
 +
 +    @Override
