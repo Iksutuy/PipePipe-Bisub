@@ -1,19 +1,19 @@
-From d414b1d6c7d4147939822ff935ee737f47a304d9 Mon Sep 17 00:00:00 2001
+From d48bc36d4a388f1f3730ac358bf5a604f5da9442 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 06:59:00 +0000
 Subject: [PATCH 84/86] 0086: Queue subtitle tasks with progress, failure and
  review state
 
 ---
- .../schabi/newpipe/bisub/BisubManager.java    | 1867 +++++++++++++----
+ .../schabi/newpipe/bisub/BisubManager.java    | 1943 +++++++++++++----
  .../org/schabi/newpipe/bisub/BisubPrefs.java  |   17 +
  .../newpipe/bisub/BisubProofreadLogic.java    |   18 +
  app/src/main/res/values/settings_keys.xml     |   11 +
  .../bisub/BisubProofreadLogicTest.java        |   12 +
- 5 files changed, 1493 insertions(+), 432 deletions(-)
+ 5 files changed, 1569 insertions(+), 432 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
-index 061f6ac1e..117a2697c 100644
+index 061f6ac1e..f3978b940 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
 @@ -30,6 +30,8 @@ import org.schabi.newpipe.extractor.stream.SubtitlesStream;
@@ -37,7 +37,7 @@ index 061f6ac1e..117a2697c 100644
  import java.util.concurrent.ExecutorService;
  import java.util.concurrent.Executors;
  import java.util.concurrent.Future;
-@@ -180,55 +184,40 @@ public final class BisubManager {
+@@ -180,55 +184,44 @@ public final class BisubManager {
      }
  
      /**
@@ -97,15 +97,18 @@ index 061f6ac1e..117a2697c 100644
  
 -    /** Last proofread progress per cache key, for late/attached listeners. */
 -    private static final ConcurrentHashMap<String, int[]> LAST_REVIEW_PROGRESS =
--            new ConcurrentHashMap<>();
 +    /** Recent terminal records kept for notifications/menu failure replay. */
 +    private static final int RESULT_LIMIT = 20;
 +
++    /** Last posted queue position/blocker signature per task for stale-notification refresh. */
++    private static final ConcurrentHashMap<String, String> LAST_QUEUE_INFO =
+             new ConcurrentHashMap<>();
+ 
 +    /** Maximum concurrent proofread windows inside one task. */
 +    private static final int PROOFREAD_MAX_CONCURRENCY = 3;
 +    /** Fallback pass splits failed windows into chunks of at most this size. */
 +    private static final int FALLBACK_MAX_LINES = 15;
- 
++
      /**
 -     * Serializes listener registration with progress/terminal callbacks. This
 -     * closes the window where a listener attaches just as a proofread finishes
@@ -117,7 +120,7 @@ index 061f6ac1e..117a2697c 100644
       */
      private static final Object LISTENER_LOCK = new Object();
  
-@@ -242,6 +231,12 @@ public final class BisubManager {
+@@ -242,6 +235,12 @@ public final class BisubManager {
  
      private BisubManager(@NonNull final Context context) {
          this.appContext = context.getApplicationContext();
@@ -130,7 +133,7 @@ index 061f6ac1e..117a2697c 100644
      }
  
      /**
-@@ -289,6 +284,14 @@ public final class BisubManager {
+@@ -289,6 +288,14 @@ public final class BisubManager {
           */
          default void onStarting() { }
  
@@ -145,7 +148,7 @@ index 061f6ac1e..117a2697c 100644
          /**
           * A translation is in progress.
           *
-@@ -304,26 +307,67 @@ public final class BisubManager {
+@@ -304,26 +311,67 @@ public final class BisubManager {
           *
           * @param success whether the complete bilingual file was written
           */
@@ -219,7 +222,7 @@ index 061f6ac1e..117a2697c 100644
      }
  
      /**
-@@ -340,13 +384,15 @@ public final class BisubManager {
+@@ -340,13 +388,15 @@ public final class BisubManager {
          /** Display title of the video, recorded in the metadata sidecar. */
          @Nullable final String videoTitle;
          @NonNull final String videoId;
@@ -236,7 +239,7 @@ index 061f6ac1e..117a2697c 100644
              this.cacheKey = cacheKey;
              this.cacheFile = cacheFile;
              this.doneFile = doneFile;
-@@ -355,6 +401,125 @@ public final class BisubManager {
+@@ -355,6 +405,125 @@ public final class BisubManager {
              this.cfg = cfg;
              this.videoTitle = videoTitle;
              this.videoId = videoId;
@@ -362,7 +365,7 @@ index 061f6ac1e..117a2697c 100644
          }
      }
  
-@@ -431,7 +596,18 @@ public final class BisubManager {
+@@ -431,7 +600,18 @@ public final class BisubManager {
          final File reviewedFile = new File(cacheFile.getParentFile(),
                  fileName + REVIEWED_SUFFIX);
          return new CacheTarget(cacheKey, cacheFile, doneFile, reviewedFile, source, cfg,
@@ -382,7 +385,7 @@ index 061f6ac1e..117a2697c 100644
      }
  
      /**
-@@ -444,7 +620,7 @@ public final class BisubManager {
+@@ -444,7 +624,7 @@ public final class BisubManager {
              // An orphan .reviewed can remain if the process died between the
              // reviewed write and .done; clean it, but never while a proofread
              // is committing (.reviewed is written just before .done).
@@ -391,7 +394,7 @@ index 061f6ac1e..117a2697c 100644
                  target.reviewedFile.delete();
              }
              return false;
-@@ -497,12 +673,9 @@ public final class BisubManager {
+@@ -497,12 +677,9 @@ public final class BisubManager {
  
      /**
       * Reports the current state of a video to a button listener without
@@ -407,7 +410,7 @@ index 061f6ac1e..117a2697c 100644
       */
      public void attachButton(@NonNull final StreamInfo info,
                               @NonNull final ButtonListener listener) {
-@@ -512,32 +685,33 @@ public final class BisubManager {
+@@ -512,32 +689,33 @@ public final class BisubManager {
              listener.onUnavailable();
              return;
          }
@@ -459,7 +462,7 @@ index 061f6ac1e..117a2697c 100644
       */
      public void startTranslation(@NonNull final StreamInfo info,
                                   @NonNull final ButtonListener listener) {
-@@ -547,61 +721,57 @@ public final class BisubManager {
+@@ -547,61 +725,57 @@ public final class BisubManager {
              listener.onUnavailable();
              return;
          }
@@ -562,7 +565,7 @@ index 061f6ac1e..117a2697c 100644
       */
      public boolean isTranslationCached(@NonNull final StreamInfo info,
                                         @Nullable final BisubPrefs.ProviderProfile profile) {
-@@ -612,12 +782,8 @@ public final class BisubManager {
+@@ -612,12 +786,8 @@ public final class BisubManager {
  
      /**
       * Deletes the completed bilingual subtitle that the given profile
@@ -577,7 +580,7 @@ index 061f6ac1e..117a2697c 100644
       */
      public boolean deleteTranslationCache(@NonNull final StreamInfo info,
                                            @Nullable final BisubPrefs.ProviderProfile profile) {
-@@ -626,9 +792,9 @@ public final class BisubManager {
+@@ -626,9 +796,9 @@ public final class BisubManager {
          if (target == null) {
              return false;
          }
@@ -589,7 +592,7 @@ index 061f6ac1e..117a2697c 100644
              return false;
          }
          BisubLog.i("Cache: deleting the bilingual subtitle of video "
-@@ -658,13 +824,27 @@ public final class BisubManager {
+@@ -658,13 +828,27 @@ public final class BisubManager {
          return target != null && isDone(target) && target.reviewedFile.exists();
      }
  
@@ -619,7 +622,7 @@ index 061f6ac1e..117a2697c 100644
      }
  
      /**
-@@ -678,15 +858,77 @@ public final class BisubManager {
+@@ -678,15 +862,116 @@ public final class BisubManager {
      }
  
      /**
@@ -651,9 +654,7 @@ index 061f6ac1e..117a2697c 100644
 +                continue;
 +            }
 +            if (record.stage == TaskStage.SUCCEEDED
-+                    && record.reviewFailure == null
-+                    && (record.kind() == BisubTaskQueue.Kind.PROOFREAD
-+                    || record.reviewed)) {
++                    && record.reviewFailure == null) {
 +                latestSuccess = Math.max(latestSuccess, record.updatedAt);
 +                continue;
 +            }
@@ -674,6 +675,47 @@ index 061f6ac1e..117a2697c 100644
 +            return null;
 +        }
 +        return best;
++    }
++
++    /**
++     * @param info the stream info of the video
++     * @return whether the last failure came from a proofread (manual or
++     *         automatic), or {@code null} when there is no current failure
++     */
++    @Nullable
++    public BisubTaskQueue.Kind getLastFailureKind(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        if (target == null) {
++            return null;
++        }
++        TaskRecord bestRecord = null;
++        long bestAt = -1L;
++        long latestSuccess = -1L;
++        for (final TaskRecord record : TASKS.values()) {
++            if (!record.cacheKey().equals(target.cacheKey)) {
++                continue;
++            }
++            if (record.stage == TaskStage.SUCCEEDED && record.reviewFailure == null) {
++                latestSuccess = Math.max(latestSuccess, record.updatedAt);
++                continue;
++            }
++            final boolean hasFailure = (record.failure != null
++                    && record.failure.kind != BisubFailure.Kind.CANCELLED)
++                    || (record.reviewFailure != null
++                    && record.reviewFailure.kind != BisubFailure.Kind.CANCELLED);
++            if (hasFailure && record.updatedAt >= bestAt) {
++                bestRecord = record;
++                bestAt = record.updatedAt;
++            }
++        }
++        if (bestRecord == null || latestSuccess >= bestAt) {
++            return null;
++        }
++        if (bestRecord.reviewFailure != null
++                || bestRecord.kind() == BisubTaskQueue.Kind.PROOFREAD) {
++            return BisubTaskQueue.Kind.PROOFREAD;
++        }
++        return BisubTaskQueue.Kind.TRANSLATION;
 +    }
 +
 +    /**
@@ -706,7 +748,7 @@ index 061f6ac1e..117a2697c 100644
       */
      public boolean startProofread(@NonNull final StreamInfo info,
                                    @NonNull final ButtonListener listener) {
-@@ -697,42 +939,429 @@ public final class BisubManager {
+@@ -697,42 +982,450 @@ public final class BisubManager {
              return false;
          }
          final String key = target.cacheKey;
@@ -912,6 +954,9 @@ index 061f6ac1e..117a2697c 100644
 +                            : BisubFailure.unknown("proofread failed");
 +                    record.failure = failure;
 +                    record.stage = TaskStage.FAILED;
++                    BisubLog.e("Proofread: failed for video " + target.videoId
++                            + ": " + failure.kind + " - " + failure.detail);
++                    BisubLog.persistLastFailure(appContext);
 +                }
 +            }
 +        } catch (final Throwable t) {
@@ -1016,6 +1061,10 @@ index 061f6ac1e..117a2697c 100644
 +                    return false;
 +                }
 +                record.stage = TaskStage.CANCELLED;
++                if (record.kind() == BisubTaskQueue.Kind.PROOFREAD
++                        && record.target != null) {
++                    record.reviewed = record.target.reviewedFile.exists();
++                }
 +                record.updatedAt = System.currentTimeMillis();
 +                final List<ButtonListener> audience = LISTENERS.remove(record.cacheKey());
 +                if (audience != null) {
@@ -1028,7 +1077,8 @@ index 061f6ac1e..117a2697c 100644
 +                }
 +                next.addAll(QUEUE.pump(maxConcurrent()));
 +                pruneResultsLocked();
-+                notifyTaskChangedLocked(record);
++                BisubTaskNotifications.cancelNotification(appContext, taskId);
++                notifyTaskChangedLocked(null);
 +                accepted = true;
 +            } else if (record.kind() == BisubTaskQueue.Kind.PROOFREAD
 +                    && record.stage == TaskStage.PROOFREADING
@@ -1126,12 +1176,25 @@ index 061f6ac1e..117a2697c 100644
 +            return;
 +        }
 +        try {
-+            if (record != null) {
-+                BisubTaskNotifications.updateTask(appContext, snapshotOfLocked(record));
++            final TaskSnapshot current = record == null ? null : snapshotOfLocked(record);
++            if (current != null) {
++                BisubTaskNotifications.updateTask(appContext, current);
 +            }
 +            final List<TaskSnapshot> snapshots = new ArrayList<>();
 +            for (final TaskRecord item : TASKS.values()) {
-+                snapshots.add(snapshotOfLocked(item));
++                final TaskSnapshot snapshot = snapshotOfLocked(item);
++                snapshots.add(snapshot);
++                if (isLiveStage(item.stage)) {
++                    final String sig = snapshot.stage + "|" + snapshot.queuePosition
++                            + "|" + snapshot.blockedByTitle;
++                    final String oldSig = LAST_QUEUE_INFO.put(snapshot.taskId, sig);
++                    if ((current == null || !snapshot.taskId.equals(current.taskId))
++                            && !sig.equals(oldSig)) {
++                        BisubTaskNotifications.updateTask(appContext, snapshot);
++                    }
++                } else {
++                    LAST_QUEUE_INFO.remove(snapshot.taskId);
++                }
 +            }
 +            BisubTaskNotifications.updateSummary(appContext, snapshots);
 +            if (QUEUE.hasActiveOrQueued()) {
@@ -1164,7 +1227,7 @@ index 061f6ac1e..117a2697c 100644
          final String content = new String(Files.readAllBytes(target.cacheFile.toPath()),
                  StandardCharsets.UTF_8);
          final BisubProofreadLogic.ReviewSnapshot snapshot =
-@@ -740,13 +1369,18 @@ public final class BisubManager {
+@@ -740,13 +1433,18 @@ public final class BisubManager {
          if (snapshot == null) {
              throw new IOException("Cached bilingual subtitle is incomplete or unreadable");
          }
@@ -1189,7 +1252,7 @@ index 061f6ac1e..117a2697c 100644
          }
          if (outcome.changed > 0) {
              atomicWriteCache(target.cacheFile,
-@@ -766,260 +1400,590 @@ public final class BisubManager {
+@@ -766,260 +1464,601 @@ public final class BisubManager {
          }
          BisubLog.i("Proofread: video " + target.videoId + " done - "
                  + outcome.changed + " line(s) changed");
@@ -1220,6 +1283,12 @@ index 061f6ac1e..117a2697c 100644
          final List<BisubProofreadLogic.ReviewWindow> windows =
                  BisubProofreadLogic.buildReviewWindows(sources, candidate, title);
 +        final int totalLines = sources.size();
++        synchronized (LISTENER_LOCK) {
++            record.total = totalLines;
++            record.windowsTotal = windows.size();
++            record.updatedAt = System.currentTimeMillis();
++            notifyTaskChangedLocked(record);
++        }
          if (windows.isEmpty()) {
 -            return new ProofreadOutcome(true, 0, candidate);
 +            return new ProofreadOutcome(true, false, 0, candidate, null, 0, totalLines);
@@ -1416,9 +1485,11 @@ index 061f6ac1e..117a2697c 100644
 +        @Override
 +        public WindowOutcome call() {
 +            return new WindowOutcome(index, job.call(), lines);
-+        }
-+    }
-+
+         }
+-        return new ProofreadOutcome(complete, changed, candidate);
+     }
+ 
+-    /** Result of one proofread window (local 1-based indices). */
 +    private static final class WindowOutcome {
 +        final int index;
 +        @NonNull final ReviewJobResult result;
@@ -1429,11 +1500,9 @@ index 061f6ac1e..117a2697c 100644
 +            this.index = index;
 +            this.result = result;
 +            this.lines = lines;
-         }
--        return new ProofreadOutcome(complete, changed, candidate);
-     }
- 
--    /** Result of one proofread window (local 1-based indices). */
++        }
++    }
++
 +    /** Result of one proofread window/sub-window (local 1-based indices). */
      private static final class ReviewJobResult {
          final boolean success;
@@ -1555,33 +1624,25 @@ index 061f6ac1e..117a2697c 100644
 +            if (record.cancelRequested) {
 +                return BisubFailure.cancelled();
 +            }
++            if (aborted.get()) {
++                return new BisubFailure(BisubFailure.Kind.CONFIG_REJECTED,
++                        "another window was rejected by the provider", 0, 0, 0,
++                        PROOFREAD_MAX_ATTEMPTS, 0, null);
++            }
 +            if (System.currentTimeMillis() >= deadline) {
 +                return new BisubFailure(BisubFailure.Kind.TIMEOUT,
 +                        "budget exhausted", 0, 0, 0,
 +                        PROOFREAD_MAX_ATTEMPTS, 0, null);
-+            }
-+            return null;
+             }
+-            return runWindow(new ArrayList<>(window.sources), new ArrayList<>(window.drafts),
+-                    window.beforeSources, window.beforeDrafts,
+-                    window.afterSources, window.afterDrafts, window.title, 0);
++            return BisubFailure.unknown("window stopped");
 +        }
 +
 +        private boolean canSplit(@NonNull final BisubProofreadLogic.ReviewWindow current,
 +                                 final int depth) {
 +            return current.sources.size() > 1 && depth < PROOFREAD_MAX_SPLIT_DEPTH;
-+        }
-+
-+        @NonNull
-+        private ReviewJobResult splitHalves(
-+                @NonNull final BisubProofreadLogic.ReviewWindow current,
-+                final int depth) {
-+            final int half = (current.sources.size() + 1) / 2;
-+            final List<BisubProofreadLogic.SplitWindow> children =
-+                    BisubProofreadLogic.splitWindow(current, half);
-+            if (children.size() <= 1) {
-+                return ReviewJobResult.fail(BisubFailure.unknown("cannot split window"));
-             }
--            return runWindow(new ArrayList<>(window.sources), new ArrayList<>(window.drafts),
--                    window.beforeSources, window.beforeDrafts,
--                    window.afterSources, window.afterDrafts, window.title, 0);
-+            return runChildren(children, depth + 1);
          }
  
          @NonNull
@@ -1593,6 +1654,19 @@ index 061f6ac1e..117a2697c 100644
 -                                          @NonNull final List<String> afterDrafts,
 -                                          @Nullable final String title,
 -                                          final int depth) {
++        private ReviewJobResult splitHalves(
++                @NonNull final BisubProofreadLogic.ReviewWindow current,
++                final int depth) {
++            final int half = (current.sources.size() + 1) / 2;
++            final List<BisubProofreadLogic.SplitWindow> children =
++                    BisubProofreadLogic.splitWindow(current, half);
++            if (children.size() <= 1) {
++                return ReviewJobResult.fail(BisubFailure.unknown("cannot split window"));
++            }
++            return runChildren(children, depth + 1);
++        }
++
++        @NonNull
 +        private ReviewJobResult runChildren(
 +                @NonNull final List<BisubProofreadLogic.SplitWindow> children,
 +                final int depth) {
@@ -1786,6 +1860,15 @@ index 061f6ac1e..117a2697c 100644
 +                    }
 +                    if (canSplit(current, depth)) {
 +                        return splitHalves(current, depth);
++                    }
++                    return ReviewJobResult.fail(lastFailure);
++                } catch (final JSONException e) {
++                    lastFailure = new BisubFailure(BisubFailure.Kind.PARSE_ERROR,
++                            safeMessage(e), 0, 0, 0, attempt, 0, null);
++                    if (attempt < PROOFREAD_MAX_ATTEMPTS) {
++                        repairHint = safeMessage(e);
++                        waitMs = 0;
++                        continue;
                      }
 -                    Log.w(TAG, "Proofread reply truncated for " + sources.size()
 -                            + " line(s) at depth " + depth);
@@ -1795,15 +1878,6 @@ index 061f6ac1e..117a2697c 100644
 -                            + e.getMessage());
 -                    BisubLog.w("Proofread: window attempt " + attempt + " failed: "
 -                            + e.getMessage());
-+                    return ReviewJobResult.fail(lastFailure);
-+                } catch (final JSONException e) {
-+                    lastFailure = new BisubFailure(BisubFailure.Kind.PARSE_ERROR,
-+                            safeMessage(e), 0, 0, 0, attempt, 0, null);
-+                    if (attempt < PROOFREAD_MAX_ATTEMPTS) {
-+                        repairHint = safeMessage(e);
-+                        waitMs = 0;
-+                        continue;
-+                    }
 +                    if (canSplit(current, depth)) {
 +                        return splitHalves(current, depth);
 +                    }
@@ -1816,13 +1890,9 @@ index 061f6ac1e..117a2697c 100644
 -            return ReviewJobResult.fail();
 +            return ReviewJobResult.fail(lastFailure != null ? lastFailure
 +                    : BisubFailure.unknown("proofread attempts exhausted"));
-         }
-     }
- 
--    /** Shows the automatic-proofread failure toast; the draft stays usable. */
--    private void notifyAutoProofreadFailed() {
--        MAIN.post(() -> Toast.makeText(appContext,
--                R.string.bisub_toast_proofread_auto_failed, Toast.LENGTH_LONG).show());
++        }
++    }
++
 +    @NonNull
 +    private static BisubFailure classifyThrowable(@Nullable final Throwable t) {
 +        if (t == null) {
@@ -1917,10 +1987,14 @@ index 061f6ac1e..117a2697c 100644
 +            code = code * 10 + (c - '0');
 +            digits++;
 +            pos++;
-+        }
+         }
 +        return digits == 3 ? code : 0;
-+    }
-+
+     }
+ 
+-    /** Shows the automatic-proofread failure toast; the draft stays usable. */
+-    private void notifyAutoProofreadFailed() {
+-        MAIN.post(() -> Toast.makeText(appContext,
+-                R.string.bisub_toast_proofread_auto_failed, Toast.LENGTH_LONG).show());
 +    @NonNull
 +    private static String safeMessage(@Nullable final Throwable t) {
 +        if (t == null) {
@@ -1934,7 +2008,7 @@ index 061f6ac1e..117a2697c 100644
      }
  
      /**
-@@ -1042,7 +2006,7 @@ public final class BisubManager {
+@@ -1042,7 +2081,7 @@ public final class BisubManager {
          }
          final CacheTarget chosen =
                  resolveCacheTarget(info, BisubPrefs.configOf(appContext, profile));
@@ -1943,7 +2017,7 @@ index 061f6ac1e..117a2697c 100644
              BisubLog.w("Translation: refusing profile switch; its cache is proofreading");
              return false;
          }
-@@ -1349,9 +2313,9 @@ public final class BisubManager {
+@@ -1349,9 +2388,9 @@ public final class BisubManager {
       * @return whether the subtitle file is gone
       */
      public boolean deleteCachedSubtitle(@NonNull final CachedSubtitle entry) {
@@ -1955,7 +2029,7 @@ index 061f6ac1e..117a2697c 100644
              return false;
          }
          sibling(entry.file, ".done").delete();
-@@ -1492,7 +2456,8 @@ public final class BisubManager {
+@@ -1492,7 +2531,8 @@ public final class BisubManager {
       * @param listener the listener to register
       */
      private static void registerListener(@NonNull final CacheTarget target,
@@ -1965,7 +2039,7 @@ index 061f6ac1e..117a2697c 100644
          synchronized (LISTENER_LOCK) {
              final CopyOnWriteArrayList<ButtonListener> list = LISTENERS.computeIfAbsent(
                      target.cacheKey, key -> new CopyOnWriteArrayList<>());
-@@ -1500,27 +2465,50 @@ public final class BisubManager {
+@@ -1500,27 +2540,50 @@ public final class BisubManager {
              // otherwise it would receive every callback twice.
              list.remove(listener);
              list.add(listener);
@@ -2032,7 +2106,7 @@ index 061f6ac1e..117a2697c 100644
              }
          }
      }
-@@ -1534,7 +2522,8 @@ public final class BisubManager {
+@@ -1534,7 +2597,8 @@ public final class BisubManager {
       * @param target the cache target to produce
       * @throws IOException when downloading or writing fails
       */
@@ -2042,7 +2116,7 @@ index 061f6ac1e..117a2697c 100644
          final long deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS;
          // A regeneration invalidates any earlier reviewed state; the marker is
          // only rewritten below after the new translation (and optional
-@@ -1556,8 +2545,7 @@ public final class BisubManager {
+@@ -1556,8 +2620,7 @@ public final class BisubManager {
                      + target.source.isAutoGenerated() + ", downloaded "
                      + original.length() + " chars)");
              BisubLog.persistLastFailure(appContext);
@@ -2052,7 +2126,7 @@ index 061f6ac1e..117a2697c 100644
          }
          // Auto-generated tracks use rolling windows: adjacent cues overlap in
          // time and often repeat the same text, which a subtitle renderer draws
-@@ -1643,7 +2631,7 @@ public final class BisubManager {
+@@ -1643,7 +2706,7 @@ public final class BisubManager {
                  + " target lines (" + toTranslate.size() + " to request) split into "
                  + futures.size() + " batch(es)");
          if (translatedCount > 0) {
@@ -2061,7 +2135,7 @@ index 061f6ac1e..117a2697c 100644
          }
  
          // Results are merged strictly in submission order, even though the
-@@ -1671,7 +2659,7 @@ public final class BisubManager {
+@@ -1671,7 +2734,7 @@ public final class BisubManager {
              translationMap.putAll(part);
              atomicWriteCache(target.cacheFile, VttParser.composeBilingual(cues, translationMap));
              translatedCount = totalTarget - missingTexts(targetTexts, translationMap).size();
@@ -2070,7 +2144,7 @@ index 061f6ac1e..117a2697c 100644
              Log.i(TAG, "Bilingual subtitle progress: " + translatedCount + "/"
                      + totalTarget + " unique lines translated");
              BisubLog.i("Translation: video " + target.videoId + " progress "
-@@ -1705,7 +2693,7 @@ public final class BisubManager {
+@@ -1705,7 +2768,7 @@ public final class BisubManager {
                                  VttParser.composeBilingual(cues, translationMap));
                          translatedCount = totalTarget
                                  - missingTexts(targetTexts, translationMap).size();
@@ -2079,7 +2153,7 @@ index 061f6ac1e..117a2697c 100644
                      }
                  }
                  missing = missingTexts(targetTexts, translationMap);
-@@ -1745,7 +2733,9 @@ public final class BisubManager {
+@@ -1745,7 +2808,9 @@ public final class BisubManager {
          boolean reviewed = false;
          if (target.cfg.autoProofread
                  && !SubtitleTranslator.isTraditionalEngine(target.cfg.provider)) {
@@ -2090,7 +2164,7 @@ index 061f6ac1e..117a2697c 100644
          }
          writeMetaQuietly(target, translatedCount, cues.size());
          if (reviewed) {
-@@ -1760,7 +2750,6 @@ public final class BisubManager {
+@@ -1760,7 +2825,6 @@ public final class BisubManager {
              }
          }
          atomicWriteCache(target.doneFile, "");
@@ -2098,7 +2172,7 @@ index 061f6ac1e..117a2697c 100644
          Log.i(TAG, "Bilingual subtitles generated: " + translatedCount + "/"
                  + totalTarget + " lines translated (" + target.cacheFile.getName() + ")");
          BisubLog.i("Translation: video " + target.videoId + " done - " + translatedCount
-@@ -1771,25 +2760,42 @@ public final class BisubManager {
+@@ -1771,25 +2835,42 @@ public final class BisubManager {
  
      /**
       * Runs the opt-in proofread over a freshly completed translation while it
@@ -2157,7 +2231,7 @@ index 061f6ac1e..117a2697c 100644
              if (outcome.complete) {
                  translationMap.clear();
                  translationMap.putAll(outcome.candidate);
-@@ -1797,28 +2803,37 @@ public final class BisubManager {
+@@ -1797,28 +2878,38 @@ public final class BisubManager {
                      atomicWriteCache(target.cacheFile,
                              VttParser.composeBilingual(cues, translationMap));
                  }
@@ -2170,16 +2244,18 @@ index 061f6ac1e..117a2697c 100644
 +                notifyAutoProofreadFinished(record, true, null);
 +                return null;
              }
+-            BisubLog.w("Proofread: automatic pass for video " + target.videoId
+-                    + " incomplete; draft kept");
+-            notifyAutoProofreadFailed();
+-            return false;
 +            final BisubFailure failure = outcome.failure != null
 +                    ? outcome.failure : BisubFailure.unknown("auto proofread failed");
 +            record.reviewFailure = failure;
 +            record.reviewed = false;
-             BisubLog.w("Proofread: automatic pass for video " + target.videoId
--                    + " incomplete; draft kept");
--            notifyAutoProofreadFailed();
--            return false;
++            BisubLog.e("Proofread: automatic pass for video " + target.videoId
 +                    + " incomplete; draft kept (" + failure.kind + " - "
 +                    + failure.detail + ")");
++            BisubLog.persistLastFailure(appContext);
 +            notifyAutoProofreadFinished(record, false, failure);
 +            return failure;
          } catch (final Throwable t) {
@@ -2206,7 +2282,7 @@ index 061f6ac1e..117a2697c 100644
      }
  
      @NonNull
-@@ -1873,19 +2888,15 @@ public final class BisubManager {
+@@ -1873,19 +2964,15 @@ public final class BisubManager {
          }
      }
  
@@ -2234,7 +2310,7 @@ index 061f6ac1e..117a2697c 100644
              if (list != null) {
                  MAIN.post(() -> {
                      for (final ButtonListener listener : list) {
-@@ -1893,77 +2904,69 @@ public final class BisubManager {
+@@ -1893,77 +2980,69 @@ public final class BisubManager {
                      }
                  });
              }

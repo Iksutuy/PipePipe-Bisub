@@ -1,4 +1,4 @@
-From 05e20f00bda374b7dadb7ead5c2dcb814244df87 Mon Sep 17 00:00:00 2001
+From db4e814d3ee7f39342615c390f6d6c8607c2bf00 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 06:59:00 +0000
 Subject: [PATCH 85/86] 0087: Add foreground task notifications, concurrency
@@ -9,14 +9,14 @@ Subject: [PATCH 85/86] 0087: Add foreground task notifications, concurrency
  .../newpipe/bisub/BisubFailureFormatter.java  |  94 +++
  .../schabi/newpipe/bisub/BisubLogDialog.java  |  86 +++
  .../BisubNotificationPermissionGate.java      |  16 +
- .../bisub/BisubTaskActionReceiver.java        |  35 ++
- .../newpipe/bisub/BisubTaskNotifications.java | 559 ++++++++++++++++++
- .../newpipe/bisub/BisubTaskService.java       |  93 +++
+ .../bisub/BisubTaskActionReceiver.java        |  35 +
+ .../newpipe/bisub/BisubTaskNotifications.java | 597 ++++++++++++++++++
+ .../newpipe/bisub/BisubTaskService.java       | 106 ++++
  .../settings/BisubSettingsFragment.java       |  37 +-
- app/src/main/res/values-zh-rCN/strings.xml    |  97 ++-
- app/src/main/res/values/strings.xml           |  97 ++-
+ app/src/main/res/values-zh-rCN/strings.xml    | 103 ++-
+ app/src/main/res/values/strings.xml           | 105 ++-
  app/src/main/res/xml/bisub_settings.xml       |  10 +
- 11 files changed, 1095 insertions(+), 38 deletions(-)
+ 11 files changed, 1159 insertions(+), 39 deletions(-)
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubFailureFormatter.java
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubLogDialog.java
  create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubNotificationPermissionGate.java
@@ -301,10 +301,10 @@ index 000000000..ab0299b6e
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java
 new file mode 100644
-index 000000000..470e456fa
+index 000000000..3f1d58980
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java
-@@ -0,0 +1,559 @@
+@@ -0,0 +1,597 @@
 +package org.schabi.newpipe.bisub;
 +
 +import android.app.Notification;
@@ -439,6 +439,11 @@ index 000000000..470e456fa
 +            }
 +        }
 +        saveSet(p, PREFS_ACTIVE_IDS, new HashSet<>());
++        try {
++            nm.cancel(SUMMARY_ID);
++        } catch (final Exception e) {
++            BisubLog.w("Notification: could not cancel orphan summary", e);
++        }
 +    }
 +
 +    /** Stable notification ID for a task; persisted so results keep their ID. */
@@ -547,10 +552,10 @@ index 000000000..470e456fa
 +            return null;
 +        }
 +        visible.sort((a, b) -> {
-+            final boolean liveA = !isTerminal(a);
-+            final boolean liveB = !isTerminal(b);
-+            if (liveA != liveB) {
-+                return liveA ? -1 : 1;
++            final int pa = stagePriority(a);
++            final int pb = stagePriority(b);
++            if (pa != pb) {
++                return Integer.compare(pa, pb);
 +            }
 +            return Long.compare(b.updatedAt, a.updatedAt);
 +        });
@@ -562,7 +567,8 @@ index 000000000..470e456fa
 +            if (!isTerminal(snapshot)) {
 +                anyLive = true;
 +            }
-+            inbox.addLine(titleFor(context, snapshot) + " — " + textFor(context, snapshot));
++            inbox.addLine(titleFor(context, snapshot) + " — "
++                    + textFor(context, snapshot).replace('\n', ' '));
 +        }
 +        if (visible.size() > limit) {
 +            inbox.setSummaryText("+" + (visible.size() - limit));
@@ -591,8 +597,23 @@ index 000000000..470e456fa
 +    public static void onDismissed(@NonNull final Context context,
 +                                   @NonNull final String taskId) {
 +        final SharedPreferences p = prefs(context);
-+        removeActive(context, taskId);
 +        final Set<String> dismissed = stringSet(p, PREFS_DISMISSED_IDS);
++        p.edit().remove(PREFS_ID_MAP_PREFIX + taskId).apply();
++        if ("summary".equals(taskId)) {
++            // Swiping the group summary clears it together with the terminal
++            // result lines; active tasks keep their own notifications/summary
++            // on the next state change.
++            final BisubManager manager = BisubManager.getInstance(context);
++            for (final BisubManager.TaskSnapshot snapshot : manager.getTaskSnapshots()) {
++                if (isTerminal(snapshot)) {
++                    dismissed.add(snapshot.taskId);
++                }
++            }
++            saveSet(p, PREFS_DISMISSED_IDS, dismissed);
++            NotificationManagerCompat.from(context).cancel(SUMMARY_ID);
++            return;
++        }
++        removeActive(context, taskId);
 +        dismissed.add(taskId);
 +        saveSet(p, PREFS_DISMISSED_IDS, dismissed);
 +        final BisubManager manager = BisubManager.getInstance(context);
@@ -603,6 +624,7 @@ index 000000000..470e456fa
 +    public static void cancelNotification(@NonNull final Context context,
 +                                          @NonNull final String taskId) {
 +        removeActive(context, taskId);
++        prefs(context).edit().remove(PREFS_ID_MAP_PREFIX + taskId).apply();
 +        final Set<String> dismissed = stringSet(prefs(context), PREFS_DISMISSED_IDS);
 +        dismissed.add(taskId);
 +        saveSet(prefs(context), PREFS_DISMISSED_IDS, dismissed);
@@ -611,6 +633,22 @@ index 000000000..470e456fa
 +
 +    public static boolean areNotificationsEnabled(@NonNull final Context context) {
 +        return NotificationManagerCompat.from(context).areNotificationsEnabled();
++    }
++
++    private static int stagePriority(@NonNull final BisubManager.TaskSnapshot snapshot) {
++        switch (snapshot.stage) {
++            case PROOFREADING:
++                return 0;
++            case TRANSLATING:
++                return 1;
++            case QUEUED:
++                return 2;
++            case FAILED:
++            case CANCELLED:
++            case SUCCEEDED:
++            default:
++                return 3;
++        }
 +    }
 +
 +    private static boolean isTerminal(@NonNull final BisubManager.TaskSnapshot snapshot) {
@@ -866,10 +904,10 @@ index 000000000..470e456fa
 +}
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java
 new file mode 100644
-index 000000000..37d0d6392
+index 000000000..bbf128108
 --- /dev/null
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,106 @@
 +package org.schabi.newpipe.bisub;
 +
 +import android.app.Notification;
@@ -892,36 +930,45 @@ index 000000000..37d0d6392
 + */
 +public final class BisubTaskService extends Service {
 +
++    private static final Object SERVICE_LOCK = new Object();
 +    private static volatile boolean running;
 +
 +    /** Starts the service if it is not already running; failures are non-fatal. */
 +    public static void ensureStarted(@NonNull final Context context) {
-+        if (running) {
-+            return;
-+        }
-+        try {
-+            ContextCompat.startForegroundService(context.getApplicationContext(),
-+                    new Intent(context.getApplicationContext(), BisubTaskService.class));
-+        } catch (final Exception e) {
-+            BisubLog.w("Task service: could not start foreground service", e);
++        synchronized (SERVICE_LOCK) {
++            if (running) {
++                return;
++            }
++            try {
++                ContextCompat.startForegroundService(context.getApplicationContext(),
++                        new Intent(context.getApplicationContext(), BisubTaskService.class));
++            } catch (final Exception e) {
++                BisubLog.w("Task service: could not start foreground service", e);
++            }
 +        }
 +    }
 +
 +    /** Stops the service after the queue became empty; final notifications stay. */
 +    public static void stop(@NonNull final Context context) {
-+        try {
-+            context.getApplicationContext().stopService(
-+                    new Intent(context.getApplicationContext(), BisubTaskService.class));
-+        } catch (final Exception e) {
-+            BisubLog.w("Task service: could not stop", e);
++        synchronized (SERVICE_LOCK) {
++            running = false;
++            try {
++                context.getApplicationContext().stopService(
++                        new Intent(context.getApplicationContext(), BisubTaskService.class));
++            } catch (final Exception e) {
++                BisubLog.w("Task service: could not stop", e);
++            }
 +        }
 +    }
 +
 +    @Override
 +    public void onCreate() {
 +        super.onCreate();
-+        running = true;
++        synchronized (SERVICE_LOCK) {
++            running = true;
++        }
 +        BisubTaskNotifications.ensureChannels(this);
++        BisubTaskNotifications.cleanupOrphans(this);
 +    }
 +
 +    @Override
@@ -936,7 +983,9 @@ index 000000000..37d0d6392
 +                    BisubTaskNotifications.SUMMARY_ID, summary, type);
 +        } catch (final Exception e) {
 +            BisubLog.w("Task service: startForeground failed", e);
-+            running = false;
++            synchronized (SERVICE_LOCK) {
++                running = false;
++            }
 +            stopSelf();
 +            return START_NOT_STICKY;
 +        }
@@ -948,7 +997,9 @@ index 000000000..37d0d6392
 +
 +    @Override
 +    public void onDestroy() {
-+        running = false;
++        synchronized (SERVICE_LOCK) {
++            running = false;
++        }
 +        try {
 +            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH);
 +        } catch (final Exception e) {
@@ -1026,7 +1077,7 @@ index 1f8a6b9ca..9665cb4b8 100644
  
      private void copyDebugLog(@NonNull final Context context) {
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index a01f69c8f..47e9993ea 100644
+index a01f69c8f..39f2364f7 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
 @@ -1436,14 +1436,14 @@
@@ -1042,8 +1093,8 @@ index a01f69c8f..47e9993ea 100644
      <string name="bisub_proofread_confirm_title">全文校对</string>
 -    <string name="bisub_proofread_confirm_message" formatted="false">将再次调用 LLM 对全文校对一遍。耗时/费用约增加 50%～100%，长视频可能需要数分钟；开始后不可取消（最长约 10 分钟）；失败会保留原译文。是否继续？</string>
 -    <string name="bisub_proofread_again_message" formatted="false">该字幕已校对过。再次校对会重新调用 LLM、增加耗时/费用；开始后不可取消（最长约 10 分钟）；失败会保留当前译文。是否继续？</string>
-+    <string name="bisub_proofread_confirm_message" formatted="false">将再次调用 LLM 对全文校对一遍。耗时/费用约增加 50%～100%，长视频可能需要数分钟；开始后不可取消（最长约 10–30 分钟，视字幕长度）；失败会保留原译文。是否继续？</string>
-+    <string name="bisub_proofread_again_message" formatted="false">该字幕已校对过。再次校对会重新调用 LLM、增加耗时/费用；开始后不可取消（最长约 10–30 分钟，视字幕长度）；失败会保留当前译文。是否继续？</string>
++    <string name="bisub_proofread_confirm_message" formatted="false">将再次调用 LLM 对全文校对一遍。耗时/费用约增加 50%～100%，长视频可能需要数分钟（最长约 10–30 分钟，视字幕长度）；运行中可取消（已完成的段不会保存）；失败会保留当前译文。是否继续？</string>
++    <string name="bisub_proofread_again_message" formatted="false">该字幕已校对过。再次校对会重新调用 LLM、增加耗时/费用（最长约 10–30 分钟，视字幕长度）；运行中可取消（已完成的段不会保存）；失败会保留当前译文。是否继续？</string>
      <string name="bisub_proofread_confirm_ok">开始校对</string>
      <string name="bisub_retranslate_proofread_note">已开启「翻译完成后全文校对」，翻译完成后会自动再校对一遍，额外增加耗时/费用。</string>
      <string name="bisub_toast_proofread_done">全文校对完成。</string>
@@ -1056,7 +1107,7 @@ index a01f69c8f..47e9993ea 100644
      <string name="bisub_debug_log_empty">暂无日志。先触发一次翻译或连接测试。</string>
      <string name="bisub_debug_log_copy">复制</string>
      <string name="bisub_debug_log_clear">清空</string>
-@@ -1641,4 +1641,93 @@
+@@ -1641,4 +1641,99 @@
      <string name="bisub_cloud_backup_preset_title">预设服务</string>
      <string name="bisub_cloud_backup_preset_none">无</string>
      <string name="bisub_cloud_backup_preset_jianguoyun">坚果云</string>
@@ -1149,9 +1200,15 @@ index a01f69c8f..47e9993ea 100644
 +    <string name="bisub_task_kind_translation">翻译</string>
 +    <string name="bisub_task_kind_proofread">校对</string>
 +    <string name="bisub_menu_last_failure">上次失败：%1$s</string>
++    <string name="bisub_button_desc_translating_starting">翻译中</string>
++    <string name="bisub_button_desc_proofreading_starting">校对中，点击取消</string>
++    <string name="bisub_button_desc_proofreading_auto">校对中 %1$d%%</string>
++    <string name="bisub_button_desc_proofreading_auto_starting">校对中</string>
++    <string name="bisub_toast_task_busy">已有字幕任务正在运行或排队，请稍后再试</string>
++    <string name="bisub_toast_delete_failed">删除旧译文失败，请稍后重试</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 6631a1e1b..685cf86fc 100644
+index 6631a1e1b..c30347df3 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1446,14 +1446,14 @@ Only add repositories you trust.</string>
@@ -1163,12 +1220,13 @@ index 6631a1e1b..685cf86fc 100644
      <string name="bisub_button_bilingual">Bilingual</string>
      <string name="bisub_button_translation_only">Translation</string>
      <string name="bisub_button_proofreading">Proofreading %1$d%%</string>
-     <string name="bisub_button_proofreading_starting">Proofreading…</string>
+-    <string name="bisub_button_proofreading_starting">Proofreading…</string>
++    <string name="bisub_button_proofreading_starting">Proof…</string>
      <string name="bisub_proofread_confirm_title">Full-text proofread</string>
 -    <string name="bisub_proofread_confirm_message" formatted="false">Run the LLM over the whole subtitle once more? This adds roughly 50–100% time and cost, can take minutes on long videos, cannot be cancelled once started (up to ~10 minutes), and keeps the current translation if it fails.</string>
 -    <string name="bisub_proofread_again_message" formatted="false">This subtitle was already proofread. Running it again calls the LLM again, adds time/cost, cannot be cancelled once started (up to ~10 minutes), and keeps the current translation if it fails.</string>
-+    <string name="bisub_proofread_confirm_message" formatted="false">Run the LLM over the whole subtitle once more? This adds roughly 50–100% time and cost, can take minutes on long videos, cannot be cancelled once started (up to ~10–30 minutes depending on subtitle length), and keeps the current translation if it fails.</string>
-+    <string name="bisub_proofread_again_message" formatted="false">This subtitle was already proofread. Running it again calls the LLM again, adds time/cost, cannot be cancelled once started (up to ~10–30 minutes depending on subtitle length), and keeps the current translation if it fails.</string>
++    <string name="bisub_proofread_confirm_message" formatted="false">Run the LLM over the whole subtitle once more? This adds roughly 50–100% time and cost, can take minutes on long videos (up to ~10–30 minutes depending on subtitle length), can be cancelled while running (completed segments are discarded), and keeps the current translation if it fails.</string>
++    <string name="bisub_proofread_again_message" formatted="false">This subtitle was already proofread. Running it again calls the LLM again, adds time/cost (up to ~10–30 minutes depending on subtitle length), can be cancelled while running (completed segments are discarded), and keeps the current translation if it fails.</string>
      <string name="bisub_proofread_confirm_ok">Start proofread</string>
      <string name="bisub_retranslate_proofread_note">Full-text proofread is enabled and will run automatically after translation, adding more time/cost.</string>
      <string name="bisub_toast_proofread_done">Full-text proofread complete.</string>
@@ -1181,7 +1239,7 @@ index 6631a1e1b..685cf86fc 100644
      <string name="bisub_debug_log_empty">No log entries yet. Trigger a translation or a connection test first.</string>
      <string name="bisub_debug_log_copy">Copy</string>
      <string name="bisub_debug_log_clear">Clear</string>
-@@ -1651,4 +1651,93 @@ Only add repositories you trust.</string>
+@@ -1651,4 +1651,99 @@ Only add repositories you trust.</string>
      <string name="bisub_cloud_backup_preset_title">Preset service</string>
      <string name="bisub_cloud_backup_preset_none">None</string>
      <string name="bisub_cloud_backup_preset_jianguoyun">坚果云 (jianguoyun)</string>
@@ -1274,6 +1332,12 @@ index 6631a1e1b..685cf86fc 100644
 +    <string name="bisub_task_kind_translation">translation</string>
 +    <string name="bisub_task_kind_proofread">proofread</string>
 +    <string name="bisub_menu_last_failure">Last attempt failed: %1$s</string>
++    <string name="bisub_button_desc_translating_starting">Translating</string>
++    <string name="bisub_button_desc_proofreading_starting">Proofreading; tap to cancel</string>
++    <string name="bisub_button_desc_proofreading_auto">Proofreading %1$d%%</string>
++    <string name="bisub_button_desc_proofreading_auto_starting">Proofreading</string>
++    <string name="bisub_toast_task_busy">Another subtitle task is running or queued; try again later</string>
++    <string name="bisub_toast_delete_failed">Could not delete the previous translation; try again</string>
  </resources>
 diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
 index 402ad08a1..85d814de4 100644

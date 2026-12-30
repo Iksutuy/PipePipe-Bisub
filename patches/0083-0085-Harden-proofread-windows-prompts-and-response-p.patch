@@ -1,4 +1,4 @@
-From 46c1e64ed1027f2b86a0ebf6dd0229440d81d1fa Mon Sep 17 00:00:00 2001
+From 389944164e1f5195ba04f7115b16952380744f62 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 05:39:47 +0000
 Subject: [PATCH 83/86] 0085: Harden proofread windows, prompts and response
@@ -6,10 +6,10 @@ Subject: [PATCH 83/86] 0085: Harden proofread windows, prompts and response
 
 ---
  .../newpipe/bisub/BisubProofreadLogic.java    |  86 +++-
- .../newpipe/bisub/SubtitleTranslator.java     | 404 +++++++++++++++---
+ .../newpipe/bisub/SubtitleTranslator.java     | 417 +++++++++++++++---
  .../bisub/BisubProofreadLogicTest.java        | 104 ++++-
  .../newpipe/bisub/SubtitleTranslatorTest.java | 154 ++++++-
- 4 files changed, 656 insertions(+), 92 deletions(-)
+ 4 files changed, 668 insertions(+), 93 deletions(-)
 
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
 index 772501e02..d8587347b 100644
@@ -118,7 +118,7 @@ index 772501e02..d8587347b 100644
      public static final class ReviewSnapshot {
          @NonNull public final List<VttParser.Cue> cues;
 diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
-index 345a1c15d..f639b2ede 100644
+index 345a1c15d..799780bc4 100644
 --- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 +++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
 @@ -12,6 +12,7 @@ import org.json.JSONTokener;
@@ -259,7 +259,7 @@ index 345a1c15d..f639b2ede 100644
          messages.put(new JSONObject().put("role", "user")
                  .put("content", new JSONObject(buildProofreadUserMessage(window)).toString()));
          final JSONObject payload = new JSONObject();
-@@ -1813,108 +1883,302 @@ public final class SubtitleTranslator {
+@@ -1813,108 +1883,313 @@ public final class SubtitleTranslator {
      }
  
      /**
@@ -311,6 +311,14 @@ index 345a1c15d..f639b2ede 100644
 +        if (trimmed.startsWith("[")) {
 +            throw parseError("top-level array is not supported", excerpt);
 +        }
++        if (trimmed.startsWith("```")) {
++            final int lineEnd = trimmed.indexOf('\n');
++            final int close = lineEnd < 0 ? -1 : trimmed.indexOf("```", lineEnd + 1);
++            if (lineEnd > 0 && close > lineEnd
++                    && trimmed.substring(lineEnd + 1, close).trim().startsWith("[")) {
++                throw parseError("top-level array is not supported", excerpt);
++            }
++        }
 +        final List<String> candidates = extractJsonCandidates(trimmed);
 +        JSONObject chosen = null;
 +        JSONObject firstObject = null;
@@ -356,6 +364,7 @@ index 345a1c15d..f639b2ede 100644
 -        final JSONArray items = (JSONArray) tObj;
 +        final JSONArray items = extractItemsArray(chosen, excerpt);
          final Map<Integer, String> result = new LinkedHashMap<>();
++        final java.util.Set<Integer> seen = new java.util.HashSet<>();
          for (int k = 0; k < items.length(); k++) {
              final Object rawItem = items.opt(k);
              if (!(rawItem instanceof JSONObject)) {
@@ -380,9 +389,10 @@ index 345a1c15d..f639b2ede 100644
 -                throw new JSONException("Proofread item i out of range: " + longIndex);
 -            }
 -            final int index = (int) longIndex;
-+            final int index = parseIndex(item, sources.size(), excerpt);
-             if (result.containsKey(index)) {
+-            if (result.containsKey(index)) {
 -                throw new JSONException("Duplicate proofread index: " + index);
++            final int index = parseIndex(item, sources.size(), excerpt);
++            if (!seen.add(index)) {
 +                throw parseError("duplicate i=" + index, excerpt);
              }
 -            if (!item.has("src")) {
@@ -400,8 +410,10 @@ index 345a1c15d..f639b2ede 100644
 -                throw new JSONException("Proofread src mismatch at i=" + index);
 +            final String echo = ((String) rawSource).trim();
 +            final String expected = sources.get(index - 1).trim();
-+            if (!echo.equals(expected) && !normalizeSrc(echo).equals(normalizeSrc(expected))) {
-+                throw srcMismatch(index, "echo does not match source", excerpt);
++            if (!echo.equals(expected)) {
++                if (!normalizeSrc(echo).equals(normalizeSrc(expected))) {
++                    throw srcMismatch(index, "echo does not match source", excerpt);
++                }
              }
              final Object rawRevised = item.opt("r");
 +            if (!item.has("r") || item.isNull("r")) {
