@@ -1,7 +1,7 @@
 From 643188424a6607d41d24560fffb0c0d92d400962 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:55:22 +0000
-Subject: [PATCH 80/81] 0082: Add atomic full-text proofread engine and
+Subject: [PATCH 80/86] 0082: Add atomic full-text proofread engine and
  reviewed-state lifecycle
 
 ---

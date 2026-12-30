@@ -1,0 +1,981 @@
+From 46c1e64ed1027f2b86a0ebf6dd0229440d81d1fa Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:39:47 +0000
+Subject: [PATCH 83/86] 0085: Harden proofread windows, prompts and response
+ parsing
+
+---
+ .../newpipe/bisub/BisubProofreadLogic.java    |  86 +++-
+ .../newpipe/bisub/SubtitleTranslator.java     | 404 +++++++++++++++---
+ .../bisub/BisubProofreadLogicTest.java        | 104 ++++-
+ .../newpipe/bisub/SubtitleTranslatorTest.java | 154 ++++++-
+ 4 files changed, 656 insertions(+), 92 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
+index 772501e02..d8587347b 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
+@@ -22,11 +22,11 @@ public final class BisubProofreadLogic {
+     private BisubProofreadLogic() { }
+ 
+     /** Maximum lines in one proofread window. */
+-    public static final int WINDOW_LINES = 60;
++    public static final int WINDOW_LINES = 30;
+     /** Maximum source + draft characters in one window. */
+-    public static final int WINDOW_CHARS = 6000;
++    public static final int WINDOW_CHARS = 3000;
+     /** Maximum source + draft characters for the single-window shortcut. */
+-    public static final int SINGLE_MAX_CHARS = 12000;
++    public static final int SINGLE_MAX_CHARS = 6000;
+     /** Neighbouring lines sent as read-only context for each window. */
+     public static final int CONTEXT_LINES = 10;
+     /** Absolute ceiling for a revised subtitle line (including notes). */
+@@ -76,6 +76,86 @@ public final class BisubProofreadLogic {
+         }
+     }
+ 
++    /** A contiguous child window plus its 0-based line offset in the parent. */
++    public static final class SplitWindow {
++        @NonNull public final ReviewWindow window;
++        /** 0-based offset of {@code window.sources} in the parent sources. */
++        public final int lineOffset;
++
++        SplitWindow(@NonNull final ReviewWindow window, final int lineOffset) {
++            this.window = window;
++            this.lineOffset = lineOffset;
++        }
++    }
++
++    /**
++     * Splits a parent window into contiguous children of at most
++     * {@code maxLines} lines. Each child keeps up to {@link #CONTEXT_LINES}
++     * lines of context on each side, combining sibling lines with the
++     * parent's outer context (parent before tail in front, parent after head
++     * at the end). Used by truncation/timeout bisection and the bounded
++     * fallback pass.
++     *
++     * @param parent   window to split
++     * @param maxLines maximum lines per child, &gt;= 1
++     * @return contiguous children covering every parent source exactly once
++     */
++    @NonNull
++    public static List<SplitWindow> splitWindow(@NonNull final ReviewWindow parent,
++                                                final int maxLines) {
++        if (maxLines < 1) {
++            throw new IllegalArgumentException("maxLines must be >= 1");
++        }
++        final int count = parent.sources.size();
++        final List<SplitWindow> result = new ArrayList<>();
++        if (count == 0) {
++            return result;
++        }
++        for (int start = 0; start < count; start += maxLines) {
++            final int end = Math.min(count, start + maxLines);
++            final List<String> beforeSources = new ArrayList<>();
++            final List<String> beforeDrafts = new ArrayList<>();
++            if (start > 0) {
++                final int localBefore = Math.min(start, CONTEXT_LINES);
++                beforeSources.addAll(parent.sources.subList(start - localBefore, start));
++                beforeDrafts.addAll(parent.drafts.subList(start - localBefore, start));
++                final int remaining = CONTEXT_LINES - localBefore;
++                if (remaining > 0 && !parent.beforeSources.isEmpty()) {
++                    final int take = Math.min(remaining, parent.beforeSources.size());
++                    beforeSources.addAll(0, parent.beforeSources.subList(
++                            parent.beforeSources.size() - take, parent.beforeSources.size()));
++                    beforeDrafts.addAll(0, parent.beforeDrafts.subList(
++                            parent.beforeDrafts.size() - take, parent.beforeDrafts.size()));
++                }
++            } else {
++                beforeSources.addAll(parent.beforeSources);
++                beforeDrafts.addAll(parent.beforeDrafts);
++            }
++            final List<String> afterSources = new ArrayList<>();
++            final List<String> afterDrafts = new ArrayList<>();
++            if (end < count) {
++                final int localAfter = Math.min(count - end, CONTEXT_LINES);
++                afterSources.addAll(parent.sources.subList(end, end + localAfter));
++                afterDrafts.addAll(parent.drafts.subList(end, end + localAfter));
++                final int remaining = CONTEXT_LINES - localAfter;
++                if (remaining > 0 && !parent.afterSources.isEmpty()) {
++                    final int take = Math.min(remaining, parent.afterSources.size());
++                    afterSources.addAll(parent.afterSources.subList(0, take));
++                    afterDrafts.addAll(parent.afterDrafts.subList(0, take));
++                }
++            } else {
++                afterSources.addAll(parent.afterSources);
++                afterDrafts.addAll(parent.afterDrafts);
++            }
++            result.add(new SplitWindow(new ReviewWindow(
++                    parent.sources.subList(start, end),
++                    parent.drafts.subList(start, end),
++                    beforeSources, beforeDrafts, afterSources, afterDrafts,
++                    parent.title), start));
++        }
++        return result;
++    }
++
+     /** A completed bilingual cache reconstructed into source-only cues. */
+     public static final class ReviewSnapshot {
+         @NonNull public final List<VttParser.Cue> cues;
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
+index 345a1c15d..f639b2ede 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java
+@@ -12,6 +12,7 @@ import org.json.JSONTokener;
+ import org.schabi.newpipe.bisub.BisubPrefs.Config;
+ 
+ import java.io.IOException;
++import java.text.Normalizer;
+ import java.time.Instant;
+ import java.time.ZonedDateTime;
+ import java.time.format.DateTimeFormatter;
+@@ -197,6 +198,26 @@ public final class SubtitleTranslator {
+         }
+     }
+ 
++    /**
++     * A proofread reply that could not be parsed/validated. Carries the
++     * structured failure kind so the caller can classify/retry/repair it.
++     */
++    static final class ProofreadParseException extends JSONException {
++        private static final long serialVersionUID = 1L;
++        @NonNull final BisubFailure.Kind failureKind;
++        @NonNull final String detail;
++        @Nullable final String rawExcerpt;
++
++        ProofreadParseException(@NonNull final BisubFailure.Kind failureKind,
++                                @NonNull final String detail,
++                                @Nullable final String rawExcerpt) {
++            super(detail);
++            this.failureKind = failureKind;
++            this.detail = detail;
++            this.rawExcerpt = rawExcerpt;
++        }
++    }
++
+     /** Baidu rejected the authentication of one request. For the Bearer
+      *  scheme this means the key field holds the classic secret, so the
+      *  caller falls back to the sign scheme. */
+@@ -340,7 +361,21 @@ public final class SubtitleTranslator {
+                                       @NonNull final String label,
+                                       final int lineCount)
+             throws IOException, JSONException {
+-        final int readTimeoutSeconds = Math.max(PER_BATCH_TIMEOUT_SECONDS, lineCount * 2);
++        return executeChat(cfg, payload, label, lineCount,
++                Math.max(PER_BATCH_TIMEOUT_SECONDS, lineCount * 2));
++    }
++
++    /**
++     * Same as above with an explicit read timeout (used by proofreading,
++     * which sends larger review payloads than a translation batch).
++     */
++    @NonNull
++    private static String executeChat(@NonNull final Config cfg,
++                                      @NonNull final JSONObject payload,
++                                      @NonNull final String label,
++                                      final int lineCount,
++                                      final int readTimeoutSeconds)
++            throws IOException, JSONException {
+         final OkHttpClient client = CLIENT.newBuilder()
+                 .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+                 .build();
+@@ -421,14 +456,28 @@ public final class SubtitleTranslator {
+      * @throws IOException   on network/HTTP errors or truncation
+      * @throws JSONException when the reply fails strict validation
+      */
++    /** @return read timeout for one proofread request (longer than translation). */
++    static int proofreadReadTimeoutSeconds(final int lineCount) {
++        return Math.max(120, lineCount * 3);
++    }
++
+     @NonNull
+     static Map<Integer, String> proofreadBatch(
+             @NonNull final BisubProofreadLogic.ReviewWindow window,
+             @NonNull final Config cfg) throws IOException, JSONException {
+-        final JSONObject payload = buildProofreadPayload(window, cfg);
++        return proofreadBatch(window, cfg, null);
++    }
++
++    @NonNull
++    static Map<Integer, String> proofreadBatch(
++            @NonNull final BisubProofreadLogic.ReviewWindow window,
++            @NonNull final Config cfg,
++            @Nullable final String repairHint) throws IOException, JSONException {
++        final JSONObject payload = buildProofreadPayload(window, cfg, repairHint);
++        final int lineCount = window.sources.size();
+         final String content = executeChat(cfg, payload,
+-                "proofreading " + window.sources.size() + " lines",
+-                window.sources.size());
++                "proofreading " + lineCount + " lines",
++                lineCount, proofreadReadTimeoutSeconds(lineCount));
+         return parseProofreadChanges(content, window.sources);
+     }
+ 
+@@ -1714,6 +1763,13 @@ public final class SubtitleTranslator {
+     @NonNull
+     static String buildProofreadPrompt(final int count,
+                                        @Nullable final String targetLanguage) {
++        return buildProofreadPrompt(count, targetLanguage, null);
++    }
++
++    @NonNull
++    static String buildProofreadPrompt(final int count,
++                                       @Nullable final String targetLanguage,
++                                       @Nullable final String repairHint) {
+         final String language = targetLanguage == null || targetLanguage.trim().isEmpty()
+                 ? "the target language" : targetLanguage;
+         final boolean chinese = BisubProofreadLogic.isChineseTarget(targetLanguage);
+@@ -1754,7 +1810,12 @@ public final class SubtitleTranslator {
+                 + "nothing needs changing. i must be in 1.." + count + ", src must "
+                 + "exactly match that line's src, and r must be a non-empty revised "
+                 + "translation in " + language + ". Do not return unchanged lines, "
+-                + "context lines, or any other text.";
++                + "context lines, or any other text."
++                + (repairHint == null || repairHint.trim().isEmpty() ? ""
++                : "\nYour previous reply was rejected: " + repairHint.trim()
++                + ". Reply again with ONLY the JSON object; copy src exactly from "
++                + "this request; use a 1-based integer i; return {\"t\":[]} when "
++                + "nothing needs changing.");
+     }
+ 
+     /**
+@@ -1800,9 +1861,18 @@ public final class SubtitleTranslator {
+     private static JSONObject buildProofreadPayload(
+             @NonNull final BisubProofreadLogic.ReviewWindow window,
+             @NonNull final Config cfg) throws JSONException {
++        return buildProofreadPayload(window, cfg, null);
++    }
++
++    @NonNull
++    private static JSONObject buildProofreadPayload(
++            @NonNull final BisubProofreadLogic.ReviewWindow window,
++            @NonNull final Config cfg,
++            @Nullable final String repairHint) throws JSONException {
+         final JSONArray messages = new JSONArray();
+         messages.put(new JSONObject().put("role", "system")
+-                .put("content", buildProofreadPrompt(window.sources.size(), cfg.targetLanguage)));
++                .put("content", buildProofreadPrompt(window.sources.size(),
++                        cfg.targetLanguage, repairHint)));
+         messages.put(new JSONObject().put("role", "user")
+                 .put("content", new JSONObject(buildProofreadUserMessage(window)).toString()));
+         final JSONObject payload = new JSONObject();
+@@ -1813,108 +1883,302 @@ public final class SubtitleTranslator {
+     }
+ 
+     /**
+-     * Strict parser for the proofread reply. Unlike {@link #extractTranslations},
+-     * it does not accept aliases, top-level arrays, positional fallback or
+-     * 0-based renumbering: an empty reply is an error, and every changed item
+-     * must echo the exact source line so an off-by-one reply cannot silently
+-     * apply a translation to the wrong line.
++     * Tolerant, validated parser for the proofread reply.
++     *
++     * <p>Models sometimes wrap the JSON object in prose or a code fence, use a
++     * common alias for {@code t}, send {@code i} as a numeric string, normalize
++     * whitespace/quotes in the echoed {@code src}, or include unchanged rows
++     * with an empty/omitted {@code r}. This parser accepts those forms while
++     * keeping the safety checks: {@code i} must be a 1-based integer within the
++     * window, {@code src} must match the corresponding source line (exact trim
++     * first, then a conservative Unicode/whitespace normalization), duplicate
++     * indices, 0-based/out-of-range replies and source mismatches are rejected.
++     * Only an empty reply is an error; an explicit {@code {"t":[]}} or a reply
++     * whose rows are all empty/unchanged means "no changes".</p>
+      *
+      * @param content proofread reply content
+      * @param sources target window source lines (1-based)
+-     * @return changed lines keyed by 1-based window index; empty for explicit
+-     *         {@code {"t":[]}}
+-     * @throws JSONException when the reply is empty or fails any strict check
++     * @return changed lines keyed by 1-based window index; empty for no changes
++     * @throws ProofreadParseException when the reply is empty or invalid; it is
++     *         a {@link JSONException} carrying the structured failure kind
+      */
+     @NonNull
+     static Map<Integer, String> parseProofreadChanges(@Nullable final String content,
+                                                       @NonNull final List<String> sources)
+             throws JSONException {
+         if (content == null || content.trim().isEmpty()) {
+-            throw new JSONException("Empty proofread response");
+-        }
+-        String cleaned = content.trim();
+-        if (cleaned.startsWith("```")) {
+-            final int first = cleaned.indexOf('\n');
+-            final int last = cleaned.lastIndexOf("```");
+-            if (first < 0 || last <= first) {
+-                throw new JSONException("Malformed markdown fence");
++            throw new ProofreadParseException(BisubFailure.Kind.EMPTY_RESPONSE,
++                    "empty proofread response", null);
++        }
++        final String excerpt = BisubFailure.truncateRaw(content);
++        final String trimmed = content.trim();
++        if (trimmed.startsWith("[")) {
++            throw parseError("top-level array is not supported", excerpt);
++        }
++        final List<String> candidates = extractJsonCandidates(trimmed);
++        JSONObject chosen = null;
++        JSONObject firstObject = null;
++        for (final String candidate : candidates) {
++            final JSONObject parsed = tryParseObject(candidate);
++            if (parsed == null) {
++                continue;
+             }
+-            if (!cleaned.substring(last + 3).trim().isEmpty()) {
+-                throw new JSONException("Trailing text after markdown fence");
++            if (firstObject == null) {
++                firstObject = parsed;
++            }
++            if (hasChangesKey(parsed)) {
++                chosen = parsed;
++                break;
+             }
+-            cleaned = cleaned.substring(first + 1, last).trim();
+-        }
+-        if (!cleaned.startsWith("{") || !cleaned.endsWith("}")) {
+-            throw new JSONException("Proofread response is not a JSON object");
+-        }
+-        final JSONTokener tokener = new JSONTokener(cleaned);
+-        final Object value = tokener.nextValue();
+-        if (!(value instanceof JSONObject)) {
+-            throw new JSONException("Proofread response is not a JSON object");
+-        }
+-        if (tokener.nextClean() != 0) {
+-            throw new JSONException("Trailing content after JSON object");
+         }
+-        final JSONObject parsed = (JSONObject) value;
+-        if (!parsed.has("t")) {
+-            throw new JSONException("Proofread response has no t array");
++        if (chosen == null) {
++            chosen = firstObject;
+         }
+-        final Object tObj = parsed.opt("t");
+-        if (!(tObj instanceof JSONArray)) {
+-            throw new JSONException("Proofread response t is not an array");
++        if (chosen == null) {
++            throw parseError("not a JSON object", excerpt);
+         }
+-        final JSONArray items = (JSONArray) tObj;
++        final JSONArray items = extractItemsArray(chosen, excerpt);
+         final Map<Integer, String> result = new LinkedHashMap<>();
+         for (int k = 0; k < items.length(); k++) {
+             final Object rawItem = items.opt(k);
+             if (!(rawItem instanceof JSONObject)) {
+-                throw new JSONException("Proofread item is not an object");
++                throw parseError("item " + k + " is not an object", excerpt);
+             }
+             final JSONObject item = (JSONObject) rawItem;
+-            if (!item.has("i")) {
+-                throw new JSONException("Proofread item has no i");
+-            }
+-            final Object rawIndex = item.opt("i");
+-            if (!(rawIndex instanceof Number)) {
+-                throw new JSONException("Proofread item i is not a number");
+-            }
+-            final double asDouble = ((Number) rawIndex).doubleValue();
+-            if (Double.isNaN(asDouble) || Double.isInfinite(asDouble)
+-                    || asDouble != Math.rint(asDouble)) {
+-                throw new JSONException("Proofread item i is not an integer");
+-            }
+-            final long longIndex = (long) asDouble;
+-            if (longIndex < 1 || longIndex > sources.size()) {
+-                throw new JSONException("Proofread item i out of range: " + longIndex);
+-            }
+-            final int index = (int) longIndex;
++            final int index = parseIndex(item, sources.size(), excerpt);
+             if (result.containsKey(index)) {
+-                throw new JSONException("Duplicate proofread index: " + index);
++                throw parseError("duplicate i=" + index, excerpt);
+             }
+-            if (!item.has("src")) {
+-                throw new JSONException("Proofread item has no src");
++            if (!item.has("src") || item.isNull("src")) {
++                throw srcMismatch(index, "missing src", excerpt);
+             }
+             final Object rawSource = item.opt("src");
+             if (!(rawSource instanceof String)) {
+-                throw new JSONException("Proofread item src is not a string");
++                throw srcMismatch(index, "src is not a string", excerpt);
+             }
+-            final String expectedSource = sources.get(index - 1).trim();
+-            if (!((String) rawSource).trim().equals(expectedSource)) {
+-                throw new JSONException("Proofread src mismatch at i=" + index);
++            final String echo = ((String) rawSource).trim();
++            final String expected = sources.get(index - 1).trim();
++            if (!echo.equals(expected) && !normalizeSrc(echo).equals(normalizeSrc(expected))) {
++                throw srcMismatch(index, "echo does not match source", excerpt);
+             }
+             final Object rawRevised = item.opt("r");
++            if (!item.has("r") || item.isNull("r")) {
++                continue;
++            }
+             if (!(rawRevised instanceof String)) {
+-                throw new JSONException("Proofread item r is not a string");
++                throw parseError("r is not a string at i=" + index, excerpt);
+             }
+             final String revised = ((String) rawRevised).trim();
+             if (revised.isEmpty()) {
+-                throw new JSONException("Proofread item r is empty at i=" + index);
++                // Unchanged row echoed with an empty translation: no-op.
++                continue;
+             }
+             result.put(index, revised);
+         }
+         return result;
+     }
+ 
++    @NonNull
++    private static ProofreadParseException parseError(@NonNull final String detail,
++                                                      @Nullable final String excerpt) {
++        return new ProofreadParseException(BisubFailure.Kind.PARSE_ERROR, detail, excerpt);
++    }
++
++    @NonNull
++    private static ProofreadParseException srcMismatch(final int index,
++                                                       @NonNull final String detail,
++                                                       @Nullable final String excerpt) {
++        return new ProofreadParseException(BisubFailure.Kind.SRC_MISMATCH,
++                detail + " at i=" + index, excerpt);
++    }
++
++    @NonNull
++    private static JSONArray extractItemsArray(@NonNull final JSONObject parsed,
++                                               @Nullable final String excerpt)
++            throws ProofreadParseException {
++        if (parsed.has("t")) {
++            final Object tObj = parsed.opt("t");
++            if (!(tObj instanceof JSONArray)) {
++                throw parseError("t is not an array", excerpt);
++            }
++            return (JSONArray) tObj;
++        }
++        JSONArray found = null;
++        for (final String alias : new String[]{"translations", "items", "lines"}) {
++            if (parsed.has(alias) && parsed.opt(alias) instanceof JSONArray) {
++                if (found != null) {
++                    throw parseError("multiple item arrays", excerpt);
++                }
++                found = (JSONArray) parsed.opt(alias);
++            }
++        }
++        if (found == null) {
++            throw parseError("missing t array", excerpt);
++        }
++        return found;
++    }
++
++    private static int parseIndex(@NonNull final JSONObject item,
++                                  final int count,
++                                  @Nullable final String excerpt)
++            throws ProofreadParseException {
++        if (!item.has("i") || item.isNull("i")) {
++            throw parseError("missing i", excerpt);
++        }
++        final Object raw = item.opt("i");
++        long value;
++        if (raw instanceof Number) {
++            final double asDouble = ((Number) raw).doubleValue();
++            if (Double.isNaN(asDouble) || Double.isInfinite(asDouble)
++                    || asDouble != Math.rint(asDouble)) {
++                throw parseError("i is not an integer", excerpt);
++            }
++            value = (long) asDouble;
++        } else if (raw instanceof String) {
++            final String text = ((String) raw).trim();
++            if (text.isEmpty() || text.length() > 9) {
++                throw parseError("i is not an integer", excerpt);
++            }
++            for (int j = 0; j < text.length(); j++) {
++                if (!Character.isDigit(text.charAt(j))) {
++                    throw parseError("i is not an integer", excerpt);
++                }
++            }
++            value = Long.parseLong(text);
++        } else {
++            throw parseError("i is not a number", excerpt);
++        }
++        if (value < 1 || value > count) {
++            throw parseError("i out of range: " + value, excerpt);
++        }
++        return (int) value;
++    }
++
++    private static boolean hasChangesKey(@NonNull final JSONObject parsed) {
++        if (parsed.has("t")) {
++            return true;
++        }
++        int arrays = 0;
++        for (final String alias : new String[]{"translations", "items", "lines"}) {
++            if (parsed.has(alias) && parsed.opt(alias) instanceof JSONArray) {
++                arrays++;
++            }
++        }
++        return arrays == 1;
++    }
++
++    /**
++     * Conservative source normalization used only as a fallback when the exact
++     * trimmed echo differs: NFKC, curly quotes/apostrophes, dashes/ellipsis and
++     * collapsed whitespace. It never changes the validated line index.
++     */
++    @NonNull
++    static String normalizeSrc(@NonNull final String text) {
++        String value = Normalizer.normalize(text.trim(), Normalizer.Form.NFKC);
++        value = value.replace('“', '"')
++                .replace('”', '"')
++                .replace('‘', '\'')
++                .replace('’', '\'')
++                .replace('—', '-')
++                .replace('–', '-')
++                .replace("…", "...");
++        final StringBuilder sb = new StringBuilder(value.length());
++        boolean pendingSpace = false;
++        for (int i = 0; i < value.length(); i++) {
++            final char c = value.charAt(i);
++            if (Character.isWhitespace(c)) {
++                if (sb.length() > 0) {
++                    pendingSpace = true;
++                }
++            } else {
++                if (pendingSpace) {
++                    sb.append(' ');
++                    pendingSpace = false;
++                }
++                sb.append(c);
++            }
++        }
++        return sb.toString();
++    }
++
++    @NonNull
++    private static List<String> extractJsonCandidates(@NonNull final String trimmed) {
++        final List<String> out = new ArrayList<>();
++        int search = 0;
++        while (true) {
++            final int open = trimmed.indexOf("```", search);
++            if (open < 0) {
++                break;
++            }
++            final int lineEnd = trimmed.indexOf('\n', open + 3);
++            if (lineEnd < 0) {
++                break;
++            }
++            final int close = trimmed.indexOf("```", lineEnd + 1);
++            if (close < 0) {
++                break;
++            }
++            addBalancedObjects(trimmed.substring(lineEnd + 1, close), out);
++            search = close + 3;
++        }
++        addBalancedObjects(trimmed, out);
++        return out;
++    }
++
++    private static void addBalancedObjects(@NonNull final String text,
++                                           @NonNull final List<String> out) {
++        int depth = 0;
++        int start = -1;
++        boolean inString = false;
++        boolean escaped = false;
++        for (int i = 0; i < text.length(); i++) {
++            final char c = text.charAt(i);
++            if (inString) {
++                if (escaped) {
++                    escaped = false;
++                } else if (c == '\\') {
++                    escaped = true;
++                } else if (c == '"') {
++                    inString = false;
++                }
++                continue;
++            }
++            if (c == '"') {
++                inString = true;
++            } else if (c == '{') {
++                if (depth == 0) {
++                    start = i;
++                }
++                depth++;
++            } else if (c == '}') {
++                if (depth > 0) {
++                    depth--;
++                    if (depth == 0 && start >= 0) {
++                        final String candidate = text.substring(start, i + 1);
++                        if (!out.contains(candidate)) {
++                            out.add(candidate);
++                        }
++                        start = -1;
++                    }
++                }
++            }
++        }
++    }
++
++    @Nullable
++    private static JSONObject tryParseObject(@NonNull final String candidate) {
++        try {
++            final JSONTokener tokener = new JSONTokener(candidate);
++            final Object value = tokener.nextValue();
++            if (!(value instanceof JSONObject) || tokener.nextClean() != 0) {
++                return null;
++            }
++            return (JSONObject) value;
++        } catch (final JSONException e) {
++            return null;
++        }
++    }
++
+     @NonNull
+     private static String buildGeneralPrompt(final int count,
+                                              @NonNull final Config cfg) {
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java b/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
+index 04d901651..414ebcef3 100644
+--- a/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
++++ b/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
+@@ -54,17 +54,38 @@ public class BisubProofreadLogicTest {
+     }
+ 
+     @Test
+-    public void sixtyOneShortLinesAlwaysSplitIntoTwoWindows() {
+-        final List<String> sources = lines(61, "s");
++    public void thirtyOneShortLinesSplitIntoTwoWindows() {
++        final List<String> sources = lines(31, "s");
+         final List<BisubProofreadLogic.ReviewWindow> windows =
+                 BisubProofreadLogic.buildReviewWindows(sources, drafts(sources), null);
+         assertEquals(2, windows.size());
+-        assertEquals(60, windows.get(0).sources.size());
++        assertEquals(30, windows.get(0).sources.size());
+         assertEquals(1, windows.get(1).sources.size());
++        assertEquals("s30", windows.get(1).sources.get(0));
+         assertEquals(1, windows.get(0).afterSources.size());
++        assertEquals("s30", windows.get(0).afterSources.get(0));
++        assertEquals(10, windows.get(1).beforeSources.size());
++        assertEquals("s20", windows.get(1).beforeSources.get(0));
++    }
++
++    @Test
++    public void sixtyOneShortLinesAlwaysSplitIntoThreeWindows() {
++        final List<String> sources = lines(61, "s");
++        final List<BisubProofreadLogic.ReviewWindow> windows =
++                BisubProofreadLogic.buildReviewWindows(sources, drafts(sources), null);
++        assertEquals(3, windows.size());
++        assertEquals(30, windows.get(0).sources.size());
++        assertEquals(30, windows.get(1).sources.size());
++        assertEquals(1, windows.get(2).sources.size());
++        assertEquals(10, windows.get(0).afterSources.size());
++        assertEquals("s30", windows.get(0).afterSources.get(0));
+         assertEquals(10, windows.get(1).beforeSources.size());
+-        assertEquals("s60", windows.get(0).afterSources.get(0));
+-        assertEquals("s50", windows.get(1).beforeSources.get(0));
++        assertEquals(1, windows.get(1).afterSources.size());
++        assertEquals("s20", windows.get(1).beforeSources.get(0));
++        assertEquals("s60", windows.get(1).afterSources.get(0));
++        assertEquals(10, windows.get(2).beforeSources.size());
++        assertEquals("s50", windows.get(2).beforeSources.get(0));
++        assertTrue(windows.get(2).afterSources.isEmpty());
+     }
+ 
+     @Test
+@@ -72,7 +93,7 @@ public class BisubProofreadLogicTest {
+         final List<String> sources = lines(1200, "x");
+         final List<BisubProofreadLogic.ReviewWindow> windows =
+                 BisubProofreadLogic.buildReviewWindows(sources, drafts(sources), null);
+-        assertEquals(20, windows.size());
++        assertEquals(40, windows.size());
+         final List<String> seen = new ArrayList<>();
+         for (final BisubProofreadLogic.ReviewWindow window : windows) {
+             assertTrue(window.sources.size() <= BisubProofreadLogic.WINDOW_LINES);
+@@ -110,6 +131,77 @@ public class BisubProofreadLogicTest {
+         assertEquals(sources, windows.get(0).sources);
+     }
+ 
++    @Test
++    public void oversizedFirstLineIsPinnedAloneInFirstMultiWindow() {
++        final List<String> sources = new ArrayList<>(lines(31, "s"));
++        sources.set(0, "a".repeat(BisubProofreadLogic.WINDOW_CHARS + 100));
++        final List<BisubProofreadLogic.ReviewWindow> windows =
++                BisubProofreadLogic.buildReviewWindows(sources, drafts(sources), null);
++        assertTrue(windows.size() >= 2);
++        assertEquals(Collections.singletonList(sources.get(0)), windows.get(0).sources);
++        assertEquals(windows.get(1).sources, sources.subList(1, 31));
++    }
++
++    @Test
++    public void splitWindowPreservesOffsetsAndOuterContext() {
++        final List<String> sources = lines(31, "p");
++        final Map<String, String> drafts = drafts(sources);
++        final BisubProofreadLogic.ReviewWindow parent = new BisubProofreadLogic.ReviewWindow(
++                sources, new ArrayList<>(drafts.values()),
++                Arrays.asList("b0", "b1"), Arrays.asList("bd0", "bd1"),
++                Arrays.asList("a0", "a1"), Arrays.asList("ad0", "ad1"), "T");
++        final List<BisubProofreadLogic.SplitWindow> children =
++                BisubProofreadLogic.splitWindow(parent, 15);
++        assertEquals(3, children.size());
++        assertEquals(0, children.get(0).lineOffset);
++        assertEquals(15, children.get(1).lineOffset);
++        assertEquals(30, children.get(2).lineOffset);
++        assertEquals(15, children.get(0).window.sources.size());
++        assertEquals(15, children.get(1).window.sources.size());
++        assertEquals(1, children.get(2).window.sources.size());
++        // First child: parent before, sibling after (10 lines).
++        assertEquals(Arrays.asList("b0", "b1"), children.get(0).window.beforeSources);
++        assertEquals(sources.subList(15, 25), children.get(0).window.afterSources);
++        // Middle child: previous 10 siblings, next sibling + parent after tail.
++        assertEquals(sources.subList(5, 15), children.get(1).window.beforeSources);
++        final List<String> middleAfter = new ArrayList<>(
++                children.get(1).window.afterSources);
++        assertEquals(sources.get(30), middleAfter.get(0));
++        assertEquals(Arrays.asList("a0", "a1"),
++                middleAfter.subList(1, middleAfter.size()));
++        // Last child: previous 10 siblings, parent after.
++        assertEquals(sources.subList(20, 30), children.get(2).window.beforeSources);
++        assertEquals(Arrays.asList("a0", "a1"), children.get(2).window.afterSources);
++        assertEquals(15, children.get(1).window.drafts.size());
++        assertEquals(10, children.get(1).window.beforeDrafts.size());
++        assertEquals(3, children.get(1).window.afterDrafts.size());
++        // Applying a right-child local change must be offset by lineOffset.
++        final Map<String, String> candidate = new LinkedHashMap<>(drafts);
++        final Map<Integer, String> localChanges = changes(2, "revised p16");
++        assertEquals(1, BisubProofreadLogic.applyReviewChanges(candidate,
++                children.get(1).window.sources, localChanges));
++        assertEquals("revised p16", candidate.get(sources.get(15 + 1)));
++    }
++
++    @Test
++    public void splitWindowSingleAndEmpty() {
++        final BisubProofreadLogic.ReviewWindow empty = new BisubProofreadLogic.ReviewWindow(
++                Collections.emptyList(), Collections.emptyList(),
++                Collections.emptyList(), Collections.emptyList(),
++                Collections.emptyList(), Collections.emptyList(), null);
++        assertTrue(BisubProofreadLogic.splitWindow(empty, 15).isEmpty());
++        final List<String> sources = lines(5, "s");
++        final BisubProofreadLogic.ReviewWindow small = new BisubProofreadLogic.ReviewWindow(
++                sources, new ArrayList<>(drafts(sources).values()),
++                Collections.emptyList(), Collections.emptyList(),
++                Collections.emptyList(), Collections.emptyList(), null);
++        final List<BisubProofreadLogic.SplitWindow> one =
++                BisubProofreadLogic.splitWindow(small, 15);
++        assertEquals(1, one.size());
++        assertEquals(0, one.get(0).lineOffset);
++        assertEquals(sources, one.get(0).window.sources);
++    }
++
+     @Test
+     public void appliesValidChangeAndRejectsUnsafeChanges() {
+         final List<String> sources = lines(3, "src");
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java b/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
+index 3dbce9240..05a2ad792 100644
+--- a/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
++++ b/app/src/test/java/org/schabi/newpipe/bisub/SubtitleTranslatorTest.java
+@@ -14,8 +14,8 @@ import java.util.List;
+ import java.util.Map;
+ 
+ /**
+- * Pure helper tests for the LLM transport policy: Retry-After parsing and
+- * context-limit detection, both used to decide between waiting and splitting.
++ * Pure helper tests for LLM transport policy, translator-note prompts and the
++ * tolerant-but-validated proofread parser.
+  */
+ public final class SubtitleTranslatorTest {
+ 
+@@ -52,6 +52,13 @@ public final class SubtitleTranslatorTest {
+         assertFalse(SubtitleTranslator.isContextLimitError(null));
+     }
+ 
++    @Test
++    public void proofreadTimeoutIsLongerThanTranslation() {
++        assertEquals(120, SubtitleTranslator.proofreadReadTimeoutSeconds(1));
++        assertEquals(120, SubtitleTranslator.proofreadReadTimeoutSeconds(30));
++        assertEquals(300, SubtitleTranslator.proofreadReadTimeoutSeconds(100));
++    }
++
+     private static BisubProofreadLogic.ReviewWindow reviewWindow() {
+         return new BisubProofreadLogic.ReviewWindow(
+                 Arrays.asList("Hello", "World"),
+@@ -97,6 +104,20 @@ public final class SubtitleTranslatorTest {
+         assertTrue(prompt.contains("（译注："));
+         assertTrue(prompt.contains("never take sides"));
+         assertTrue(prompt.contains("context already annotates the same term"));
++        assertFalse(prompt.contains("Your previous reply was rejected"));
++    }
++
++    @Test
++    public void proofreadPromptCarriesRepairHintOnlyWhenGiven() {
++        final String repair = SubtitleTranslator.buildProofreadPrompt(2, "English",
++                "missing t array");
++        assertTrue(repair.contains("Your previous reply was rejected: missing t array"));
++        assertTrue(repair.contains("copy src exactly"));
++        assertTrue(repair.contains("return {\"t\":[]}"));
++        final String blank = SubtitleTranslator.buildProofreadPrompt(2, "English", "  ");
++        assertFalse(blank.contains("Your previous reply was rejected"));
++        final String none = SubtitleTranslator.buildProofreadPrompt(2, "English", null);
++        assertFalse(none.contains("Your previous reply was rejected"));
+     }
+ 
+     @Test
+@@ -129,7 +150,7 @@ public final class SubtitleTranslatorTest {
+     }
+ 
+     @Test
+-    public void parsesStrictProofreadChanges() throws JSONException {
++    public void parsesValidProofreadChanges() throws JSONException {
+         final List<String> sources = Arrays.asList("Hello", "World", "Third");
+         Map<Integer, String> result = SubtitleTranslator.parseProofreadChanges(
+                 "{\"t\":[{\"i\":2,\"src\":\"World\",\"r\":\"世界！\"}]}", sources);
+@@ -144,6 +165,76 @@ public final class SubtitleTranslatorTest {
+         assertEquals(Collections.singletonMap(1, "你好"), result);
+     }
+ 
++    @Test
++    public void toleratesProseFencesAliasesNumericStringsAndNormalizedSource()
++            throws JSONException {
++        final List<String> sources = Arrays.asList("Hello world", "“World”",
++                "“Third” — line…");
++        // Prose + fence after explanatory text; alias key.
++        Map<Integer, String> result = SubtitleTranslator.parseProofreadChanges(
++                "Here are the corrections:\n```json\n"
++                        + "{\"translations\":[{\"i\":2,\"src\":\"\\\"World\\\"\","
++                        + "\"r\":\"世界\"}]}\n```\nDone.",
++                sources);
++        assertEquals(Collections.singletonMap(2, "世界"), result);
++
++        // Trailing text after the JSON object/prose before it is tolerated.
++        result = SubtitleTranslator.parseProofreadChanges(
++                "Sure. {\"t\":[{\"i\":1,\"src\":\"Hello   world\",\"r\":\"你好世界\"}]} thanks",
++                sources);
++        assertEquals(Collections.singletonMap(1, "你好世界"), result);
++
++        // Curly quotes/dash/ellipsis/whitespace normalization.
++        result = SubtitleTranslator.parseProofreadChanges(
++                "{\"t\":[{\"i\":3,\"src\":\"\\\"Third\\\" - line…\",\"r\":\"第三行\"}]}",
++                sources);
++        assertEquals(Collections.singletonMap(3, "第三行"), result);
++
++        // Multiple candidate objects: pick the one with t, not a prose example.
++        result = SubtitleTranslator.parseProofreadChanges(
++                "Example {\"foo\":1}; answer: {\"t\":[{\"i\":1,"
++                        + "\"src\":\"Hello world\",\"r\":\"你好，世界\"}]}",
++                sources);
++        assertEquals(Collections.singletonMap(1, "你好，世界"), result);
++
++        // Numeric-string i is accepted once src verifies the line.
++        result = SubtitleTranslator.parseProofreadChanges(
++                "{\"t\":[{\"i\":\"1\",\"src\":\"Hello world\",\"r\":\"你好世界\"}]}",
++                sources);
++        assertEquals(Collections.singletonMap(1, "你好世界"), result);
++
++        // items/lines aliases.
++        result = SubtitleTranslator.parseProofreadChanges(
++                "{\"items\":[{\"i\":1,\"src\":\"Hello world\",\"r\":\"你好\"}]}",
++                sources);
++        assertEquals(Collections.singletonMap(1, "你好"), result);
++        result = SubtitleTranslator.parseProofreadChanges(
++                "{\"lines\":[{\"i\":2,\"src\":\"“World”\",\"r\":\"世界\"}]}",
++                sources);
++        assertEquals(Collections.singletonMap(2, "世界"), result);
++    }
++
++    @Test
++    public void emptyOrOmittedRevisedTextIsNoOp() throws JSONException {
++        final List<String> sources = Arrays.asList("Hello", "World");
++        // Empty r, null r and omitted r are treated as "unchanged".
++        Map<Integer, String> result = SubtitleTranslator.parseProofreadChanges(
++                "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"\"},"
++                        + "{\"i\":2,\"src\":\"World\",\"r\":null}]}", sources);
++        assertTrue(result.isEmpty());
++        result = SubtitleTranslator.parseProofreadChanges(
++                "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"  \"},"
++                        + "{\"i\":2,\"src\":\"World\"}]}", sources);
++        assertTrue(result.isEmpty());
++        // Empty array and all-noop reply are both empty maps.
++        assertTrue(SubtitleTranslator.parseProofreadChanges("{\"t\":[]}", sources).isEmpty());
++        // A valid change mixed with no-ops keeps only the change.
++        result = SubtitleTranslator.parseProofreadChanges(
++                "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"\"},"
++                        + "{\"i\":2,\"src\":\"World\",\"r\":\"世界！\"}]}", sources);
++        assertEquals(Collections.singletonMap(2, "世界！"), result);
++    }
++
+     @Test
+     public void rejectsUnsafeProofreadResponses() {
+         final List<String> sources = Arrays.asList("Hello", "World", "Third");
+@@ -153,31 +244,68 @@ public final class SubtitleTranslatorTest {
+                 "   ",
+                 "not json",
+                 "{\"changes\":[]}",
+-                "{\"translations\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}]}",
++                "{\"t\":{\"i\":1}}",
+                 "[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}]",
++                "{\"translations\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}],"
++                        + "\"items\":[{\"i\":2,\"src\":\"World\",\"r\":\"世界\"}]}",
+                 "{\"t\":[{\"src\":\"Hello\",\"r\":\"你好\"}]}",
+-                "{\"t\":[{\"i\":\"1\",\"src\":\"Hello\",\"r\":\"你好\"}]}",
++                "{\"t\":[{\"i\":\"abc\",\"src\":\"Hello\",\"r\":\"你好\"}]}",
+                 "{\"t\":[{\"i\":1.5,\"src\":\"Hello\",\"r\":\"你好\"}]}",
+                 "{\"t\":[{\"i\":0,\"src\":\"Hello\",\"r\":\"你好\"}]}",
++                "{\"t\":[{\"i\":-1,\"src\":\"Hello\",\"r\":\"你好\"}]}",
+                 "{\"t\":[{\"i\":4,\"src\":\"Hello\",\"r\":\"你好\"}]}",
+                 "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"},"
+                         + "{\"i\":1,\"src\":\"Hello\",\"r\":\"您好\"}]}",
+-                "{\"t\":[{\"i\":1,\"r\":\"你好\"}]}",
+-                "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"\"}]}",
+-                "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":\"你好\"}]} trailing",
+-                "{\"t\":[]}{\"x\":1}",
+-                "```json\n{\"t\":[]}\n```\ntrailing",
+-                "```json\n{\"t\":[]}\n```{\"x\":1}",
++                "{\"t\":[{\"i\":1,\"src\":\"Hello\",\"r\":123}]}",
++                "{\"t\":[{\"i\":1,\"src\":123,\"r\":\"你好\"}]}",
+                 // 0-based reply without i=0: index 1 echoes line 2's source.
+                 "{\"t\":[{\"i\":1,\"src\":\"World\",\"r\":\"世界\"}]}",
+                 // Index 2 but src is line 1's source.
+                 "{\"t\":[{\"i\":2,\"src\":\"Hello\",\"r\":\"你好\"}]}",
+-                "{\"t\":[{\"i\":1,\"src\":\"Hello\"}]}"
++                // Missing src and wrong src both fail.
++                "{\"t\":[{\"i\":1,\"r\":\"你好\"}]}",
++                "{\"t\":[{\"i\":1,\"src\":\"Hello world\",\"r\":\"你好\"}]}"
+         };
+         for (final String content : bad) {
+-            assertThrows("should reject: " + content,
++            final JSONException ex = assertThrows("should reject: " + content,
+                     JSONException.class,
+                     () -> SubtitleTranslator.parseProofreadChanges(content, sources));
++            assertTrue("expected parse failure type for: " + content,
++                    ex instanceof SubtitleTranslator.ProofreadParseException);
+         }
+     }
++
++    @Test
++    public void parseFailureCarriesKindAndRawExcerpt() {
++        final List<String> sources = Arrays.asList("Hello", "World");
++        final SubtitleTranslator.ProofreadParseException empty =
++                assertThrows(SubtitleTranslator.ProofreadParseException.class,
++                        () -> SubtitleTranslator.parseProofreadChanges("  ", sources));
++        assertEquals(BisubFailure.Kind.EMPTY_RESPONSE, empty.failureKind);
++
++        final SubtitleTranslator.ProofreadParseException mismatch =
++                assertThrows(SubtitleTranslator.ProofreadParseException.class,
++                        () -> SubtitleTranslator.parseProofreadChanges(
++                                "{\"t\":[{\"i\":1,\"src\":\"Wrong\",\"r\":\"你好\"}]}",
++                                sources));
++        assertEquals(BisubFailure.Kind.SRC_MISMATCH, mismatch.failureKind);
++        assertTrue(mismatch.getMessage().contains("i=1"));
++        assertTrue(mismatch.rawExcerpt != null && mismatch.rawExcerpt.contains("Wrong"));
++
++        final SubtitleTranslator.ProofreadParseException missingT =
++                assertThrows(SubtitleTranslator.ProofreadParseException.class,
++                        () -> SubtitleTranslator.parseProofreadChanges(
++                                "{\"changes\":[]}", sources));
++        assertEquals(BisubFailure.Kind.PARSE_ERROR, missingT.failureKind);
++        assertTrue(missingT.getMessage().contains("missing t"));
++    }
++
++    @Test
++    public void normalizeSrcIsConservative() {
++        assertEquals("Hello world", SubtitleTranslator.normalizeSrc("  Hello   world  "));
++        assertEquals("\"World\" - line...",
++                SubtitleTranslator.normalizeSrc("“World” — line…"));
++        assertEquals("a'b", SubtitleTranslator.normalizeSrc("a’b"));
++        assertEquals("Hello world", SubtitleTranslator.normalizeSrc("Hello\tworld"));
++    }
+ }
+-- 
+2.47.3
+

@@ -1,0 +1,1377 @@
+From 37b6c917445a168851aca5faa8631359b9f596b6 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:36:03 +0000
+Subject: [PATCH 82/86] 0084: Add task queue, failure and button-state models
+
+---
+ .../schabi/newpipe/bisub/BisubFailure.java    | 134 ++++++++
+ .../schabi/newpipe/bisub/BisubTaskQueue.java  | 301 ++++++++++++++++++
+ .../schabi/newpipe/bisub/BisubUiState.java    | 174 ++++++++--
+ .../newpipe/bisub/BisubFailureTest.java       |  78 +++++
+ .../newpipe/bisub/BisubTaskQueueTest.java     | 255 +++++++++++++++
+ .../newpipe/bisub/BisubUiStateTest.java       | 148 +++++++--
+ 6 files changed, 1034 insertions(+), 56 deletions(-)
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubFailure.java
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubTaskQueue.java
+ create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/BisubFailureTest.java
+ create mode 100644 app/src/test/java/org/schabi/newpipe/bisub/BisubTaskQueueTest.java
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubFailure.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubFailure.java
+new file mode 100644
+index 000000000..7e729167b
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubFailure.java
+@@ -0,0 +1,134 @@
++package org.schabi.newpipe.bisub;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++
++/**
++ * Android-free description of a failed (or cancelled) subtitle task.
++ *
++ * <p>User-facing copy is produced by {@link BisubFailureFormatter}; this
++ * model keeps the structured cause (kind, window/attempt/HTTP, detail) and a
++ * short raw response excerpt for the debug log / {@code last-failure.txt}
++ * only. It never contains API keys, authorization headers or full prompts.</p>
++ */
++public final class BisubFailure {
++
++    /** Maximum characters kept from a model response in {@link #rawExcerpt}. */
++    public static final int MAX_RAW_EXCERPT_CHARS = 1200;
++
++    public enum Kind {
++        TIMEOUT,
++        RATE_LIMITED,
++        SERVER_ERROR,
++        CONFIG_REJECTED,
++        TRUNCATED,
++        EMPTY_RESPONSE,
++        PARSE_ERROR,
++        SRC_MISMATCH,
++        NETWORK_ERROR,
++        CACHE_IO,
++        CANCELLED,
++        UNKNOWN
++    }
++
++    @NonNull public final Kind kind;
++    /** Technical detail for logs; may be empty. Never shown raw in Toast. */
++    @NonNull public final String detail;
++    /** 1-based proofread window/segment index, or 0 when not applicable. */
++    public final int windowIndex;
++    /** Total proofread windows/segments, or 0 when not applicable. */
++    public final int windowCount;
++    /** Number of windows that failed in the proofread run (>=1 when relevant). */
++    public final int failedWindows;
++    /** 1-based attempt number, or 0 when not applicable. */
++    public final int attempt;
++    /** HTTP status code, or 0 when not applicable. */
++    public final int httpCode;
++    /** Truncated/escaped raw response excerpt for logs, or {@code null}. */
++    @Nullable public final String rawExcerpt;
++
++    @SuppressWarnings("checkstyle:ParameterNumber")
++    public BisubFailure(@NonNull final Kind kind,
++                        @NonNull final String detail,
++                        final int windowIndex,
++                        final int windowCount,
++                        final int failedWindows,
++                        final int attempt,
++                        final int httpCode,
++                        @Nullable final String rawExcerpt) {
++        this.kind = kind;
++        this.detail = detail;
++        this.windowIndex = windowIndex;
++        this.windowCount = windowCount;
++        this.failedWindows = failedWindows;
++        this.attempt = attempt;
++        this.httpCode = httpCode;
++        this.rawExcerpt = truncateRaw(rawExcerpt);
++    }
++
++    @NonNull
++    public static BisubFailure unknown(@Nullable final String detail) {
++        return new BisubFailure(Kind.UNKNOWN, detail == null ? "" : detail,
++                0, 0, 0, 0, 0, null);
++    }
++
++    @NonNull
++    public static BisubFailure cacheIo(@Nullable final String detail) {
++        return new BisubFailure(Kind.CACHE_IO, detail == null ? "" : detail,
++                0, 0, 0, 0, 0, null);
++    }
++
++    @NonNull
++    public static BisubFailure cancelled() {
++        return new BisubFailure(Kind.CANCELLED, "cancelled by user",
++                0, 0, 0, 0, 0, null);
++    }
++
++    /**
++     * @param kind failure kind
++     * @return whether a failed proofread window is eligible for the bounded
++     *         fallback pass with smaller (&lt;=15 line) sub-windows. Rate limit,
++     *         config rejection, cache IO and cancellation are never expanded
++     *         into more requests.
++     */
++    public static boolean shouldFallback(@Nullable final Kind kind) {
++        if (kind == null) {
++            return false;
++        }
++        switch (kind) {
++            case PARSE_ERROR:
++            case SRC_MISMATCH:
++            case TIMEOUT:
++            case NETWORK_ERROR:
++            case TRUNCATED:
++            case EMPTY_RESPONSE:
++            case SERVER_ERROR:
++                return true;
++            case RATE_LIMITED:
++            case CONFIG_REJECTED:
++            case CACHE_IO:
++            case CANCELLED:
++            case UNKNOWN:
++            default:
++                return false;
++        }
++    }
++
++    /**
++     * Escapes line breaks and caps the excerpt at
++     * {@link #MAX_RAW_EXCERPT_CHARS} characters.
++     */
++    @Nullable
++    static String truncateRaw(@Nullable final String raw) {
++        if (raw == null) {
++            return null;
++        }
++        final String escaped = raw.replace("\r\n", "\\n")
++                .replace("\n", "\\n")
++                .replace("\r", "\\n");
++        if (escaped.length() <= MAX_RAW_EXCERPT_CHARS) {
++            return escaped;
++        }
++        return escaped.substring(0, MAX_RAW_EXCERPT_CHARS - 1) + "…";
++    }
++}
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskQueue.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskQueue.java
+new file mode 100644
+index 000000000..d962d9fb8
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskQueue.java
+@@ -0,0 +1,301 @@
++package org.schabi.newpipe.bisub;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++/**
++ * Android-free task scheduler state for subtitle translation/proofread tasks.
++ *
++ * <p>Different videos may run in parallel up to {@code maxConcurrent}
++ * (1..3, configured in settings); tasks for the same cache key never run
++ * concurrently; queued tasks start strictly FIFO. All methods are
++ * synchronized; the manager wraps them in its own terminal critical section
++ * where needed.</p>
++ */
++public final class BisubTaskQueue {
++
++    public static final int MIN_CONCURRENT = 1;
++    public static final int MAX_CONCURRENT = 3;
++    public static final int DEFAULT_CONCURRENT = 1;
++
++    public enum Kind {
++        TRANSLATION,
++        PROOFREAD
++    }
++
++    /** One requested task; {@code taskId} is {@code cacheKey + "#t"/"#p"}. */
++    public static final class Request {
++        @NonNull public final String taskId;
++        @NonNull public final String cacheKey;
++        @NonNull public final String videoId;
++        @NonNull public final String videoUrl;
++        @NonNull public final String title;
++        @NonNull public final Kind kind;
++
++        @SuppressWarnings("checkstyle:ParameterNumber")
++        public Request(@NonNull final String taskId,
++                       @NonNull final String cacheKey,
++                       @NonNull final String videoId,
++                       @NonNull final String videoUrl,
++                       @NonNull final String title,
++                       @NonNull final Kind kind) {
++            this.taskId = taskId;
++            this.cacheKey = cacheKey;
++            this.videoId = videoId;
++            this.videoUrl = videoUrl == null ? "" : videoUrl;
++            this.title = title == null ? "" : title;
++            this.kind = kind;
++        }
++
++        @NonNull
++        public static String taskIdFor(@NonNull final String cacheKey,
++                                       @NonNull final Kind kind) {
++            return cacheKey + (kind == Kind.TRANSLATION ? "#t" : "#p");
++        }
++
++        @Override
++        public boolean equals(final Object other) {
++            if (this == other) {
++                return true;
++            }
++            if (!(other instanceof Request)) {
++                return false;
++            }
++            return taskId.equals(((Request) other).taskId);
++        }
++
++        @Override
++        public int hashCode() {
++            return taskId.hashCode();
++        }
++
++        @NonNull
++        @Override
++        public String toString() {
++            return "Request{" + taskId + ", " + kind + "}";
++        }
++    }
++
++    /** Outcome of {@link #enqueue(Request, int)}. */
++    public static final class EnqueueResult {
++        public final boolean startedNow;
++        public final boolean queued;
++        public final boolean duplicate;
++
++        private EnqueueResult(final boolean startedNow, final boolean queued,
++                              final boolean duplicate) {
++            this.startedNow = startedNow;
++            this.queued = queued;
++            this.duplicate = duplicate;
++        }
++    }
++
++    private final List<Request> active = new ArrayList<>();
++    private final List<Request> queued = new ArrayList<>();
++
++    /**
++     * Enqueues a request. A new request starts immediately only when the queue
++     * is empty, a slot is free and no task for the same cache key is active;
++     * otherwise it is appended (strict FIFO, no overtaking).
++     */
++    @NonNull
++    public synchronized EnqueueResult enqueue(@NonNull final Request request,
++                                              final int maxConcurrent) {
++        if (findById(active, request.taskId) != null
++                || findById(queued, request.taskId) != null) {
++            return new EnqueueResult(false, false, true);
++        }
++        final int max = clampConcurrent(maxConcurrent);
++        if (queued.isEmpty() && active.size() < max
++                && !hasActiveCacheKey(request.cacheKey)) {
++            active.add(request);
++            return new EnqueueResult(true, false, false);
++        }
++        queued.add(request);
++        return new EnqueueResult(false, true, false);
++    }
++
++    /**
++     * Marks an active request finished, removes it and pumps the FIFO queue.
++     *
++     * @return requests that must be started now (in order)
++     */
++    @NonNull
++    public synchronized List<Request> onFinished(@NonNull final Request request,
++                                                 final int maxConcurrent) {
++        active.removeIf(item -> item.taskId.equals(request.taskId));
++        return pumpLocked(maxConcurrent);
++    }
++
++    /**
++     * Applies a new concurrency limit and pumps the FIFO queue.
++     *
++     * @return requests that must be started now (in order)
++     */
++    @NonNull
++    public synchronized List<Request> setMaxConcurrent(final int maxConcurrent) {
++        return pumpLocked(maxConcurrent);
++    }
++
++    /**
++     * Removes a queued request. Does not change the active set; callers pump
++     * with {@link #pump(int)} after the removal so a newly unblocked head can
++     * start.
++     *
++     * @return the removed request, or {@code null} when not queued
++     */
++    @Nullable
++    public synchronized Request cancelQueued(@NonNull final String taskId) {
++        for (int i = 0; i < queued.size(); i++) {
++            if (queued.get(i).taskId.equals(taskId)) {
++                return queued.remove(i);
++            }
++        }
++        return null;
++    }
++
++    /** Pumps the FIFO queue without changing the active set. */
++    @NonNull
++    public synchronized List<Request> pump(final int maxConcurrent) {
++        return pumpLocked(maxConcurrent);
++    }
++
++    @NonNull
++    private List<Request> pumpLocked(final int maxConcurrent) {
++        final int max = clampConcurrent(maxConcurrent);
++        final List<Request> started = new ArrayList<>();
++        while (!queued.isEmpty() && active.size() < max) {
++            final Request head = queued.get(0);
++            if (hasActiveCacheKey(head.cacheKey)) {
++                // Strict FIFO: a blocked head keeps every later request queued.
++                break;
++            }
++            queued.remove(0);
++            active.add(head);
++            started.add(head);
++        }
++        return started;
++    }
++
++    /** @return 1-based position in the queue, or 0 when not queued */
++    public synchronized int queuedPosition(@NonNull final String taskId) {
++        for (int i = 0; i < queued.size(); i++) {
++            if (queued.get(i).taskId.equals(taskId)) {
++                return i + 1;
++            }
++        }
++        return 0;
++    }
++
++    /**
++     * @return title of the task this queued task is mainly waiting for: the
++     *         active task with the same cache key, otherwise the first active
++     *         task, otherwise the previous queued task; {@code null} when not
++     *         queued or nothing blocks it.
++     */
++    @Nullable
++    public synchronized String blockedByTitle(@NonNull final String taskId) {
++        int position = -1;
++        Request request = null;
++        for (int i = 0; i < queued.size(); i++) {
++            if (queued.get(i).taskId.equals(taskId)) {
++                position = i;
++                request = queued.get(i);
++                break;
++            }
++        }
++        if (request == null) {
++            return null;
++        }
++        for (final Request item : active) {
++            if (item.cacheKey.equals(request.cacheKey)) {
++                return item.title;
++            }
++        }
++        if (!active.isEmpty()) {
++            return active.get(0).title;
++        }
++        if (position > 0) {
++            return queued.get(position - 1).title;
++        }
++        return null;
++    }
++
++    public synchronized boolean isActive(@NonNull final String cacheKey,
++                                         @NonNull final Kind kind) {
++        for (final Request item : active) {
++            if (item.cacheKey.equals(cacheKey) && item.kind == kind) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    public synchronized boolean isQueued(@NonNull final String cacheKey,
++                                         @NonNull final Kind kind) {
++        for (final Request item : queued) {
++            if (item.cacheKey.equals(cacheKey) && item.kind == kind) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    public synchronized boolean hasActiveOrQueued() {
++        return !active.isEmpty() || !queued.isEmpty();
++    }
++
++    public synchronized boolean hasActiveOrQueuedForCacheKey(
++            @NonNull final String cacheKey) {
++        for (final Request item : active) {
++            if (item.cacheKey.equals(cacheKey)) {
++                return true;
++            }
++        }
++        for (final Request item : queued) {
++            if (item.cacheKey.equals(cacheKey)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    @NonNull
++    public synchronized List<Request> active() {
++        return Collections.unmodifiableList(new ArrayList<>(active));
++    }
++
++    @NonNull
++    public synchronized List<Request> queued() {
++        return Collections.unmodifiableList(new ArrayList<>(queued));
++    }
++
++    /** Clamps a requested concurrency to the supported 1..3 range. */
++    public static int clampConcurrent(final int requested) {
++        return Math.max(MIN_CONCURRENT, Math.min(MAX_CONCURRENT, requested));
++    }
++
++    private boolean hasActiveCacheKey(@NonNull final String cacheKey) {
++        for (final Request item : active) {
++            if (item.cacheKey.equals(cacheKey)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    @Nullable
++    private static Request findById(@NonNull final List<Request> list,
++                                    @NonNull final String taskId) {
++        for (final Request item : list) {
++            if (item.taskId.equals(taskId)) {
++                return item;
++            }
++        }
++        return null;
++    }
++}
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java
+index cc570c88f..4c7d09501 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubUiState.java
+@@ -46,46 +46,64 @@ public final class BisubUiState {
+     public enum ButtonState {
+         HIDDEN,
+         IDLE,
++        QUEUED,
+         TRANSLATING,
+         PROOFREADING,
+         DONE_BILINGUAL,
++        DONE_BILINGUAL_REVIEWED,
+         DONE_TRANSLATION_ONLY,
++        DONE_TRANSLATION_ONLY_REVIEWED,
+         FAILED
+     }
+ 
+     /**
+-     * @param unavailable      the feature/profile/track is unusable
+-     * @param hasTranslation   active profile already has a completed cache
+-     * @param translating      a translation is in progress
+-     * @param proofreading     a proofread is in progress (or auto-proofreading)
+-     * @param failed           the last translation attempt failed
+-     * @param translationOnly  the global display mode is translation-only
++     * @param unavailable     the feature/profile/track is unusable
++     * @param hasTranslation  active profile already has a completed cache
++     * @param queued          a task for this video is waiting in the queue
++     * @param translating     a translation is in progress
++     * @param proofreading    a proofread is in progress (manual or automatic)
++     * @param failed          the last translation attempt failed
++     * @param translationOnly the global display mode is translation-only
++     * @param reviewed        the completed translation has a reviewed marker
+      * @return the button state to render
+      */
++    @SuppressWarnings("checkstyle:ParameterNumber")
++    @NonNull
+     public static ButtonState resolveButton(final boolean unavailable,
+                                             final boolean hasTranslation,
++                                            final boolean queued,
+                                             final boolean translating,
+                                             final boolean proofreading,
+                                             final boolean failed,
+-                                            final boolean translationOnly) {
++                                            final boolean translationOnly,
++                                            final boolean reviewed) {
+         if (unavailable) {
+             return ButtonState.HIDDEN;
+         }
+-        // Proofreading wins over translating: during automatic proofreading
+-        // the translation is still in flight, but the button must show the
+-        // proofread progress instead of the translation percentage.
++        // Proofreading wins over translating/queued: during automatic
++        // proofreading the translation is still in flight, but the button must
++        // show proofread progress instead of the translation percentage.
+         if (proofreading) {
+             return ButtonState.PROOFREADING;
+         }
+         if (translating) {
+             return ButtonState.TRANSLATING;
+         }
++        if (queued) {
++            return ButtonState.QUEUED;
++        }
+         if (failed) {
+             return ButtonState.FAILED;
+         }
+         if (hasTranslation) {
+-            return translationOnly
+-                    ? ButtonState.DONE_TRANSLATION_ONLY : ButtonState.DONE_BILINGUAL;
++            if (translationOnly) {
++                return reviewed
++                        ? ButtonState.DONE_TRANSLATION_ONLY_REVIEWED
++                        : ButtonState.DONE_TRANSLATION_ONLY;
++            }
++            return reviewed
++                    ? ButtonState.DONE_BILINGUAL_REVIEWED
++                    : ButtonState.DONE_BILINGUAL;
+         }
+         return ButtonState.IDLE;
+     }
+@@ -102,21 +120,37 @@ public final class BisubUiState {
+         return observedTranslation || observedProofread;
+     }
+ 
++    /**
++     * @param done  completed amount
++     * @param total total amount
++     * @return clamped 0..100 percentage; 0 when total &lt;= 0
++     */
++    public static int percent(final int done, final int total) {
++        if (total <= 0) {
++            return 0;
++        }
++        final long value = (long) done * 100L / (long) total;
++        return (int) Math.max(0L, Math.min(100L, value));
++    }
++
+     /**
+      * Mutable event state for the detail-page button. The controller feeds
+      * every callback into this object and renders from {@link #resolve}.
+      *
+-     * <p>Every terminal event clears {@code busy}, {@code translating},
+-     * {@code proofreading} and the observation flags, so a finished
+-     * translation/proofread can never leave the button stuck in a progress
+-     * state. {@link #onFinished(boolean)} and
+-     * {@link #onProofreadFinished(boolean)} return whether the caller should
+-     * apply playback side effects before the observation flags are cleared.</p>
++     * <p>Every terminal event clears {@code busy}, {@code queued},
++     * {@code translating}, {@code proofreading}, {@code retrying} and the
++     * observation flags, so a finished translation/proofread/cancel can never
++     * leave the button stuck in a progress state. Completion callbacks return
++     * whether the caller should apply playback side effects before the
++     * observation flags are cleared.</p>
+      */
+     public static final class ButtonFlags {
+         private boolean unavailable;
++        private boolean queued;
++        private boolean queuedProofread;
+         private boolean translating;
+         private boolean proofreading;
++        private boolean retrying;
+         private boolean failed;
+         private boolean busy;
+         private boolean observedTranslation;
+@@ -125,16 +159,38 @@ public final class BisubUiState {
+         /** Resets every flag, e.g. on a new attach/video or release. */
+         public void resetForAttach() {
+             unavailable = false;
++            queued = false;
++            queuedProofread = false;
+             translating = false;
+             proofreading = false;
++            retrying = false;
+             failed = false;
+             busy = false;
+             observedTranslation = false;
+             observedProofread = false;
+         }
+ 
++        /**
++         * A task was queued (or replayed as queued on attach).
++         *
++         * @param proofreadKind true for a queued proofread task, false for a
++         *                      queued translation task
++         */
++        public void onQueued(final boolean proofreadKind) {
++            queued = true;
++            queuedProofread = proofreadKind;
++            translating = false;
++            proofreading = false;
++            retrying = false;
++            failed = false;
++            busy = false;
++        }
++
+         /** A translation was just requested. */
+         public void onStarting() {
++            queued = false;
++            queuedProofread = false;
++            retrying = false;
+             failed = false;
+             translating = true;
+             proofreading = false;
+@@ -158,8 +214,11 @@ public final class BisubUiState {
+         public boolean onFinished(final boolean success) {
+             final boolean observed = shouldApplyCompletionSideEffects(
+                     observedTranslation, observedProofread);
++            queued = false;
++            queuedProofread = false;
+             translating = false;
+             proofreading = false;
++            retrying = false;
+             busy = false;
+             observedTranslation = false;
+             observedProofread = false;
+@@ -167,8 +226,11 @@ public final class BisubUiState {
+             return observed;
+         }
+ 
+-        /** A proofread was just requested/attached to. */
++        /** A manual/automatic proofread was just requested/attached to. */
+         public void onProofreadStarting() {
++            queued = false;
++            queuedProofread = false;
++            retrying = false;
+             proofreading = true;
+             translating = false;
+             failed = false;
+@@ -176,23 +238,46 @@ public final class BisubUiState {
+             busy = false;
+         }
+ 
+-        /** A proofread window made progress. */
++        /** A proofread segment/window made progress. */
+         public void onProofreadProgress() {
+             proofreading = true;
++            retrying = false;
+             observedProofread = true;
+         }
+ 
++        /** Sets/clears the "retrying failed segments" sub-state. */
++        public void setRetrying(final boolean value) {
++            retrying = value;
++            if (value) {
++                proofreading = true;
++                observedProofread = true;
++                queued = false;
++                queuedProofread = false;
++                translating = false;
++                failed = false;
++                busy = false;
++            }
++        }
++
++        /** Convenience alias used by the controller for the retry callback. */
++        public void onProofreadRetrying(final boolean value) {
++            setRetrying(value);
++        }
++
+         /**
+-         * The proofread ended. The translation itself always remains usable,
+-         * so the button never switches to FAILED here.
++         * The manual proofread ended. The translation itself always remains
++         * usable, so the button never switches to FAILED here.
+          *
+          * @param success whether the proofread completed and was committed
+          * @return whether the user observed proofread activity
+          */
+         public boolean onProofreadFinished(final boolean success) {
+             final boolean observed = observedProofread;
++            queued = false;
++            queuedProofread = false;
+             proofreading = false;
+             translating = false;
++            retrying = false;
+             busy = false;
+             failed = false;
+             observedTranslation = false;
+@@ -200,11 +285,27 @@ public final class BisubUiState {
+             return observed;
+         }
+ 
++        /** A queued task or the running manual proofread was cancelled. */
++        public void onCancelled() {
++            queued = false;
++            queuedProofread = false;
++            translating = false;
++            proofreading = false;
++            retrying = false;
++            failed = false;
++            busy = false;
++            observedTranslation = false;
++            observedProofread = false;
++        }
++
+         /** No translation/proofread is running. */
+         public void onIdle() {
+             unavailable = false;
++            queued = false;
++            queuedProofread = false;
+             translating = false;
+             proofreading = false;
++            retrying = false;
+             failed = false;
+             busy = false;
+             observedTranslation = false;
+@@ -214,15 +315,18 @@ public final class BisubUiState {
+         /** The feature cannot be used at all. */
+         public void onUnavailable() {
+             unavailable = true;
++            queued = false;
++            queuedProofread = false;
+             translating = false;
+             proofreading = false;
++            retrying = false;
+             failed = false;
+             busy = false;
+             observedTranslation = false;
+             observedProofread = false;
+         }
+ 
+-        /** @param value whether a start request is being issued synchronously */
++        /** @param value whether a start/cancel request is being issued */
+         public void setBusy(final boolean value) {
+             busy = value;
+         }
+@@ -237,6 +341,21 @@ public final class BisubUiState {
+             return unavailable;
+         }
+ 
++        /** @return whether a task is queued for this video */
++        public boolean isQueued() {
++            return queued;
++        }
++
++        /** @return whether the queued task is a proofread task */
++        public boolean isQueuedProofread() {
++            return queuedProofread;
++        }
++
++        /** @return whether a failed-segment retry is running */
++        public boolean isRetrying() {
++            return retrying;
++        }
++
+         /** @return current translating flag (for tests/diagnostics) */
+         public boolean isTranslating() {
+             return translating;
+@@ -255,12 +374,15 @@ public final class BisubUiState {
+         /**
+          * @param hasTranslation  active profile already has a completed cache
+          * @param translationOnly the global display mode is translation-only
++         * @param reviewed        the completed cache has a reviewed marker
+          * @return the button state to render
+          */
++        @NonNull
+         public ButtonState resolve(final boolean hasTranslation,
+-                                   final boolean translationOnly) {
+-            return resolveButton(unavailable, hasTranslation, translating,
+-                    proofreading, failed, translationOnly);
++                                   final boolean translationOnly,
++                                   final boolean reviewed) {
++            return resolveButton(unavailable, hasTranslation, queued, translating,
++                    proofreading, failed, translationOnly, reviewed);
+         }
+     }
+ }
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/BisubFailureTest.java b/app/src/test/java/org/schabi/newpipe/bisub/BisubFailureTest.java
+new file mode 100644
+index 000000000..2e42c60c7
+--- /dev/null
++++ b/app/src/test/java/org/schabi/newpipe/bisub/BisubFailureTest.java
+@@ -0,0 +1,78 @@
++package org.schabi.newpipe.bisub;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertNotNull;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++
++public class BisubFailureTest {
++
++    @Test
++    public void keepsStructuredFields() {
++        final BisubFailure failure = new BisubFailure(BisubFailure.Kind.PARSE_ERROR,
++                "missing t", 2, 5, 1, 2, 0, "{\"foo\":1}");
++        assertEquals(BisubFailure.Kind.PARSE_ERROR, failure.kind);
++        assertEquals("missing t", failure.detail);
++        assertEquals(2, failure.windowIndex);
++        assertEquals(5, failure.windowCount);
++        assertEquals(1, failure.failedWindows);
++        assertEquals(2, failure.attempt);
++        assertEquals(0, failure.httpCode);
++        assertEquals("{\"foo\":1}", failure.rawExcerpt);
++    }
++
++    @Test
++    public void staticFactoriesFillDefaults() {
++        final BisubFailure unknown = BisubFailure.unknown(null);
++        assertEquals(BisubFailure.Kind.UNKNOWN, unknown.kind);
++        assertEquals("", unknown.detail);
++        assertEquals(0, unknown.windowIndex);
++        assertEquals(0, unknown.windowCount);
++        assertEquals(0, unknown.failedWindows);
++        assertEquals(0, unknown.attempt);
++        assertEquals(0, unknown.httpCode);
++        assertNull(unknown.rawExcerpt);
++
++        assertEquals(BisubFailure.Kind.UNKNOWN, BisubFailure.unknown("boom").kind);
++        assertEquals("boom", BisubFailure.unknown("boom").detail);
++        assertEquals(BisubFailure.Kind.CACHE_IO, BisubFailure.cacheIo("disk full").kind);
++        assertEquals(BisubFailure.Kind.CANCELLED, BisubFailure.cancelled().kind);
++    }
++
++    @Test
++    public void rawExcerptIsEscapedAndCappedAt1200() {
++        assertNull(BisubFailure.truncateRaw(null));
++        assertEquals("", BisubFailure.truncateRaw(""));
++        assertEquals("a\\nb\\nc", BisubFailure.truncateRaw("a\nb\r\nc"));
++        final String huge = "x".repeat(5000);
++        final String capped = BisubFailure.truncateRaw(huge);
++        assertNotNull(capped);
++        assertEquals(BisubFailure.MAX_RAW_EXCERPT_CHARS, capped.length());
++        assertTrue(capped.endsWith("…"));
++        final BisubFailure failure = new BisubFailure(BisubFailure.Kind.PARSE_ERROR,
++                "", 0, 0, 0, 0, 0, huge);
++        assertNotNull(failure.rawExcerpt);
++        assertEquals(BisubFailure.MAX_RAW_EXCERPT_CHARS, failure.rawExcerpt.length());
++    }
++
++    @Test
++    public void fallbackEligibilityMatchesContract() {
++        assertTrue(BisubFailure.shouldFallback(BisubFailure.Kind.PARSE_ERROR));
++        assertTrue(BisubFailure.shouldFallback(BisubFailure.Kind.SRC_MISMATCH));
++        assertTrue(BisubFailure.shouldFallback(BisubFailure.Kind.TIMEOUT));
++        assertTrue(BisubFailure.shouldFallback(BisubFailure.Kind.NETWORK_ERROR));
++        assertTrue(BisubFailure.shouldFallback(BisubFailure.Kind.TRUNCATED));
++        assertTrue(BisubFailure.shouldFallback(BisubFailure.Kind.EMPTY_RESPONSE));
++        assertTrue(BisubFailure.shouldFallback(BisubFailure.Kind.SERVER_ERROR));
++
++        assertFalse(BisubFailure.shouldFallback(BisubFailure.Kind.RATE_LIMITED));
++        assertFalse(BisubFailure.shouldFallback(BisubFailure.Kind.CONFIG_REJECTED));
++        assertFalse(BisubFailure.shouldFallback(BisubFailure.Kind.CACHE_IO));
++        assertFalse(BisubFailure.shouldFallback(BisubFailure.Kind.CANCELLED));
++        assertFalse(BisubFailure.shouldFallback(BisubFailure.Kind.UNKNOWN));
++        assertFalse(BisubFailure.shouldFallback(null));
++    }
++}
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/BisubTaskQueueTest.java b/app/src/test/java/org/schabi/newpipe/bisub/BisubTaskQueueTest.java
+new file mode 100644
+index 000000000..560d9539b
+--- /dev/null
++++ b/app/src/test/java/org/schabi/newpipe/bisub/BisubTaskQueueTest.java
+@@ -0,0 +1,255 @@
++package org.schabi.newpipe.bisub;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertNotNull;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++
++import java.util.List;
++
++public class BisubTaskQueueTest {
++
++    private static BisubTaskQueue.Request req(final String cacheKey,
++                                               final BisubTaskQueue.Kind kind) {
++        return new BisubTaskQueue.Request(
++                BisubTaskQueue.Request.taskIdFor(cacheKey, kind),
++                cacheKey, "vid-" + cacheKey, "https://example.com/" + cacheKey,
++                "Title " + cacheKey, kind);
++    }
++
++    @Test
++    public void serialRunsOneAtATimeAndStartsNextOnFinish() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++
++        final BisubTaskQueue.EnqueueResult ra = queue.enqueue(a, 1);
++        assertTrue(ra.startedNow);
++        assertFalse(ra.queued);
++        assertEquals(0, queue.queuedPosition(b.taskId));
++
++        final BisubTaskQueue.EnqueueResult rb = queue.enqueue(b, 1);
++        assertFalse(rb.startedNow);
++        assertTrue(rb.queued);
++        assertEquals(1, queue.active().size());
++        assertEquals(1, queue.queued().size());
++        assertEquals(1, queue.queuedPosition(b.taskId));
++
++        final List<BisubTaskQueue.Request> next = queue.onFinished(a, 1);
++        assertEquals(1, next.size());
++        assertEquals(b.taskId, next.get(0).taskId);
++        assertTrue(queue.isActive("b", BisubTaskQueue.Kind.TRANSLATION));
++        assertFalse(queue.hasActiveOrQueuedForCacheKey("a"));
++        assertEquals(0, queue.queuedPosition(b.taskId));
++    }
++
++    @Test
++    public void parallelRunsUpToLimitAndQueuesTheRest() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request c = req("c", BisubTaskQueue.Kind.TRANSLATION);
++        assertTrue(queue.enqueue(a, 2).startedNow);
++        assertTrue(queue.enqueue(b, 2).startedNow);
++        assertTrue(queue.enqueue(c, 2).queued);
++        assertEquals(2, queue.active().size());
++        assertEquals(1, queue.queuedPosition(c.taskId));
++        assertEquals("Title a", queue.blockedByTitle(c.taskId));
++
++        final List<BisubTaskQueue.Request> next = queue.onFinished(a, 2);
++        assertEquals(1, next.size());
++        assertEquals(c.taskId, next.get(0).taskId);
++        assertEquals(2, queue.active().size());
++    }
++
++    @Test
++    public void sameCacheKeyNeverRunsConcurrentlyEvenWithFreeSlots() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request t1 = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request p1 = req("a", BisubTaskQueue.Kind.PROOFREAD);
++        assertTrue(queue.enqueue(t1, 3).startedNow);
++        // Different kind, same cache key: queued behind the active translation.
++        assertTrue(queue.enqueue(p1, 3).queued);
++        assertEquals(1, queue.active().size());
++        assertTrue(queue.hasActiveOrQueuedForCacheKey("a"));
++        assertEquals("Title a", queue.blockedByTitle(p1.taskId));
++        assertTrue(queue.isActive("a", BisubTaskQueue.Kind.TRANSLATION));
++        assertTrue(queue.isQueued("a", BisubTaskQueue.Kind.PROOFREAD));
++
++        final List<BisubTaskQueue.Request> next = queue.onFinished(t1, 3);
++        assertEquals(1, next.size());
++        assertEquals(p1.taskId, next.get(0).taskId);
++    }
++
++    @Test
++    public void fifoDoesNotOvertakeABlockedHead() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request a2 = req("a", BisubTaskQueue.Kind.PROOFREAD);
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request c = req("c", BisubTaskQueue.Kind.TRANSLATION);
++        assertTrue(queue.enqueue(a, 2).startedNow);
++        // Even though a slot is free, a2 is queued behind a.
++        assertTrue(queue.enqueue(a2, 2).queued);
++        // New requests never overtake the queue head.
++        assertTrue(queue.enqueue(b, 2).queued);
++        assertTrue(queue.enqueue(c, 2).queued);
++        assertEquals(1, queue.active().size());
++        assertEquals(2, queue.queuedPosition(b.taskId));
++        assertEquals(3, queue.queuedPosition(c.taskId));
++
++        // a finishes; a2 (head) and then b fill the two free slots; c waits.
++        List<BisubTaskQueue.Request> next = queue.onFinished(a, 2);
++        assertEquals(2, next.size());
++        assertEquals(a2.taskId, next.get(0).taskId);
++        assertEquals(b.taskId, next.get(1).taskId);
++        assertEquals(1, queue.queuedPosition(c.taskId));
++
++        // a2 finishes; c starts in the freed slot.
++        next = queue.onFinished(a2, 2);
++        assertEquals(1, next.size());
++        assertEquals(c.taskId, next.get(0).taskId);
++    }
++
++    @Test
++    public void duplicateRequestsAreReportedAndNotStarted() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        assertTrue(queue.enqueue(a, 2).startedNow);
++
++        final BisubTaskQueue.EnqueueResult dupActive = queue.enqueue(a, 2);
++        assertTrue(dupActive.duplicate);
++        assertFalse(dupActive.startedNow);
++        assertFalse(dupActive.queued);
++
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request c = req("c", BisubTaskQueue.Kind.TRANSLATION);
++        assertTrue(queue.enqueue(b, 1).queued);
++        assertTrue(queue.enqueue(c, 1).queued);
++        final BisubTaskQueue.EnqueueResult dupQueued = queue.enqueue(c, 1);
++        assertTrue(dupQueued.duplicate);
++        assertEquals(2, queue.queuedPosition(c.taskId));
++    }
++
++    @Test
++    public void setMaxConcurrentStartsQueuedTasksImmediately() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request c = req("c", BisubTaskQueue.Kind.TRANSLATION);
++        queue.enqueue(a, 1);
++        queue.enqueue(b, 1);
++        queue.enqueue(c, 1);
++        assertEquals(1, queue.active().size());
++
++        List<BisubTaskQueue.Request> started = queue.setMaxConcurrent(2);
++        assertEquals(1, started.size());
++        assertEquals(b.taskId, started.get(0).taskId);
++        assertEquals(2, queue.active().size());
++        assertEquals(1, queue.queuedPosition(c.taskId));
++
++        // Lowering the limit does not interrupt active tasks.
++        assertTrue(queue.setMaxConcurrent(1).isEmpty());
++        assertEquals(2, queue.active().size());
++    }
++
++    @Test
++    public void cancelQueuedRemovesAndPumpStartsUnblockedHead() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request c = req("c", BisubTaskQueue.Kind.TRANSLATION);
++        queue.enqueue(a, 1);
++        queue.enqueue(b, 1);
++        queue.enqueue(c, 1);
++
++        assertEquals(b.taskId, queue.cancelQueued(b.taskId).taskId);
++        assertNull(queue.cancelQueued("missing"));
++        assertEquals(1, queue.queuedPosition(c.taskId));
++        // Removing a middle/head queued item never alters active tasks.
++        assertEquals(1, queue.active().size());
++        assertTrue(queue.pump(1).isEmpty());
++
++        // After the active task finishes, c starts.
++        final List<BisubTaskQueue.Request> next = queue.onFinished(a, 1);
++        assertEquals(1, next.size());
++        assertEquals(c.taskId, next.get(0).taskId);
++    }
++
++    @Test
++    public void cancelHeadWhenSlotIsFreePumpsNextOnPump() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++        queue.enqueue(a, 1);
++        queue.enqueue(b, 1);
++        // Simulate a queued head while a free slot exists (e.g. after lowering
++        // limits or a cancelled active is not applicable); pump should start b.
++        queue.onFinished(a, 1);
++        assertEquals(1, queue.active().size());
++        assertEquals(b.taskId, queue.active().get(0).taskId);
++    }
++
++    @Test
++    public void queuedPositionAndBlockedByTitle() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request c = req("c", BisubTaskQueue.Kind.TRANSLATION);
++        queue.enqueue(a, 1);
++        queue.enqueue(b, 1);
++        queue.enqueue(c, 1);
++        assertEquals(0, queue.queuedPosition(a.taskId));
++        assertEquals(1, queue.queuedPosition(b.taskId));
++        assertEquals(2, queue.queuedPosition(c.taskId));
++        assertEquals("Title a", queue.blockedByTitle(b.taskId));
++        assertEquals("Title a", queue.blockedByTitle(c.taskId));
++        assertNull(queue.blockedByTitle(a.taskId));
++        assertNull(queue.blockedByTitle("missing"));
++    }
++
++    @Test
++    public void snapshotsAreDefensiveCopies() {
++        final BisubTaskQueue queue = new BisubTaskQueue();
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        final BisubTaskQueue.Request b = req("b", BisubTaskQueue.Kind.TRANSLATION);
++        queue.enqueue(a, 1);
++        queue.enqueue(b, 1);
++        final List<BisubTaskQueue.Request> active = queue.active();
++        final List<BisubTaskQueue.Request> queued = queue.queued();
++        assertEquals(1, active.size());
++        assertEquals(1, queued.size());
++        try {
++            active.clear();
++        } catch (final UnsupportedOperationException ignored) {
++            // expected
++        }
++        assertEquals(1, queue.active().size());
++        assertEquals(b.taskId, queue.queued().get(0).taskId);
++    }
++
++    @Test
++    public void clampsConcurrencyAndRequestHelpers() {
++        assertEquals(1, BisubTaskQueue.clampConcurrent(-5));
++        assertEquals(1, BisubTaskQueue.clampConcurrent(0));
++        assertEquals(2, BisubTaskQueue.clampConcurrent(2));
++        assertEquals(3, BisubTaskQueue.clampConcurrent(3));
++        assertEquals(3, BisubTaskQueue.clampConcurrent(99));
++        assertEquals("k#t", BisubTaskQueue.Request.taskIdFor("k",
++                BisubTaskQueue.Kind.TRANSLATION));
++        assertEquals("k#p", BisubTaskQueue.Request.taskIdFor("k",
++                BisubTaskQueue.Kind.PROOFREAD));
++        final BisubTaskQueue.Request a = req("a", BisubTaskQueue.Kind.TRANSLATION);
++        assertEquals(a, req("a", BisubTaskQueue.Kind.TRANSLATION));
++        assertEquals(a.hashCode(), req("a", BisubTaskQueue.Kind.TRANSLATION).hashCode());
++        assertNotNull(a.toString());
++        assertFalse(queueHasWork(new BisubTaskQueue()));
++    }
++
++    private static boolean queueHasWork(final BisubTaskQueue queue) {
++        return queue.hasActiveOrQueued();
++    }
++}
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java b/app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java
+index cfb39f2fd..b19748599 100644
+--- a/app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java
++++ b/app/src/test/java/org/schabi/newpipe/bisub/BisubUiStateTest.java
+@@ -8,24 +8,60 @@ import org.junit.Test;
+ 
+ public class BisubUiStateTest {
+ 
++    private static BisubUiState.ButtonState resolve(final boolean unavailable,
++                                                    final boolean hasTranslation,
++                                                    final boolean queued,
++                                                    final boolean translating,
++                                                    final boolean proofreading,
++                                                    final boolean failed,
++                                                    final boolean translationOnly,
++                                                    final boolean reviewed) {
++        return BisubUiState.resolveButton(unavailable, hasTranslation, queued,
++                translating, proofreading, failed, translationOnly, reviewed);
++    }
++
+     @Test
+     public void resolvesButtonStatesByPriority() {
+-        assertEquals(BisubUiState.ButtonState.HIDDEN,
+-                BisubUiState.resolveButton(true, true, true, true, true, false));
+-        assertEquals(BisubUiState.ButtonState.PROOFREADING,
+-                BisubUiState.resolveButton(false, false, true, true, false, false));
+-        assertEquals(BisubUiState.ButtonState.PROOFREADING,
+-                BisubUiState.resolveButton(false, true, false, true, false, false));
+-        assertEquals(BisubUiState.ButtonState.TRANSLATING,
+-                BisubUiState.resolveButton(false, false, true, false, false, false));
+-        assertEquals(BisubUiState.ButtonState.FAILED,
+-                BisubUiState.resolveButton(false, true, false, false, true, false));
+-        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL,
+-                BisubUiState.resolveButton(false, true, false, false, false, false));
+-        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY,
+-                BisubUiState.resolveButton(false, true, false, false, false, true));
+-        assertEquals(BisubUiState.ButtonState.IDLE,
+-                BisubUiState.resolveButton(false, false, false, false, false, true));
++        assertEquals(BisubUiState.ButtonState.HIDDEN, resolve(
++                true, true, true, true, true, true, false, true));
++        assertEquals(BisubUiState.ButtonState.PROOFREADING, resolve(
++                false, false, true, true, true, false, false, false));
++        assertEquals(BisubUiState.ButtonState.PROOFREADING, resolve(
++                false, true, false, false, true, false, false, true));
++        assertEquals(BisubUiState.ButtonState.TRANSLATING, resolve(
++                false, false, true, true, false, false, false, false));
++        assertEquals(BisubUiState.ButtonState.QUEUED, resolve(
++                false, false, true, false, false, false, false, false));
++        assertEquals(BisubUiState.ButtonState.FAILED, resolve(
++                false, true, false, false, false, true, false, false));
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, resolve(
++                false, true, false, false, false, false, false, false));
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL_REVIEWED, resolve(
++                false, true, false, false, false, false, false, true));
++        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY, resolve(
++                false, true, false, false, false, false, true, false));
++        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY_REVIEWED, resolve(
++                false, true, false, false, false, false, true, true));
++        assertEquals(BisubUiState.ButtonState.IDLE, resolve(
++                false, false, false, false, false, false, true, true));
++    }
++
++    @Test
++    public void queuedKindDoesNotChangeStatePriority() {
++        final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        flags.onQueued(false);
++        assertEquals(BisubUiState.ButtonState.QUEUED, flags.resolve(false, false, false));
++        assertTrue(flags.isQueued());
++        assertFalse(flags.isQueuedProofread());
++
++        flags.onQueued(true);
++        assertEquals(BisubUiState.ButtonState.QUEUED, flags.resolve(false, false, false));
++        assertTrue(flags.isQueuedProofread());
++
++        flags.onStarting();
++        assertFalse(flags.isQueued());
++        assertFalse(flags.isQueuedProofread());
++        assertEquals(BisubUiState.ButtonState.TRANSLATING, flags.resolve(false, false, false));
+     }
+ 
+     @Test
+@@ -51,6 +87,21 @@ public class BisubUiStateTest {
+                 BisubUiState.normalizeDisplayMode("translation_only"));
+     }
+ 
++    @Test
++    public void percentClampsAndHandlesZeroOrLargeNumbers() {
++        assertEquals(0, BisubUiState.percent(0, 0));
++        assertEquals(0, BisubUiState.percent(5, 0));
++        assertEquals(0, BisubUiState.percent(5, -1));
++        assertEquals(0, BisubUiState.percent(-5, 10));
++        assertEquals(0, BisubUiState.percent(0, 10));
++        assertEquals(30, BisubUiState.percent(3, 10));
++        assertEquals(33, BisubUiState.percent(1, 3));
++        assertEquals(100, BisubUiState.percent(10, 10));
++        assertEquals(100, BisubUiState.percent(11, 10));
++        // Long multiplication avoids int overflow on large counters.
++        assertEquals(75, BisubUiState.percent(1_500_000_000, 2_000_000_000));
++    }
++
+     @Test
+     public void completionSideEffectsRequireObservedActivity() {
+         assertFalse(BisubUiState.shouldApplyCompletionSideEffects(false, false));
+@@ -62,8 +113,9 @@ public class BisubUiStateTest {
+     @Test
+     public void translationProgressAndSuccessClearAllTransientFlags() {
+         final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        flags.onQueued(false);
+         flags.onStarting();
+-        assertEquals(BisubUiState.ButtonState.TRANSLATING, flags.resolve(false, false));
++        assertEquals(BisubUiState.ButtonState.TRANSLATING, flags.resolve(false, false, false));
+         assertTrue(flags.isTranslating());
+ 
+         flags.onProgress();
+@@ -73,10 +125,17 @@ public class BisubUiStateTest {
+ 
+         assertFalse(flags.isTranslating());
+         assertFalse(flags.isProofreading());
++        assertFalse(flags.isQueued());
++        assertFalse(flags.isRetrying());
+         assertFalse(flags.isFailed());
+         assertFalse(flags.isBusy());
+-        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false));
+-        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY, flags.resolve(true, true));
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false, false));
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL_REVIEWED,
++                flags.resolve(true, false, true));
++        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY,
++                flags.resolve(true, true, false));
++        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY_REVIEWED,
++                flags.resolve(true, true, true));
+     }
+ 
+     @Test
+@@ -86,13 +145,13 @@ public class BisubUiStateTest {
+         // is observed, the translation progress was never replayed.
+         flags.resetForAttach();
+         flags.onProofreadProgress();
+-        assertEquals(BisubUiState.ButtonState.PROOFREADING, flags.resolve(false, false));
++        assertEquals(BisubUiState.ButtonState.PROOFREADING, flags.resolve(false, false, false));
+ 
+         final boolean apply = flags.onFinished(true);
+         assertTrue(apply);
+         assertFalse(flags.isProofreading());
+         assertFalse(flags.isBusy());
+-        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false));
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false, false));
+     }
+ 
+     @Test
+@@ -102,33 +161,61 @@ public class BisubUiStateTest {
+         // The flag reports observed activity even on failure; callers only
+         // apply side effects when onFinished(true) succeeds.
+         assertTrue(flags.onFinished(false));
+-        assertEquals(BisubUiState.ButtonState.FAILED, flags.resolve(false, false));
++        assertEquals(BisubUiState.ButtonState.FAILED, flags.resolve(false, false, false));
+         assertTrue(flags.isFailed());
+ 
+         flags.onStarting();
+-        assertEquals(BisubUiState.ButtonState.TRANSLATING, flags.resolve(false, false));
++        assertEquals(BisubUiState.ButtonState.TRANSLATING, flags.resolve(false, false, false));
+         assertFalse(flags.isFailed());
+         flags.onFinished(true);
+-        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false));
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false, false));
+     }
+ 
+     @Test
+-    public void proofreadTerminalStatesClearProgressAndBusy() {
++    public void proofreadRetryingAndTerminalStatesClearProgressAndBusy() {
+         final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
+         flags.onProofreadStarting();
+         flags.setBusy(true);
+         assertTrue(flags.onProofreadFinished(false));
+         assertFalse(flags.isProofreading());
++        assertFalse(flags.isRetrying());
+         assertFalse(flags.isBusy());
+         assertFalse(flags.isFailed());
+-        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false));
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false, false));
+ 
+         flags.onProofreadStarting();
+         flags.onProofreadProgress();
++        flags.onProofreadRetrying(true);
++        assertTrue(flags.isRetrying());
++        assertTrue(flags.isProofreading());
++        assertEquals(BisubUiState.ButtonState.PROOFREADING, flags.resolve(true, false, false));
++        flags.onProofreadProgress();
++        assertFalse(flags.isRetrying());
++
++        flags.onProofreadRetrying(true);
+         assertTrue(flags.onProofreadFinished(true));
+         assertFalse(flags.isProofreading());
++        assertFalse(flags.isRetrying());
+         assertFalse(flags.isBusy());
+-        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY, flags.resolve(true, true));
++        assertEquals(BisubUiState.ButtonState.DONE_TRANSLATION_ONLY,
++                flags.resolve(true, true, false));
++    }
++
++    @Test
++    public void cancelClearsEverythingAndRestoresDoneOrIdle() {
++        final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++        flags.onQueued(true);
++        flags.onProofreadStarting();
++        flags.onProofreadRetrying(true);
++        flags.setBusy(true);
++        flags.onCancelled();
++        assertFalse(flags.isQueued());
++        assertFalse(flags.isProofreading());
++        assertFalse(flags.isRetrying());
++        assertFalse(flags.isBusy());
++        assertFalse(flags.isFailed());
++        assertEquals(BisubUiState.ButtonState.DONE_BILINGUAL, flags.resolve(true, false, false));
++        assertEquals(BisubUiState.ButtonState.IDLE, flags.resolve(false, false, false));
+     }
+ 
+     @Test
+@@ -137,13 +224,14 @@ public class BisubUiStateTest {
+         flags.onStarting();
+         flags.onProgress();
+         flags.resetForAttach();
+-        assertEquals(BisubUiState.ButtonState.IDLE, flags.resolve(false, false));
++        assertEquals(BisubUiState.ButtonState.IDLE, flags.resolve(false, false, false));
+         assertFalse(flags.onFinished(true));
+ 
++        flags.onQueued(true);
+         flags.onUnavailable();
+-        assertEquals(BisubUiState.ButtonState.HIDDEN, flags.resolve(true, false));
++        assertEquals(BisubUiState.ButtonState.HIDDEN, flags.resolve(true, false, false));
+         flags.onIdle();
+-        assertEquals(BisubUiState.ButtonState.IDLE, flags.resolve(false, false));
++        assertEquals(BisubUiState.ButtonState.IDLE, flags.resolve(false, false, false));
+     }
+ 
+     @Test
+-- 
+2.47.3
+
