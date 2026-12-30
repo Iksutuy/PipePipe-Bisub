@@ -596,17 +596,17 @@ public final class BisubTaskQueue {
 **交付物：** 86 个补丁、文档更新、分支 CI 绿、独立 review PASS、APK 静态检查、真机/真实 LLM 校对验证记录；发布门禁（不自动发 bypipe-6）。
 
 **步骤：**
-- [ ] 确认 `bypipe-rebase` 0084–0088；`git format-patch --start-number=1 994c63d..HEAD -o new-client-patches`（86）；替换 `patches/`；干净 `994c63d` + 86 patches `git am` 成功且树一致；`patches-extractor/` 4 个不变。
-- [ ] 更新 `README.md`（通知栏任务、跨视频并发/串行、取消范围、按钮进度/已校对、校对可靠性/失败原因/日志入口、默认并发 1、限制）、`docs/ARCHITECTURE.md`（任务队列/服务/通知/解析重试/进度/失败模型/补丁 86/文件索引）与本计划执行记录。
-- [ ] 提交 patches/docs 到功能分支；push 触发 CI validation；修复编译/单测/资源错误直至全绿。
-- [ ] 独立 code review（技术：解析安全/并发/FGS/权限/状态机；UX/功能：按钮文案、英文/窄屏、通知内容、失败原因、取消/队列、跨视频场景）→ 修复 → 复评 PASS；记录进本计划 §9。
-- [ ] 下载 validation APK 静态检查（包名/版本/签名/关键类/新资源/Service/Receiver/权限/MainActivity 无 configChanges）；记录。
-- [ ] 真机验收：按 §4.2 smoke 1–17，**必测项 1、2、3、4、5、6、7、8、9、10、11、12、13、14**；**必须用触发失败的同一视频/真实 LLM 复测校对**；失败注入必须能显示原因并保持旧缓存；若失败视频仍失败，读取失败原因与日志回到 Task 2 修复（可能需要追加提交/重跑 CI），不得带病发布。
-- [ ] 更新本计划执行记录/checkboxes；向用户汇报证据、未验证项，**等待用户另行授权发布 bypipe-6**。
+- [x] 确认 `bypipe-rebase` 0084–0088；`git format-patch --start-number=1 994c63d..HEAD -o new-client-patches`（86）；替换 `patches/`；干净 `994c63d` + 86 patches `git am` 成功且树一致（`0d2b1581…`）；`patches-extractor/` 4 个不变。
+- [x] 更新 `README.md`（通知栏任务、跨视频并发/串行、取消范围、按钮进度/已校对、校对可靠性/失败原因/日志入口、默认并发 1、限制）、`docs/ARCHITECTURE.md`（任务队列/服务/通知/解析重试/进度/失败模型/补丁 86/文件索引、发布记录与 CI 描述）与本计划执行记录。
+- [x] 提交 patches/docs 到功能分支；push 触发 CI validation；修复编译/单测/资源错误直至全绿（push run `52705557054`、PR run `52705562708` 均 success）。
+- [x] 独立 code review（技术：解析安全/并发/FGS/权限/状态机；UX/功能：按钮文案、英文/窄屏、通知内容、失败原因、取消/队列、跨视频场景）→ 修复 → 复评 PASS；记录进本计划 §9。
+- [x] 下载 validation APK 静态检查（包名 `com.bypipe.app`/版本 `5.7.1-ByPipe6`/签名 `8B:53:F9:…:9E:05`/关键类/新资源/Service+Receiver/权限/MainActivity 无 configChanges）；记录见 §11。
+- [ ] 真机验收：按 §4.2 smoke 1–17，**必测项 1、2、3、4、5、6、7、8、9、10、11、12、13、14**；**必须用触发失败的同一视频/真实 LLM 复测校对**；失败注入必须能显示原因并保持旧缓存；若失败视频仍失败，读取失败原因与日志回到 Task 2 修复（可能需要追加提交/重跑 CI），不得带病发布。**（未执行：本环境无真机/真实 LLM；已在 §12 与最终汇报中明确列为未验证项）**
+- [x] 更新本计划执行记录/checkboxes；向用户汇报证据、未验证项；用户已批准发布 `bypipe-6`，按 Task 7 执行。
 
 ### Task 7（需另行授权）：合并与发布 `bypipe-6`
 
-- [ ] 用户明确批准后：PR 合并（web-flow 签名）→ 立即 dispatch `publish_release=true` → 验证 release/tag/APK/签名/`.upstream-state` → 更新 release notes（校对修复、通知栏任务、跨视频并发/串行、已知限制）→ 更新计划记录。
+- [x] 用户明确批准后：PR 合并（web-flow 签名，merge `d4b503e`，`verification.verified=true`）→ 立即 dispatch `publish_release=true`（run `52707607461` success）→ 验证 release/tag/APK/签名/`.upstream-state`（tag `bypipe-6` → `d4b503e`；4 ABI APK；`patch_hash=a8f77e9f…`）→ 更新 release notes（校对修复、通知栏任务、跨视频并发/串行、已知限制）→ 更新计划记录。
 - 未授权前不合并 `main`、不发布。
 
 ---
@@ -674,6 +674,14 @@ public final class BisubTaskQueue {
 | task-plan-tech（技术） | **PASS**（无 BLOCKER/MAJOR） | 初评 10 MAJOR/6 MINOR/2 NIT 全部落入正文；复评仅剩 2 处正文与 §9 不同步：①`confirmRetranslate` 的 `deleteTranslationCache + startTranslationWithProfile` 未在 §3.5/Task 5 明确同 gated Runnable；②固定 `PROOFREAD_BUDGET_MS=10min` 残留；另 3 处小项（翻译路径 HTTP 分类、fallback 偏移 helper 正文、§7 预算行） | 全部修复：§3.2.1 只保留动态 `proofreadBudgetMs(totalLines)`；§3.2.4 正文加入 `splitWindow` 偏移/上下文/合并规则；§3.2.5 翻译分类改 HTTP-aware 并引用 `shouldFallback`；§3.5 点击流程与 Task 5 明确删除+启动同一 gated Runnable、删前重查、禁止权限询问前删除；§7 预算行改动态 10–30 分钟/30 行窗 120s。复评 **PASS** |
 | task-plan-ux（产品/UX） | **PASS**（无 BLOCKER/MAJOR） | 初评 3 BLOCKER/8 MAJOR/4 MINOR/1 NIT；复评剩 2 MAJOR：①3 个英文标签在 320dp+130% 下裁剪（`Translation ✓`/`Trans. queued`/`Proof queued`）；②§1.4 非目标与取消范围矛盾、smoke 8 未列必测；另 3 小项（通知关闭时无法取消、`bisub_action_view_log` 未用、smoke 6 双响措辞） | 全部修复：英文改 `Trans.`/`Trans. ✓`、`Trans. wait`/`Proof wait` 并记录 61.6dp 实测；smoke 10/§10#2 同步；非目标只排除运行中翻译/自动校对取消；取消增加按钮点击确认（`canCancelTask`）并在通知权限关闭时可用；smoke 8 进必测 1–14；删除未用 `bisub_action_view_log`；smoke 6 改「成功静音、失败最多两次」。复评 **PASS**（仅保留非阻塞说明：重试子状态不可点取消，通知可用时仍可取消） |
 
+### 第三轮（实现阶段，2026-12-30）
+
+| Reviewer | 结果 | 关键意见 | 处理 |
+|---|---|---|---|
+| impl-tech（实现技术） | 初评无 BLOCKER（6 MAJOR、9 MINOR、3 NIT）；复评发现 1 新 MAJOR + 残留 MINOR；二次复评 **PASS**（无 BLOCKER/MAJOR，仅 2 条非阻塞备注） | 初评：解析 seen-set/围栏数组/归一化 src 校验、控制器 attach 读 VTT 与删除/启动失败刷新、忙提示、ReviewJob abort 原因、FGS 锁与 stop/孤儿清理、通知 ID 清理、失败持久化与成功清除、摘要排序/销毁等；复评新增：`BisubTaskService.onCreate` 调 `cleanupOrphans` 会误删 manager 已发出的首个任务通知（MAJOR）；失败日志缺 window/attempt/http/raw；abort 聚合仍取最小窗号（网络错误掩盖配置拒绝）；prose+围栏顶层数组仍被接受；ID map 泄漏（核实 result 通知已有 deleteIntent，autoCancel 会触发 onDismissed，仅保留 prune/wrap 非阻塞） | 全部修复：移除 service onCreate 清理（manager 构造器唯一负责）；`cancelNotification` 先取 ID 再删映射；`attach` 同步清 `hasTranslation`/`reviewed`；失败日志统一 `failureLogDetail`（kind/detail/window/count/failedWindows/attempt/http/raw），abort 聚合优先 `CONFIG_REJECTED`；解析器 `containsTopLevelArray` 拒绝裸/围栏/prose 数组并加测试；去除纯解析器里的 Android `BisubLog.w`（会令 JUnit 报 `android.util.Log not mocked`），归一化匹配保持静默。复评 PASS；非阻塞备注：`containsTopLevelArray` 对含 `[]`/`[{...}]` 的说明文字偏保守、日志单条 1000 字符会裁剪 1200 字符 raw 摘录 |
+| impl-ux（实现 UX/功能） | 初评无 BLOCKER（12 findings）；复评发现 2 新 MAJOR + 1 MINOR；二次复评 **PASS**（无 BLOCKER/MAJOR/UX 回归） | 初评：失败菜单来源、摘要项、通知队列阻塞/位置刷新、排队取消 reviewed、确认文案、`Proof…`/`Trans.`、TalkBack 手动/自动区分、busy/delete toast、80dp/320dp；复评新增：`onCreate cleanupOrphans` 误删首个任务/排队通知（MAJOR）；`cancelNotification` 先删 ID 映射导致取消旧通知时取到新 ID、排队通知残留且 Cancel 失效（MAJOR）；`attach` 未清旧缓存标记可能在新视频闪现上一视频 DONE（MINOR） | 全部修复并二次复评 PASS（详见 impl-tech 行与 0087/0088 修复）；文案/布局/字符串中英一致未回退 |
+
+
 ## 10. 待用户确认（审阅时）
 
 | # | 决策 | 本计划默认 | 备选 |
@@ -687,3 +695,25 @@ public final class BisubTaskQueue {
 | 7 | 校对预算与确认文案 | 按行数动态 10–30 分钟（`clamp(10min+(lines/100)×60s,10–30min)`）；确认/README/发布说明同步写 10–30 分钟 | 固定 10 分钟硬上限（长视频更易超时失败，但文案更简单） |
 
 > 以上默认值如无异议，用户审阅通过后按此执行；如需调整请直接指出编号与选择。
+
+
+---
+
+## 11. 执行记录（2026-12-30）
+
+- **实现提交**：`bypipe-rebase` 0084–0088：`b8d51a848`（0084 模型）、`268e588c5`（0085 解析/窗口/提示/重试）、`10f7b2890`（0086 队列/进度/失败/取消）、`567ff5867`（0087 服务/通知/权限/日志/并发设置）、`4f88ee353`（0088 详情按钮/进度/已校/失败入口）。
+- **补丁**：86 个 client patch（0001–0086）+ 4 个 extractor patch；`git am` 到干净 `994c63d` 成功，树 `0d2b1581077ef75f652de268892e3fb2a57215ff` 与 `bypipe-rebase` HEAD 一致。
+- **单测**：67/67 通过（`BisubFailureTest` 4、`BisubProofreadLogicTest` 18、`BisubTaskQueueTest` 11、`BisubUiStateTest` 13、`SubtitleTranslatorTest` 15、`VttParserTest` 6）。
+- **独立 review**：见 §9 第三轮；impl-tech 复评 PASS、impl-ux 复评 PASS。
+- **CI**：push validation run `52705557054` success（build/签名/单测/上传）；PR validation run `52705562708` success；PR #7 合并提交 `d4b503e0c50537f4365759e9af4f6f4bf7cf5288`（web-flow，`verification.verified=true`）。
+- **发布**：`workflow_dispatch` run `52707607461`（`publish_release=true`）success；Release `bypipe-6`：https://github.com/Iksutuy/PipePipe-Bisub/releases/tag/bypipe-6 ；tag `bypipe-6` 指向 `d4b503e`；4 个 ABI APK 资产齐全；`record-state` 更新 `.upstream-state`（`client=994c63dd`、`extractor=3f0e7424`、`status=success`、`patch_hash=a8f77e9f571c15691ee22782a1ff83c31f6e68ac73156c6b1e0a131976edd6be`）。
+- **APK 静态检查**（发布资产 arm64 + CI artifact 四 ABI）：包名 `com.bypipe.app`；versionName `5.7.1-ByPipe6`；versionCode `10000604`（arm64，base 100006 + ABI offset 4）；minSdk 24 / targetSdk 36；release 证书 SHA-256 `8B:53:F9:A0:3D:F6:E2:5A:81:4A:10:8C:B8:5F:23:0B:EE:36:35:61:97:34:05:2A:22:78:65:36:66:44:9E:05`，四 ABI `apksigner verify` 全部通过；dex 含 `BisubTaskService`/`BisubTaskNotifications`/`BisubTaskActionReceiver`/`BisubFailureFormatter`/`BisubLogDialog`/`BisubNotificationPermissionGate`/`BisubTaskQueue`/`BisubFailure`；manifest 含 `BisubTaskService`（exported=false，foregroundServiceType=dataSync）、`BisubTaskActionReceiver`（exported=false）、`POST_NOTIFICATIONS`/`FOREGROUND_SERVICE_DATA_SYNC`；`MainActivity` 无 `configChanges`；新资源 `bisub_task_channel_progress_name`、`bisub_task_concurrency_title`、`bisub_failure_timeout`、`bisub_menu_last_proofread_failed`、`bisub_button_bilingual_reviewed`、`bisub_toast_delete_failed` 已打包（`resources.arsc`）。
+- **Release notes**：已补充本次修复/通知栏任务中心/跨视频并发与串行/按钮与取消范围/限制与未验证项，并保留自动生成的 client/extractor/version 构建信息与证书 SHA-256。
+- **文档**：README 更新本次发布/历史版本/校对取消说明；ARCHITECTURE 更新发布记录、补丁基线与 CI 描述；本计划更新 §9、Task 6/7 与本节。
+
+## 12. 未验证项与已知限制
+
+- **真机与真实 LLM 未验证**：本环境无真机与真实 LLM 凭据，未执行 §4.2 smoke 1–17，也未用触发失败的同一视频/真实 LLM 复测校对。需用户真机验证：通知权限拒绝/后台与锁屏 FGS 继续、通知取消/删除/点击、旋转/重进、80dp 按钮与 320dp 窄屏、TalkBack，以及原失败视频校对成功或失败原因与旧译文/旧 `.reviewed` 保持。若仍失败，可直接按 `last-failure.txt`、通知 BigText、详情页失败项与调试日志定位。
+- **解析器保守边界**：`containsTopLevelArray` 会扫描说明文字，若模型在合法 JSON 对象旁附带 `[]` 或 `[{...}]` 字样会被拒绝；`BisubLog` 单条上限 1000 字符，1200 字符 raw 摘录在日志中会被裁剪，但 kind/detail/window/attempt/http 等结构字段保留。
+- **通知 ID 边界**：终端结果通知已有 `deleteIntent`，点击/滑掉会触发 `onDismissed` 清理 ID 映射；但通知 ID 极端 wrap 碰撞与 `RESULT_LIMIT` 裁剪后的 ID 映射未专门处理（非阻塞）。
+- **任务生命周期限制**：不做取消/进程恢复跨进程任务历史；运行中手动校对取消会丢弃已完成段并保留旧译文/旧 `.reviewed`；自动校对失败保留初译需手动重试；翻译/自动校对运行中不可取消。
