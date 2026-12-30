@@ -1,7 +1,7 @@
 From 269f2409b1221663ec2b67523ecc5cc698f38b3f Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 13:54:18 +0800
-Subject: [PATCH 09/81] Support multiple translation provider profiles
+Subject: [PATCH 09/86] Support multiple translation provider profiles
 
 The single provider/model configuration becomes a list of named
 profiles (provider preset, base URL, API key, model, parallel

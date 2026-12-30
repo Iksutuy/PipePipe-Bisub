@@ -1,7 +1,7 @@
 From 7280ed4e7775668d08a66dc334a3fc7576f37cd5 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 03:34:16 +0000
-Subject: [PATCH 67/81] 0068: Fix translation UI rendering and stale-state edge
+Subject: [PATCH 67/86] 0068: Fix translation UI rendering and stale-state edge
  cases
 
 ---

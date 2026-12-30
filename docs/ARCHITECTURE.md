@@ -3,11 +3,11 @@
 > 生成日期：2026-12-29｜分支：`docs/architecture-2026-12`
 > 代码依据：完整应用 61 个 client patch 的 v5.5.0 基线树、应用 4 个 extractor patch 的 `1a09d20e` 基线树，并核对 `README.md`、`docs/AUDIT-2026-11-04.md`、`.github/workflows/build.yml`、`build.sh`。文中的行号仅用于在 v5.5.0 基线树中定位；重放补丁后可能偏移。
 >
-> 2026-12-29 后续更新（v5.7.1 同步）：补丁栈已 rebase 到官方 PipePipe v5.7.1（client `994c63dd` + extractor `3f0e7424`），client 81 个补丁（0001–0081）、extractor 4 个补丁（0001–0004）。v5.7.x 回退了 Kotlin 详情页重构，`DetailActions.kt` 等 9 个补丁触及的已删文件在重放时移植到 Java `VideoDetailFragment` + 新 `BisubDetailController.java`；`0058`/`0072` 因上游已恢复无 `configChanges` 全屏行为而删除；`0075` 适配 B 站 SponsorBlock 首 P/直播门控与 `ErrorResolver` 反爬流程、`0076` 修复资源并集合并遗留的重复 `</resources>`、`0077` 修正双语字幕插入位置的作用域、`0078` 对齐 About 仓库 URL 与更新/备份注释；随后新增 `0079`–`0083` 提交（补丁文件 0077–0081）：全文校对/显示模式偏好与纯 UI 状态、Android-free 校对逻辑、译注与严格校对解析、原子校对引擎与 `.reviewed` 生命周期、详情页四菜单/校对 UX/只显示译文渲染。extractor 侧删除过时 0001/0002，旧 0003/0004 重编号为 0001/0002，重写 B 站 SponsorBlock（`BilibiliService` 恢复 `SPONSORBLOCK` capability、三路径 `Origin: PipePipe`、`bsb.prts.cc`），重做原音轨/自动配音标记覆盖 SABR/DASH/HLS 两循环。本文的架构结论与文件/类索引仍适用，行号请以最新补丁树为准。
+> 2026-12-29 后续更新（v5.7.1 同步）：补丁栈已 rebase 到官方 PipePipe v5.7.1（client `994c63dd` + extractor `3f0e7424`），client 86 个补丁（0001–0086）、extractor 4 个补丁（0001–0004）。v5.7.x 回退了 Kotlin 详情页重构，`DetailActions.kt` 等 9 个补丁触及的已删文件在重放时移植到 Java `VideoDetailFragment` + 新 `BisubDetailController.java`；`0058`/`0072` 因上游已恢复无 `configChanges` 全屏行为而删除；`0075` 适配 B 站 SponsorBlock 首 P/直播门控与 `ErrorResolver` 反爬流程、`0076` 修复资源并集合并遗留的重复 `</resources>`、`0077` 修正双语字幕插入位置的作用域、`0078` 对齐 About 仓库 URL 与更新/备份注释；随后新增 `0079`–`0083` 提交（补丁文件 0077–0081）：全文校对/显示模式偏好与纯 UI 状态、Android-free 校对逻辑、译注与严格校对解析、原子校对引擎与 `.reviewed` 生命周期、详情页四菜单/校对 UX/只显示译文渲染。2026-12-30 又追加 `0084`–`0088` 提交（补丁文件 0082–0086）：任务队列/失败/按钮状态纯模型、容错校对解析与 30 行窗口/动态预算、任务调度/取消/进度/失败分类、前台通知服务/权限/日志/并发设置、详情按钮与失败入口。extractor 侧删除过时 0001/0002，旧 0003/0004 重编号为 0001/0002，重写 B 站 SponsorBlock（`BilibiliService` 恢复 `SPONSORBLOCK` capability、三路径 `Origin: PipePipe`、`bsb.prts.cc`），重做原音轨/自动配音标记覆盖 SABR/DASH/HLS 两循环。本文的架构结论与文件/类索引仍适用，行号请以最新补丁树为准。
 
 ## 0. 一页速览
 
-- 仓库是 **patch 工程**，不是 fork：`patches/` 81 个 client patch（0001–0081）+ `patches-extractor/` 4 个 extractor patch（0001–0004）。CI 与本地 `build.sh` 在构建期 clone 上游、`git am` 应用补丁，再构建 APK。
+- 仓库是 **patch 工程**，不是 fork：`patches/` 86 个 client patch（0001–0086）+ `patches-extractor/` 4 个 extractor patch（0001–0004）。CI 与本地 `build.sh` 在构建期 clone 上游、`git am` 应用补丁，再构建 APK。
 - **补丁开发基线**是 PipePipe v5.5.0（client `b91f008fb4d25b470c4383dcf42e31ee7696d272`，extractor `1a09d20e68dbd0892995bc58ffa539049a656690`）。但**定时 CI 跟踪 GitHub 官方 meta 仓库的最新稳定 release tag 及其 submodule pin**（v5.7.1：`client=994c63dd`、`extractor=3f0e7424`）；`.upstream-state` 在首次 v5.7.1 发布成功前仍保留上一次构建记录（`889b111`/`60fbf00`），`build.sh` 会检测 `patch_hash` 不匹配并回退到固定 v5.7.1 pin。
 - **应用标识**：`applicationId "com.bypipe.app"`（ByPipe；debug 变体加 `.debug`；源码 namespace 仍为 `org.schabi.newpipe`）。新增业务代码的主包是 `org.schabi.newpipe.bisub`，但设置/阅读/生词本/备份等 Fragment 位于 `org.schabi.newpipe.settings`；`org.schabi.newpipe.bisub` 不是 applicationId。
 - **没有新增 Activity**：双语功能全部通过设置 Fragment、`AlertDialog`、自定义 `View` 与播放器 controller 接入。唯一新增 Android 组件是 `FileProvider`（`authority = "${applicationId}.bisub.provider"`）以及 `REQUEST_INSTALL_PACKAGES` 权限（更新安装用）。
@@ -56,7 +56,7 @@
 
 > 下表每个补丁一行；按主要领域归类，跨领域作用在说明中标注。统计口径：只统计补丁对 **v5.5.0 已存在文件** `.java/.kt/.gradle/AndroidManifest.xml` 的 +/- 行数，用来衡量上游 rebase 冲突面（见 2.8）。
 
-### 2.1 字幕翻译管线与设置（22）
+### 2.1 字幕翻译管线与设置（27）
 
 | 补丁 | 作用 |
 |---|---|
@@ -82,6 +82,11 @@
 | 0079 | `SubtitleTranslator` 增加译注规则（规则 4/7）与 proofread prompt、纯 Map 用户消息、严格 changed-only `src` echo 解析器；抽取共享 `executeChat` 传输层；仅测试用 `org.json`。 |
 | 0080 | `BisubManager` 增加原子全文校对引擎（窗口池、重试/二分、配置中止、10 分钟预算、进度/回调）、`.reviewed` 生命周期与清理、自动校对 hook、显示模式/校对相关 API 与 2 参数 ready toast。 |
 | 0081 | 详情页四选项菜单、校对确认/重译守卫、完成副作用分离与 generation 隔离；`BisubSubtitleView` 只显示译文单层渲染（alpha 1f、禁点词）；播放器 style-only 显示模式刷新与当前 caption 轨道查询。 |
+| 0082 | 新增 `BisubFailure`/**`BisubTaskQueue`**、`BisubUiState` 排队/重试/取消/已校对状态与 30 行窗口/动态预算/`splitWindow`；任务队列串行/并行/同视频串行纯测试。 |
+| 0083 | 校对容错解析（prose/围栏/别名/数字字符串 `i`/`src` 归一化/空 `r` 跳过/raw 摘录）、修复提示、超时 120s+、按 HTTP 码分类、`ReviewJob` 修复/二分/fallback 与完成顺序行进度。 |
+| 0084 | `BisubManager` 任务记录/队列/取消/进度/失败/已校对/自动校对 stage、`WORKER=3`、失败持久化、重试仅失败段、`onQueued/onProofreadRetrying/onAutoProofreadFinished/onCancelled` 回调、`readCacheState`/`getLastFailure`/`refreshTaskConcurrency`。 |
+| 0085 | 前台服务 `BisubTaskService`、`BisubTaskNotifications`（进度/排队/结果/摘要/取消/删除/孤儿清理/节流）、`BisubTaskActionReceiver`、`BisubFailureFormatter`、`BisubLogDialog`、通知权限门、任务并发设置、中英文案。 |
+| 0086 | 详情按钮状态/文案/进度/取消确认、失败原因 Toast/菜单失败项/查看日志、权限门接线、AppCompat autoSize 9–12sp、`uiVisible` 门控。 |
 
 ### 2.2 字幕渲染与播放器接入（10）
 
@@ -244,6 +249,15 @@ BisubUpdateChecker → GitHub Releases → APK → FileProvider/chooser
 - **校对完成刷新**：`onProofreadFinished(true)` 仅当 `activeBilingualTrackLanguage(info)` 与 `Player.getCurrentCaptionLanguage()` 均非空且忽略大小写相等时调用 `refreshSourcesAndSelectBilingualTrack(activeTrack)`，否则 `refreshBisubDisplayMode()`；无 legacy fallback。
 - **测试索引**：`BisubUiStateTest`（状态矩阵/顺序/选项顺序/归一化）、`BisubProofreadLogicTest`（窗口/守卫/快照/译注）、`SubtitleTranslatorTest`（prompt/消息/严格 parser/Retry-After/上下文限制）、`VttParserTest`；CI 运行 `:app:testDebugUnitTest --tests 'org.schabi.newpipe.bisub.*'`。
 
+### 3.1.2 任务中心、通知与校对加固（2026-12-30）
+
+- **任务模型**：`BisubFailure`（kind/detail/window/attempt/http/rawExcerpt，CANCELLED；`shouldFallback`）、`BisubTaskQueue`（max 1..3、FIFO、同 cacheKey 串行、`cancelQueued`/`queuedPosition`/`blockedByTitle`）、`BisubUiState` 扩展（QUEUED、DONE_*_REVIEWED、queuedProofread、retrying、onCancelled、`percent`）；全部 Android-free。
+- **`BisubManager`**：`TASKS`（TaskRecord/TaskSnapshot）+ `QUEUE` + `LISTENER_LOCK` 统一状态；`WORKER` 3 线程；`startTranslation`/`startProofread` 入队/join/守卫；`attachButton`/`registerListener` 按 stage 重放；`cancelTask`（排队任务 + 运行中手动校对协作取消）；`finishTask` 单临界区终态→队列→监听器→通知，锁外启动后续任务；自动校对 stage=PROOFREADING（`onAutoProofreadFinished` 不取消监听器/不清 observed，随后 `onFinished`）；`readCacheState` 单次解析；`getLastFailure` 排除取消/被后续成功覆盖；`refreshTaskConcurrency`；`isDone` 孤儿 `.reviewed` 清理受 `isProofreadingTarget` 保护。
+- **校对加固**：`BisubProofreadLogic` 窗口 30 行/3000 字/单窗 6000/上下文 10、`splitWindow`、动态预算 `clamp(10min+(lines/100)×60s,10–30min)`；`SubtitleTranslator` 校对超时 `max(120, lines×3)`、3 参 repair prompt、容错解析（提取候选对象/prose/围栏/别名/数字字符串 i/NFKC+空白+引号/破折号/省略号归一化/空或缺失 r 跳过；仍拒绝空、缺 t/多别名、顶层数组、i 非整数/0/越界/重复、缺/不匹配 src、非字符串 r、0-based 错位）与 `ProofreadParseException`；`ReviewJob` HTTP 感知分类（408→TIMEOUT、429→RATE_LIMITED、5xx→SERVER_ERROR、4xx→CONFIG）、修复重试、超时/截断/解析二分、fallback ≤15 行（`shouldFallback` 排除限流/配置/取消/IO/未知）；`runProofread` `CompletionService` 完成顺序、成功行进度、仅失败顶层窗口 fallback、取消不写盘；失败/取消记录 `rawExcerpt`、`persistLastFailure`。
+- **通知/服务**：`BisubTaskService` dataSync 前台服务（仅无任务→有任务时启动；`startForeground` 降级 catch；队列空 detach+stop）；`BisubTaskNotifications` 三通知（progress LOW/result DEFAULT/摘要 progress LOW、GROUP_ALERT_CHILDREN、成功静音、失败 autoCancel=false、BigText、取消/删除 PendingIntent、稳定 ID 映射、active ID 持久化与孤儿清理）；`BisubTaskActionReceiver`（取消/删除）；`BisubFailureFormatter`（短原因+下一步）；`BisubLogDialog`（设置页与详情失败项共用）；`NotificationPermissionGate`（Android 13+ 首次询问，拒绝也执行；`areNotificationsEnabled` 短路）。
+- **UI**：`BisubDetailController` 由 `ButtonFlags` 驱动；`hasTranslation/reviewed` 仅 attach/终态刷新；按钮文案/进度/已校/排队/重试/取消确认按 §2.1；Toast 仅 `alive && isResumed()` 且 live failure；菜单当前项 `•`、失败摘要项与查看日志；`deleteTranslationCache + startTranslationWithProfile` 同一权限门 Runnable；`VideoDetailFragment` 注册权限 launcher 并注入 gate/`this::isResumed`；两份布局 `app:autoSize*` 9–12sp + maxLines/ellipsize；设置页任务并发变更调用 `refreshTaskConcurrency`。
+- **测试**：`BisubFailureTest` 4、`BisubTaskQueueTest` 11、`BisubUiStateTest` 13、`BisubProofreadLogicTest` 18、`SubtitleTranslatorTest` 15、`VttParserTest` 6，共 67 项纯 JVM 测试；真机 smoke 见计划 §4.2（必测 1–14）。
+
 ### 3.2 (b) 字幕渲染与点词查词
 
 - **轨道切换**：`PlayerTracksController.onTextTracksChanged(currentTrack)` 在早退前调用 `applyBisubStyleIfSelected(currentTrack)`；`setupSubtitleView` 也以 `null` 调一次。`getSelectedTextTrackLanguage` 取选中 text group 的 `language`，`BisubManager.isBilingualTrackLanguage` 做小写 `startsWith("bilingual")`。命中时隐藏 `binding.subtitleView`、显示 `binding.bisubSubtitleView` 并 `setBisubStyle(BisubPrefs.loadStyle(context))`；否则反向。`PlayerUiModeController.onVideoSizeChanged` 把视频宽高比喂给 `setVideoAspectRatio`。
@@ -338,7 +352,7 @@ BisubUpdateChecker → GitHub Releases → APK → FileProvider/chooser
 
 ## 5. 维护风险与建议 Top 10
 
-1. **线性补丁栈 vs 移动上游（最高风险）**：81 个提交靠 `git am` 上下文重放，而定时 CI 自动跟踪 `dev`/`main`；当前 `.upstream-state` 已领先补丁开发基线（`889b111ebf…`/`3f0e7424…` vs v5.5.0）。上游一改，冲突会沿栈级联。建议：在独立分支做 rebase，先固定新基线验证补丁顺序可重放，再把新 SHA 写回 `build.sh`/workflow 默认输入与 README；保留一个已知可用 tag 作为回退。
+1. **线性补丁栈 vs 移动上游（最高风险）**：86 个提交靠 `git am` 上下文重放，而定时 CI 自动跟踪 `dev`/`main`；当前 `.upstream-state` 已领先补丁开发基线（`889b111ebf…`/`3f0e7424…` vs v5.5.0）。上游一改，冲突会沿栈级联。建议：在独立分支做 rebase，先固定新基线验证补丁顺序可重放，再把新 SHA 写回 `build.sh`/workflow 默认输入与 README；保留一个已知可用 tag 作为回退。
 2. **播放器 / Resolver 钩子**：0003/0005/0017/0018/0028/0040/0041/0048/0058 修改 `Player`、`VideoPlaybackResolver`、`PlayerTracksController`、`PlayerLayoutController`、`PlayerUiModeController`、`PlayerPlaybackStateController`、`PlayerClickController`；上游重构播放器 controller 或迁移 Media3/ExoPlayer（当前 `com.google.android.exoplayer:exoplayer:2.18.7`）会直接破坏。建议保持接入点最少、逻辑收敛在 `BisubManager`/`BisubSubtitleView`，每次 rebase 后重点回归字幕菜单、全屏/竖屏、迷你播放器恢复。
 3. **服务裁剪（0019 + extractor 0001）**：客户端 18 个文件、约 1200 行改动；extractor 105 个文件。`ServiceList` 保留稀疏 ID 0/5/6，菜单/导入/异常处理都依赖按 ID 查找；上游新增服务或改设置结构就会冲突，0020 已经出现过残留 SoundCloud 导致的启动崩溃。建议把裁剪规则集中在少量文件并加 grep/编译期检查，client 与 extractor 成对更新。
 4. **构建期版本注入与更新判定**：workflow 硬编码 `5.5.0` 与 `1110 + run_number`，且用 `sed` 匹配 `def baseVersionCode =` / `def appVersionName =`；上游 5.6.x 若改版本变量或命名，构建会失败或版本号失真。更新检查只比较 `bisubN`，因此必须保证 run number 单调且 `versionName` 注入成功。建议版本从上游读取 + 显式 `BISUB_BUILD_NUMBER`，同时更新 release 文案与 `build.sh` 默认 SHA。
@@ -356,7 +370,10 @@ BisubUpdateChecker → GitHub Releases → APK → FileProvider/chooser
 | `app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java` | 翻译编排、缓存键/文件（含 `.reviewed`）、全文校对引擎、字幕轨枚举、清理、ReCaptcha |
 | `app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java` / `BisubUiState.java` | 校对窗口/快照/守卫/译注纯逻辑；按钮状态机/选项顺序/显示模式（均 Android-free） |
 | `app/src/main/java/org/schabi/newpipe/bisub/SubtitleTranslator.java` | LLM + 6 种传统引擎、翻译/校对提示词、严格校对解析、端点归一化、测试连接 |
-| `app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java` | 详情页按钮状态机、四项菜单、校对确认/重译守卫、完成副作用与 generation 隔离 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java` | 详情页按钮状态机、四项菜单、校对/重译确认、取消确认、失败项/日志、权限门接线、generation 隔离 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubTaskQueue.java` / `BisubFailure.java` | 跨视频串行/并行/同视频串行队列；失败模型与 fallback 判定（Android-free） |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java` / `BisubTaskNotifications.java` / `BisubTaskActionReceiver.java` | dataSync 前台服务、进度/排队/结果/摘要通知、取消/删除动作、孤儿清理 |
+| `app/src/main/java/org/schabi/newpipe/bisub/BisubFailureFormatter.java` / `BisubLogDialog.java` | 用户层失败短原因+下一步；可复用调试日志对话框 |
 | `app/src/main/java/org/schabi/newpipe/bisub/VttParser.java` | WebVTT/TTML 解析、合成为双语 VTT |
 | `app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java` / `BisubStyle.java` | 配置/样式/profile/默认值 |
 | `app/src/main/java/org/schabi/newpipe/bisub/BisubSubtitleView.java` | 双层字幕绘制、命中测试、fit-content 布局 |

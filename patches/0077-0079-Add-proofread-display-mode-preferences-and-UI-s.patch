@@ -1,7 +1,7 @@
 From 1fd0bf435eb719787e3f8d5c6f3092e83c3c1acb Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:39:04 +0000
-Subject: [PATCH 77/81] 0079: Add proofread/display-mode preferences and UI
+Subject: [PATCH 77/86] 0079: Add proofread/display-mode preferences and UI
  state helpers
 
 ---

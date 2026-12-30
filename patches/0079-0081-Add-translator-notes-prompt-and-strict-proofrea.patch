@@ -1,7 +1,7 @@
 From 23448b5722eb778dcf611ab9a84069268b2f6da0 Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:39:04 +0000
-Subject: [PATCH 79/81] 0081: Add translator notes prompt and strict proofread
+Subject: [PATCH 79/86] 0081: Add translator notes prompt and strict proofread
  request/parser
 
 ---

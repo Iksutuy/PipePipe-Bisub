@@ -1,7 +1,7 @@
 From 553f35c048346fe6f8a09fe6fa4942fe5542e98a Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:55:22 +0000
-Subject: [PATCH 81/81] 0083: Add detail options menu, proofread UX and
+Subject: [PATCH 81/86] 0083: Add detail options menu, proofread UX and
  translation-only rendering
 
 ---

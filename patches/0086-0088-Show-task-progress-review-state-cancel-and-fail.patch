@@ -1,0 +1,981 @@
+From 4f88ee3533ba9aa4dbde5a26c1f1397e4984763f Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 06:59:00 +0000
+Subject: [PATCH 86/86] 0088: Show task progress, review state, cancel and
+ failure actions on detail
+
+---
+ .../newpipe/bisub/BisubDetailController.java  | 535 ++++++++++++------
+ .../fragments/detail/VideoDetailFragment.java |  60 +-
+ .../fragment_video_detail.xml                 |   8 +-
+ .../main/res/layout/fragment_video_detail.xml |   8 +-
+ 4 files changed, 427 insertions(+), 184 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+index 2adb3e9a1..40ce11722 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubDetailController.java
+@@ -17,64 +17,52 @@ import org.schabi.newpipe.player.Player;
+ import org.schabi.newpipe.util.dearrow.DeArrowBinder;
+ 
+ import java.util.List;
++import java.util.function.BooleanSupplier;
+ import java.util.function.Supplier;
+ 
+ /**
+  * Binds the detail page's bilingual button to {@link BisubManager}.
+  *
+- * <p>Ported from the removed Kotlin {@code DetailActions.kt} when upstream
+- * v5.7.x reverted the detail-page refactor and restored the Java
+- * {@code VideoDetailFragment}.</p>
+- *
+- * <p>The button state is owned solely by {@link BisubUiState.ButtonFlags}.
+- * Every {@link #attach(StreamInfo)} creates a fresh listener bound to a
+- * generation counter, so callbacks queued for an older video/attach are
+- * ignored and can never refresh or switch tracks on the wrong video.</p>
++ * <p>State is owned by {@link BisubUiState.ButtonFlags}; cache flags
++ * ({@code hasTranslation}/{@code reviewed}) are refreshed only on attach and
++ * terminal callbacks, never on progress ticks. On attach they are cleared
++ * synchronously and the manager callback refreshes them from disk, so a
++ * previous video's DONE state never flashes for the new video. Every attach creates a fresh
++ * listener bound to a generation counter so queued callbacks for an older
++ * video/attach are ignored.</p>
+  */
+ public final class BisubDetailController {
+ 
+-    @NonNull
+-    private final Context context;
+-    @NonNull
+-    private final Context appContext;
+-    @NonNull
+-    private final TextView button;
+-    @NonNull
+-    private final TextView titleView;
+-    @NonNull
+-    private final ImageView titleTranslateButton;
+-    @NonNull
+-    private final Supplier<Player> playerSupplier;
+-    @NonNull
+-    private final Supplier<StreamInfo> currentInfoSupplier;
+-    @Nullable
+-    private StreamInfo currentInfo;
++    @NonNull private final Context context;
++    @NonNull private final Context appContext;
++    @NonNull private final TextView button;
++    @NonNull private final TextView titleView;
++    @NonNull private final ImageView titleTranslateButton;
++    @NonNull private final Supplier<Player> playerSupplier;
++    @NonNull private final Supplier<StreamInfo> currentInfoSupplier;
++    @NonNull private final BisubNotificationPermissionGate permissionGate;
++    @NonNull private final BooleanSupplier uiVisible;
++    @Nullable private StreamInfo currentInfo;
+     private boolean alive = true;
+ 
+     // BISUB-BEGIN: state owned by ButtonFlags; progress numbers are display
+     // only and are reset on every attach/terminal callback.
+-    @NonNull
+-    private final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
++    @NonNull private final BisubUiState.ButtonFlags flags = new BisubUiState.ButtonFlags();
+     private long generation;
+-    @Nullable
+-    private BisubManager.ButtonListener currentListener;
++    @Nullable private BisubManager.ButtonListener currentListener;
+     private boolean optionsDialogShowing;
+-    @Nullable
+-    private AlertDialog optionsDialog;
++    @Nullable private AlertDialog optionsDialog;
++    private boolean hasTranslation;
++    private boolean reviewed;
+     private int translatedProgress;
+     private int totalProgress;
+     private int reviewDone;
+     private int reviewTotal;
+ 
+-    // BISUB-BEGIN: one-click title translation state. The original and the
+-    // translation are cached per video so the button can toggle them without
+-    // asking the model again (the translator itself also caches results).
+-    @Nullable
+-    private String titleVideoKey;
+-    @Nullable
+-    private String titleOriginal;
+-    @Nullable
+-    private String titleTranslated;
++    // BISUB-BEGIN: one-click title translation state.
++    @Nullable private String titleVideoKey;
++    @Nullable private String titleOriginal;
++    @Nullable private String titleTranslated;
+     private boolean titleShowingTranslation;
+     private boolean titleTranslationPending;
+ 
+@@ -83,7 +71,9 @@ public final class BisubDetailController {
+                                  @NonNull final TextView titleView,
+                                  @NonNull final ImageView titleTranslateButton,
+                                  @NonNull final Supplier<Player> playerSupplier,
+-                                 @NonNull final Supplier<StreamInfo> currentInfoSupplier) {
++                                 @NonNull final Supplier<StreamInfo> currentInfoSupplier,
++                                 @NonNull final BisubNotificationPermissionGate permissionGate,
++                                 @NonNull final BooleanSupplier uiVisible) {
+         this.context = context;
+         this.appContext = context.getApplicationContext();
+         this.button = button;
+@@ -91,6 +81,8 @@ public final class BisubDetailController {
+         this.titleTranslateButton = titleTranslateButton;
+         this.playerSupplier = playerSupplier;
+         this.currentInfoSupplier = currentInfoSupplier;
++        this.permissionGate = permissionGate;
++        this.uiVisible = uiVisible;
+         button.setOnClickListener(view -> onBisubButtonClicked());
+         titleTranslateButton.setOnClickListener(view -> translateTitle());
+     }
+@@ -100,6 +92,11 @@ public final class BisubDetailController {
+             return;
+         }
+         final BisubManager manager = BisubManager.getInstance(appContext);
++        if (manager.canCancelTask(currentInfo)
++                && (flags.isQueued() || flags.isProofreading())) {
++            showCancelDialog();
++            return;
++        }
+         if (manager.hasCompletedTranslation(currentInfo)) {
+             showTranslationOptionsDialog();
+         } else {
+@@ -107,10 +104,6 @@ public final class BisubDetailController {
+         }
+     }
+ 
+-    /**
+-     * Creates a listener bound to this attach generation. Every callback
+-     * ignores itself unless it still belongs to the live attach of a video.
+-     */
+     @NonNull
+     private BisubManager.ButtonListener createButtonListener(@NonNull final StreamInfo info,
+                                                              final long gen) {
+@@ -137,6 +130,17 @@ public final class BisubDetailController {
+                 }
+                 resetProgress();
+                 flags.onIdle();
++                refreshCacheState(info);
++                applyButtonState();
++            }
++
++            @Override
++            public void onQueued(final boolean proofread) {
++                if (!isCurrent()) {
++                    return;
++                }
++                resetProgress();
++                flags.onQueued(proofread);
+                 applyButtonState();
+             }
+ 
+@@ -162,20 +166,54 @@ public final class BisubDetailController {
+             }
+ 
+             @Override
+-            public void onFinished(final boolean success) {
++            public void onProofreadStarting() {
++                if (!isCurrent()) {
++                    return;
++                }
++                reviewDone = 0;
++                reviewTotal = 0;
++                flags.onProofreadStarting();
++                applyButtonState();
++            }
++
++            @Override
++            public void onProofreadProgress(final int done, final int total) {
++                if (!isCurrent()) {
++                    return;
++                }
++                reviewDone = done;
++                reviewTotal = total;
++                flags.onProofreadProgress();
++                applyButtonState();
++            }
++
++            @Override
++            public void onProofreadRetrying(final boolean retrying) {
++                if (!isCurrent()) {
++                    return;
++                }
++                flags.onProofreadRetrying(retrying);
++                applyButtonState();
++            }
++
++            @Override
++            public void onFinished(final boolean success,
++                                   @Nullable final BisubFailure failure) {
+                 if (!isCurrent()) {
+                     return;
+                 }
+                 final boolean apply = flags.onFinished(success);
+                 resetProgress();
++                refreshCacheState(info);
+                 applyButtonState();
+                 if (!success) {
+-                    Toast.makeText(appContext, R.string.bisub_toast_failed,
+-                            Toast.LENGTH_SHORT).show();
++                    if (failure != null && isUiVisible()) {
++                        showToast(BisubFailureFormatter.formatTranslationFailureToast(
++                                context, failure));
++                    }
+                     return;
+                 }
+                 if (!apply) {
+-                    // Attach replay (already done): only the label changes.
+                     return;
+                 }
+                 final Player player = playerSupplier.get();
+@@ -185,51 +223,31 @@ public final class BisubDetailController {
+                 final String track = BisubManager.getInstance(appContext)
+                         .activeBilingualTrackLanguage(info);
+                 if (track != null) {
+-                    // A9: existing Player path selects the active bisub track
+-                    // and writes caption_user_set_key; the controller never
+-                    // writes it directly.
+                     player.refreshSourcesAndSelectBilingualTrack(track);
+                     player.refreshBisubDisplayMode();
+                 }
+             }
+ 
+             @Override
+-            public void onProofreadStarting() {
+-                if (!isCurrent()) {
+-                    return;
+-                }
+-                reviewDone = 0;
+-                reviewTotal = 0;
+-                flags.onProofreadStarting();
+-                applyButtonState();
+-            }
+-
+-            @Override
+-            public void onProofreadProgress(final int done, final int total) {
+-                if (!isCurrent()) {
+-                    return;
+-                }
+-                reviewDone = done;
+-                reviewTotal = total;
+-                flags.onProofreadProgress();
+-                applyButtonState();
+-            }
+-
+-            @Override
+-            public void onProofreadFinished(final boolean success) {
++            public void onProofreadFinished(final boolean success,
++                                            @Nullable final BisubFailure failure) {
+                 if (!isCurrent()) {
+                     return;
+                 }
+                 final boolean apply = flags.onProofreadFinished(success);
+                 resetProgress();
++                refreshCacheState(info);
+                 applyButtonState();
+                 if (!success) {
+-                    Toast.makeText(appContext, R.string.bisub_toast_proofread_failed,
+-                            Toast.LENGTH_SHORT).show();
++                    if (failure != null && isUiVisible()) {
++                        showToast(BisubFailureFormatter.formatProofreadFailureToast(
++                                context, failure, reviewed));
++                    }
+                     return;
+                 }
+-                Toast.makeText(appContext, R.string.bisub_toast_proofread_done,
+-                        Toast.LENGTH_SHORT).show();
++                if (isUiVisible()) {
++                    showToast(appContext.getString(R.string.bisub_toast_proofread_done));
++                }
+                 if (!apply) {
+                     return;
+                 }
+@@ -242,70 +260,147 @@ public final class BisubDetailController {
+                 final String selected = player.getCurrentCaptionLanguage();
+                 if (activeTrack != null && selected != null
+                         && activeTrack.equalsIgnoreCase(selected)) {
+-                    // Already on the active bisub track: refresh it in place.
+                     player.refreshSourcesAndSelectBilingualTrack(activeTrack);
+                 } else {
+-                    // Any other track (or none): style-only, never hijack.
+                     player.refreshBisubDisplayMode();
+                 }
+             }
++
++            @Override
++            public void onAutoProofreadFinished(final boolean success,
++                                                @Nullable final BisubFailure failure) {
++                if (!isCurrent()) {
++                    return;
++                }
++                // Auto-proofread failure inside a translation task: notify
++                // with a reason but leave flags/side effects to onFinished so
++                // the newly translated track can still refresh the player.
++                if (!success && failure != null && isUiVisible()) {
++                    showToast(BisubFailureFormatter.formatAutoProofreadFailureToast(
++                            context, failure));
++                }
++            }
++
++            @Override
++            public void onCancelled(final boolean proofread) {
++                if (!isCurrent()) {
++                    return;
++                }
++                flags.onCancelled();
++                resetProgress();
++                refreshCacheState(info);
++                applyButtonState();
++                if (isUiVisible()) {
++                    showToast(appContext.getString(R.string.bisub_toast_cancelled));
++                }
++            }
+         };
+     }
+ 
+-    /**
+-     * Renders the button from {@code flags.resolve(...)}; all state changes
+-     * go through {@link BisubUiState.ButtonFlags}.
+-     */
++    private void refreshCacheState(@NonNull final StreamInfo info) {
++        final BisubManager.CacheState state =
++                BisubManager.getInstance(appContext).readCacheState(info);
++        hasTranslation = state != null && state.hasTranslation;
++        reviewed = state != null && state.reviewed;
++    }
++
+     private void applyButtonState() {
+         final StreamInfo info = currentInfo;
+         if (info == null) {
+             return;
+         }
+         final BisubManager manager = BisubManager.getInstance(appContext);
+-        // While proofreading, a completed translation necessarily exists;
+-        // avoid reading/parsing the whole VTT on the main thread for every
+-        // progress tick (isDone would otherwise re-check cache completeness).
+-        final boolean hasTranslation = flags.isProofreading()
+-                || manager.hasCompletedTranslation(info);
+-        final BisubUiState.ButtonState state = flags.resolve(
+-                hasTranslation, BisubPrefs.isTranslationOnly(context));
++        final BisubUiState.ButtonState state = flags.resolve(hasTranslation,
++                BisubPrefs.isTranslationOnly(context), reviewed);
+         if (state == BisubUiState.ButtonState.HIDDEN) {
+             button.setVisibility(View.GONE);
+             button.setEnabled(false);
+             return;
+         }
+         button.setVisibility(View.VISIBLE);
+-        button.setEnabled(state != BisubUiState.ButtonState.TRANSLATING
+-                && state != BisubUiState.ButtonState.PROOFREADING);
++        final boolean manualProofread = state == BisubUiState.ButtonState.PROOFREADING
++                && flags.isProofreading() && manager.canCancelTask(info)
++                && !flags.isRetrying();
++        final boolean clickableProgress = state == BisubUiState.ButtonState.QUEUED
++                || manualProofread;
++        button.setEnabled(clickableProgress || (state != BisubUiState.ButtonState.TRANSLATING
++                && state != BisubUiState.ButtonState.PROOFREADING));
+         switch (state) {
+             case IDLE:
+-            case DONE_BILINGUAL:
+-                button.setText(R.string.bisub_button_bilingual);
++                button.setText(R.string.bisub_button_idle_action);
++                button.setContentDescription(context.getString(
++                        R.string.bisub_button_desc_translate));
+                 break;
+-            case DONE_TRANSLATION_ONLY:
+-                button.setText(R.string.bisub_button_translation_only);
++            case QUEUED:
++                button.setText(flags.isQueuedProofread()
++                        ? R.string.bisub_button_queued_proofread
++                        : R.string.bisub_button_queued_translation);
++                button.setContentDescription(context.getString(
++                        R.string.bisub_button_desc_queued));
+                 break;
+-            case TRANSLATING:
++            case TRANSLATING: {
++                final int pct = BisubUiState.percent(translatedProgress, totalProgress);
+                 if (totalProgress > 0) {
+-                    button.setText(appContext.getString(R.string.bisub_button_progress,
+-                            translatedProgress * 100 / totalProgress));
++                    button.setText(appContext.getString(
++                            R.string.bisub_button_translating_progress, pct));
++                    button.setContentDescription(appContext.getString(
++                            R.string.bisub_button_desc_translating, pct));
+                 } else {
+-                    button.setText(R.string.bisub_button_starting);
++                    button.setText(R.string.bisub_button_translating_starting);
++                    button.setContentDescription(context.getString(
++                            R.string.bisub_button_desc_translating_starting));
+                 }
+                 break;
+-            case PROOFREADING:
+-                if (reviewTotal > 0) {
+-                    button.setText(appContext.getString(R.string.bisub_button_proofreading,
+-                            reviewDone * 100 / reviewTotal));
++            }
++            case PROOFREADING: {
++                final int pct = BisubUiState.percent(reviewDone, reviewTotal);
++                if (flags.isRetrying()) {
++                    button.setText(R.string.bisub_button_proofreading_retrying);
++                    button.setContentDescription(context.getString(
++                            R.string.bisub_button_desc_retrying));
++                } else if (reviewTotal > 0) {
++                    button.setText(appContext.getString(
++                            R.string.bisub_button_proofreading_progress, pct));
++                    button.setContentDescription(appContext.getString(
++                            manualProofread
++                                    ? R.string.bisub_button_desc_proofreading
++                                    : R.string.bisub_button_desc_proofreading_auto, pct));
+                 } else {
+                     button.setText(R.string.bisub_button_proofreading_starting);
++                    button.setContentDescription(context.getString(
++                            manualProofread
++                                    ? R.string.bisub_button_desc_proofreading_starting
++                                    : R.string.bisub_button_desc_proofreading_auto_starting));
+                 }
+                 break;
++            }
++            case DONE_BILINGUAL:
++                button.setText(R.string.bisub_button_bilingual_unreviewed);
++                button.setContentDescription(context.getString(
++                        R.string.bisub_button_desc_bilingual_unreviewed));
++                break;
++            case DONE_BILINGUAL_REVIEWED:
++                button.setText(R.string.bisub_button_bilingual_reviewed);
++                button.setContentDescription(context.getString(
++                        R.string.bisub_button_desc_bilingual_reviewed));
++                break;
++            case DONE_TRANSLATION_ONLY:
++                button.setText(R.string.bisub_button_translation_unreviewed);
++                button.setContentDescription(context.getString(
++                        R.string.bisub_button_desc_translation_unreviewed));
++                break;
++            case DONE_TRANSLATION_ONLY_REVIEWED:
++                button.setText(R.string.bisub_button_translation_reviewed);
++                button.setContentDescription(context.getString(
++                        R.string.bisub_button_desc_translation_reviewed));
++                break;
+             case FAILED:
+                 button.setText(R.string.bisub_button_failed);
++                button.setContentDescription(context.getString(
++                        R.string.bisub_button_desc_failed));
+                 break;
+             default:
+-                button.setText(R.string.bisub_button_bilingual);
++                button.setText(R.string.bisub_button_idle_action);
+                 break;
+         }
+     }
+@@ -317,6 +412,17 @@ public final class BisubDetailController {
+         reviewTotal = 0;
+     }
+ 
++    private boolean isUiVisible() {
++        return alive && uiVisible.getAsBoolean();
++    }
++
++    private void showToast(@NonNull final String message) {
++        if (!isUiVisible()) {
++            return;
++        }
++        Toast.makeText(appContext, message, Toast.LENGTH_LONG).show();
++    }
++
+     private boolean isPlayerOnCurrentVideo(@Nullable final Player player,
+                                            @NonNull final StreamInfo info) {
+         if (player == null) {
+@@ -331,10 +437,6 @@ public final class BisubDetailController {
+                 .orElse(false);
+     }
+ 
+-    /**
+-     * Shows a guard dialog; a stale dialog's asynchronous dismiss callback
+-     * cannot clear the state of a newer dialog.
+-     */
+     private void showGuardDialog(@NonNull final AlertDialog dialog) {
+         optionsDialog = dialog;
+         optionsDialogShowing = true;
+@@ -356,11 +458,7 @@ public final class BisubDetailController {
+         optionsDialogShowing = false;
+     }
+ 
+-    /**
+-     * Reflects the bilingual subtitle state for the loaded video. Each attach
+-     * detaches the previous listener and binds a fresh one to a new
+-     * generation, so queued callbacks for an older attach are ignored.
+-     */
++    /** Reflects the bilingual subtitle state for the loaded video. */
+     public void attach(@NonNull final StreamInfo info) {
+         if (!alive) {
+             return;
+@@ -377,8 +475,6 @@ public final class BisubDetailController {
+             titleTranslateButton.setContentDescription(
+                     context.getString(R.string.bisub_title_translate_desc));
+         } else if (titleTranslated != null && titleShowingTranslation) {
+-            // Header re-rendering (same video) resets the title view; reapply
+-            // the translation the user was looking at.
+             DeArrowBinder.INSTANCE.cancel(titleView);
+             titleView.setText(titleTranslated);
+             titleTranslateButton.setContentDescription(
+@@ -397,17 +493,18 @@ public final class BisubDetailController {
+         generation++;
+         flags.resetForAttach();
+         resetProgress();
++        hasTranslation = false;
++        reviewed = false;
++        // Cache state is refreshed by attachButton callbacks (onIdle /
++        // onFinished / onCancelled / onProofreadFinished); this avoids parsing
++        // the VTT on the main thread while a proofread is committing.
+         final long gen = generation;
+         currentListener = createButtonListener(info, gen);
+         manager.attachButton(info, currentListener);
+-        // Render the reset state immediately as a fallback; a synchronous
+-        // attachButton callback or an async progress/terminal callback will
+-        // refine it with the real in-flight state.
+         applyButtonState();
+     }
+ 
+-    // BISUB-BEGIN: translate the title with the configured profile, then
+-    // toggle between the original and the translation on further taps.
++    // BISUB-BEGIN: title translation (unchanged from bypipe-5).
+     private void translateTitle() {
+         final StreamInfo info = currentInfo;
+         if (info == null || !alive || titleTranslationPending) {
+@@ -479,9 +576,7 @@ public final class BisubDetailController {
+     }
+     // BISUB-END
+ 
+-    // BISUB-BEGIN: options menu and provider picker for the "Bilingual"
+-    // detail control. The options menu applies a display mode, starts a
+-    // full-text proofread, or opens the provider picker to re-translate.
++    // BISUB-BEGIN: options menu, cancel, proofread/retranslate and provider picker.
+     private void showTranslationOptionsDialog() {
+         final StreamInfo info = currentInfo;
+         if (info == null || !alive || optionsDialogShowing || flags.isBusy()) {
+@@ -492,7 +587,10 @@ public final class BisubDetailController {
+         final int current = translationOnly
+                 ? BisubUiState.OPTION_TRANSLATION_ONLY
+                 : BisubUiState.OPTION_BILINGUAL;
+-        final CharSequence[] items = new CharSequence[BisubUiState.OPTION_COUNT];
++        final BisubFailure lastFailure = manager.getLastFailure(info);
++        final BisubTaskQueue.Kind lastFailureKind = manager.getLastFailureKind(info);
++        final int extra = lastFailure == null ? 0 : 2;
++        final CharSequence[] items = new CharSequence[BisubUiState.OPTION_COUNT + extra];
+         items[BisubUiState.OPTION_TRANSLATION_ONLY] = optionLabel(current,
+                 BisubUiState.OPTION_TRANSLATION_ONLY,
+                 context.getString(R.string.bisub_option_translation_only));
+@@ -504,15 +602,31 @@ public final class BisubDetailController {
+                 : context.getString(R.string.bisub_option_proofread);
+         items[BisubUiState.OPTION_RETRANSLATE] =
+                 context.getString(R.string.bisub_option_retranslate);
++        if (lastFailure != null) {
++            final int failureTitle = lastFailureKind == BisubTaskQueue.Kind.PROOFREAD
++                    ? R.string.bisub_menu_last_proofread_failed
++                    : R.string.bisub_menu_last_translation_failed;
++            items[BisubUiState.OPTION_COUNT] = context.getString(failureTitle,
++                    BisubFailureFormatter.formatShort(context, lastFailure));
++            items[BisubUiState.OPTION_COUNT + 1] = context.getString(
++                    R.string.bisub_menu_view_debug_log);
++        }
+         final AlertDialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(R.string.bisub_options_title)
+                 .setItems(items, (d, which) -> {
+                     d.dismiss();
+-                    // The dismiss callback is posted; release the guard now
+-                    // so the follow-up dialog can open immediately. The stale
+-                    // callback cannot clear the newer dialog (identity check).
++                    // Release the guard now so the follow-up dialog can open
++                    // immediately; the stale dismiss callback is identity-gated.
+                     optionsDialog = null;
+                     optionsDialogShowing = false;
++                    if (which >= BisubUiState.OPTION_COUNT) {
++                        // Summary item is informational; only "View debug log"
++                        // opens the log dialog.
++                        if (which == BisubUiState.OPTION_COUNT + 1) {
++                            BisubLogDialog.show(context, null);
++                        }
++                        return;
++                    }
+                     onTranslationOptionSelected(info, which);
+                 })
+                 .setNegativeButton(android.R.string.cancel, null)
+@@ -556,8 +670,6 @@ public final class BisubDetailController {
+         BisubPrefs.setDisplayMode(context, mode);
+         final Player player = playerSupplier.get();
+         if (isPlayerOnCurrentVideo(player, info)) {
+-            // Style-only: does not rebuild caption sources, change tracks or
+-            // write caption_user_set_key.
+             player.refreshBisubDisplayMode();
+         }
+         Toast.makeText(appContext, R.string.bisub_toast_display_mode_saved,
+@@ -565,6 +677,50 @@ public final class BisubDetailController {
+         applyButtonState();
+     }
+ 
++    private void showCancelDialog() {
++        final StreamInfo info = currentInfo;
++        if (info == null || !alive || optionsDialogShowing || flags.isBusy()) {
++            return;
++        }
++        final BisubManager manager = BisubManager.getInstance(appContext);
++        final BisubManager.TaskSnapshot snapshot = manager.getTaskSnapshot(info);
++        if (snapshot == null || !manager.canCancelTask(info)) {
++            return;
++        }
++        final boolean queued = snapshot.stage == BisubManager.TaskStage.QUEUED;
++        final int titleRes;
++        final String message;
++        if (queued) {
++            titleRes = R.string.bisub_cancel_queued_title;
++            final int kindRes = snapshot.kind == BisubTaskQueue.Kind.PROOFREAD
++                    ? R.string.bisub_task_kind_proofread
++                    : R.string.bisub_task_kind_translation;
++            message = context.getString(R.string.bisub_cancel_queued_message,
++                    context.getString(kindRes));
++        } else {
++            titleRes = R.string.bisub_cancel_proofread_title;
++            message = context.getString(R.string.bisub_cancel_proofread_message);
++        }
++        final AlertDialog dialog = new AlertDialog.Builder(context)
++                .setTitle(titleRes)
++                .setMessage(message)
++                .setPositiveButton(R.string.bisub_cancel_confirm_ok, (d, which) -> {
++                    if (!alive || currentInfo != info) {
++                        flags.setBusy(false);
++                        return;
++                    }
++                    flags.setBusy(true);
++                    if (!manager.cancelTask(snapshot.taskId)) {
++                        flags.setBusy(false);
++                        applyButtonState();
++                    }
++                })
++                .setNegativeButton(android.R.string.cancel, (d, which) ->
++                        flags.setBusy(false))
++                .create();
++        showGuardDialog(dialog);
++    }
++
+     private void confirmProofread(@NonNull final StreamInfo info) {
+         if (!alive || currentInfo != info || optionsDialogShowing || flags.isBusy()) {
+             return;
+@@ -576,8 +732,7 @@ public final class BisubDetailController {
+             return;
+         }
+         if (!manager.hasCompletedTranslation(info)) {
+-            Toast.makeText(appContext,
+-                    R.string.bisub_toast_proofread_needs_translation,
++            Toast.makeText(appContext, R.string.bisub_toast_proofread_needs_translation,
+                     Toast.LENGTH_SHORT).show();
+             return;
+         }
+@@ -586,8 +741,8 @@ public final class BisubDetailController {
+                     Toast.LENGTH_SHORT).show();
+             return;
+         }
+-        final boolean reviewed = manager.isProofread(info);
+-        final int messageRes = reviewed
++        final boolean wasReviewed = manager.isProofread(info);
++        final int messageRes = wasReviewed
+                 ? R.string.bisub_proofread_again_message
+                 : R.string.bisub_proofread_confirm_message;
+         final AlertDialog dialog = new AlertDialog.Builder(context)
+@@ -598,19 +753,26 @@ public final class BisubDetailController {
+                         flags.setBusy(false);
+                         return;
+                     }
+-                    if (manager.isProofreading(info)) {
+-                        flags.setBusy(false);
+-                        Toast.makeText(appContext, R.string.bisub_toast_proofread_busy,
+-                                Toast.LENGTH_SHORT).show();
+-                        return;
+-                    }
+-                    flags.setBusy(true);
+-                    if (!manager.startProofread(info, currentListener)) {
+-                        flags.setBusy(false);
+-                        Toast.makeText(appContext, R.string.bisub_toast_proofread_failed,
+-                                Toast.LENGTH_SHORT).show();
+-                        applyButtonState();
+-                    }
++                    permissionGate.runWithPermission(() -> {
++                        if (!alive || currentInfo != info || currentListener == null) {
++                            flags.setBusy(false);
++                            return;
++                        }
++                        if (manager.isProofreading(info)) {
++                            flags.setBusy(false);
++                            Toast.makeText(appContext, R.string.bisub_toast_proofread_busy,
++                                    Toast.LENGTH_SHORT).show();
++                            return;
++                        }
++                        flags.setBusy(true);
++                        if (!manager.startProofread(info, currentListener)) {
++                            flags.setBusy(false);
++                            Toast.makeText(appContext,
++                                    R.string.bisub_toast_proofread_failed,
++                                    Toast.LENGTH_SHORT).show();
++                            applyButtonState();
++                        }
++                    });
+                 })
+                 .setNegativeButton(android.R.string.cancel, (d, which) ->
+                         flags.setBusy(false))
+@@ -624,17 +786,13 @@ public final class BisubDetailController {
+         }
+         final BisubManager manager = BisubManager.getInstance(appContext);
+         if (manager.isProofreading(info)) {
+-            Toast.makeText(appContext, R.string.bisub_toast_proofread_busy,
++            Toast.makeText(appContext, R.string.bisub_toast_task_busy,
+                     Toast.LENGTH_SHORT).show();
+             return;
+         }
+         showProfileDialog(R.string.bisub_retranslate_picker_title);
+     }
+ 
+-    /**
+-     * Provider picker. The title identifies the entry point (first-time
+-     * translation vs re-translate); cached profiles ask before replacing.
+-     */
+     private void showProfileDialog(@StringRes final int titleRes) {
+         final StreamInfo info = currentInfo;
+         if (info == null || !alive || optionsDialogShowing || flags.isBusy()
+@@ -685,14 +843,20 @@ public final class BisubDetailController {
+                     if (cached[which]) {
+                         confirmRetranslate(info, profile);
+                     } else {
+-                        flags.setBusy(true);
+-                        if (!manager.startTranslationWithProfile(info, currentListener,
+-                                profile)) {
+-                            flags.setBusy(false);
+-                            Toast.makeText(appContext, R.string.bisub_toast_proofread_busy,
+-                                    Toast.LENGTH_SHORT).show();
+-                            applyButtonState();
+-                        }
++                        permissionGate.runWithPermission(() -> {
++                            if (!alive || currentInfo != info || currentListener == null) {
++                                return;
++                            }
++                            flags.setBusy(true);
++                            if (!manager.startTranslationWithProfile(info,
++                                    currentListener, profile)) {
++                                flags.setBusy(false);
++                                Toast.makeText(appContext,
++                                        R.string.bisub_toast_task_busy,
++                                        Toast.LENGTH_SHORT).show();
++                                applyButtonState();
++                            }
++                        });
+                     }
+                 })
+                 .setNegativeButton(android.R.string.cancel, (d, which) ->
+@@ -722,26 +886,35 @@ public final class BisubDetailController {
+                         flags.setBusy(false);
+                         return;
+                     }
+-                    if (manager.isProofreading(info)) {
+-                        flags.setBusy(false);
+-                        Toast.makeText(appContext, R.string.bisub_toast_proofread_busy,
+-                                Toast.LENGTH_SHORT).show();
+-                        return;
+-                    }
+-                    if (!manager.deleteTranslationCache(info, profile)) {
+-                        flags.setBusy(false);
+-                        Toast.makeText(appContext, R.string.bisub_toast_proofread_busy,
+-                                Toast.LENGTH_SHORT).show();
+-                        return;
+-                    }
+-                    flags.setBusy(true);
+-                    if (!manager.startTranslationWithProfile(info, currentListener,
+-                            profile)) {
+-                        flags.setBusy(false);
+-                        Toast.makeText(appContext, R.string.bisub_toast_proofread_busy,
+-                                Toast.LENGTH_SHORT).show();
+-                        applyButtonState();
+-                    }
++                    permissionGate.runWithPermission(() -> {
++                        if (!alive || currentInfo != info || currentListener == null) {
++                            flags.setBusy(false);
++                            return;
++                        }
++                        if (manager.isProofreading(info)) {
++                            flags.setBusy(false);
++                            Toast.makeText(appContext, R.string.bisub_toast_task_busy,
++                                    Toast.LENGTH_SHORT).show();
++                            return;
++                        }
++                        if (!manager.deleteTranslationCache(info, profile)) {
++                            flags.setBusy(false);
++                            refreshCacheState(info);
++                            applyButtonState();
++                            Toast.makeText(appContext, R.string.bisub_toast_delete_failed,
++                                    Toast.LENGTH_SHORT).show();
++                            return;
++                        }
++                        flags.setBusy(true);
++                        if (!manager.startTranslationWithProfile(info, currentListener,
++                                profile)) {
++                            flags.setBusy(false);
++                            refreshCacheState(info);
++                            Toast.makeText(appContext, R.string.bisub_toast_task_busy,
++                                    Toast.LENGTH_SHORT).show();
++                            applyButtonState();
++                        }
++                    });
+                 })
+                 .setNegativeButton(android.R.string.cancel, (d, which) ->
+                         flags.setBusy(false))
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+index 681ef6401..f67de4413 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+@@ -1,5 +1,6 @@
+ package org.schabi.newpipe.fragments.detail;
+ 
++import android.Manifest;
+ import android.app.Activity;
+ import android.content.BroadcastReceiver;
+ import android.content.Context;
+@@ -7,6 +8,7 @@ import android.content.Intent;
+ import android.content.IntentFilter;
+ import android.content.SharedPreferences;
+ import android.content.pm.ActivityInfo;
++import android.content.pm.PackageManager;
+ import android.database.ContentObserver;
+ import android.graphics.Color;
+ import android.graphics.Point;
+@@ -30,6 +32,8 @@ import android.widget.RelativeLayout;
+ import android.widget.LinearLayout;
+ 
+ import android.widget.Toast;
++import androidx.activity.result.ActivityResultLauncher;
++import androidx.activity.result.contract.ActivityResultContracts;
+ import androidx.annotation.AttrRes;
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+@@ -53,6 +57,7 @@ import io.reactivex.rxjava3.core.Single;
+ import org.schabi.newpipe.App;
+ import org.schabi.newpipe.R;
+ import org.schabi.newpipe.bisub.BisubDetailController;
++import org.schabi.newpipe.bisub.BisubTaskNotifications;
+ import org.schabi.newpipe.database.stream.model.StreamEntity;
+ import org.schabi.newpipe.databinding.FragmentVideoDetailBinding;
+ import org.schabi.newpipe.download.DownloadDialog;
+@@ -248,6 +253,8 @@ public final class VideoDetailFragment
+     private FragmentVideoDetailBinding binding;
+     @Nullable
+     private BisubDetailController bisubController;
++    private ActivityResultLauncher<String> bisubNotificationPermissionLauncher;
++    private Runnable pendingBisubNotificationAction;
+ 
+     private TabAdapter pageAdapter;
+ 
+@@ -732,6 +739,39 @@ public final class VideoDetailFragment
+     // Init
+     //////////////////////////////////////////////////////////////////////////*/
+ 
++    /**
++     * Android 13+ notification permission gate for subtitle tasks: asks once
++     * on the first task start; regardless of the answer the task still runs
++     * (notifications are simply unavailable when denied).
++     */
++    private void runBisubWithNotificationPermission(@NonNull final Runnable action) {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
++                || ContextCompat.checkSelfPermission(requireContext(),
++                Manifest.permission.POST_NOTIFICATIONS)
++                == PackageManager.PERMISSION_GRANTED) {
++            // On API <33 or when permission is already granted there is no
++            // runtime prompt to show; if the user later disables notifications
++            // in system settings, tasks still run and notifications are simply
++            // suppressed by the OS.
++            action.run();
++            return;
++        }
++        final SharedPreferences prefs =
++                PreferenceManager.getDefaultSharedPreferences(requireContext());
++        final boolean asked = prefs.getBoolean("bisub_notification_permission_asked", false);
++        if (asked || bisubNotificationPermissionLauncher == null) {
++            if (!asked) {
++                prefs.edit().putBoolean("bisub_notification_permission_asked", true).apply();
++                Toast.makeText(requireContext(), R.string.bisub_toast_notifications_disabled,
++                        Toast.LENGTH_LONG).show();
++            }
++            action.run();
++            return;
++        }
++        pendingBisubNotificationAction = action;
++        bisubNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
++    }
++
+     @Override
+     public void onViewCreated(@NonNull final View rootView, final Bundle savedInstanceState) {
+         super.onViewCreated(rootView, savedInstanceState);
+@@ -758,10 +798,28 @@ public final class VideoDetailFragment
+ 
+         binding.detailThumbnailRootLayout.requestFocus();
+ 
++        bisubNotificationPermissionLauncher = registerForActivityResult(
++                new ActivityResultContracts.RequestPermission(), granted -> {
++                    final Runnable action = pendingBisubNotificationAction;
++                    pendingBisubNotificationAction = null;
++                    PreferenceManager.getDefaultSharedPreferences(requireContext())
++                            .edit()
++                            .putBoolean("bisub_notification_permission_asked", true)
++                            .apply();
++                    if (!granted && getContext() != null) {
++                        Toast.makeText(requireContext(),
++                                R.string.bisub_toast_notifications_disabled,
++                                Toast.LENGTH_LONG).show();
++                    }
++                    if (action != null) {
++                        action.run();
++                    }
++                });
+         bisubController = new BisubDetailController(
+                 requireContext(), binding.detailControlsBisub,
+                 binding.detailVideoTitleView, binding.detailBisubTranslateTitle,
+-                () -> player, () -> currentInfo);
++                () -> player, () -> currentInfo,
++                this::runBisubWithNotificationPermission, this::isResumed);
+ 
+         binding.detailControlsCastPipepipe.setVisibility(
+                 DeviceUtils.isTv(requireContext()) ? View.GONE : View.VISIBLE);
+diff --git a/app/src/main/res/layout-large-land/fragment_video_detail.xml b/app/src/main/res/layout-large-land/fragment_video_detail.xml
+index 89ff31b8b..9db677a5a 100644
+--- a/app/src/main/res/layout-large-land/fragment_video_detail.xml
++++ b/app/src/main/res/layout-large-land/fragment_video_detail.xml
+@@ -543,7 +543,13 @@
+                             android:textSize="@dimen/detail_control_text_size"
+                             android:visibility="gone"
+                             app:drawableTopCompat="@drawable/ic_subtitles"
+-                            tools:visibility="visible" />
++                            tools:visibility="visible"
++                            android:ellipsize="end"
++                            android:maxLines="1"
++                            app:autoSizeMaxTextSize="12sp"
++                            app:autoSizeMinTextSize="9sp"
++                            app:autoSizeTextType="uniform"
++                            />
+ 
+ </LinearLayout>
+ 
+diff --git a/app/src/main/res/layout/fragment_video_detail.xml b/app/src/main/res/layout/fragment_video_detail.xml
+index dcc88a36e..830231a7e 100644
+--- a/app/src/main/res/layout/fragment_video_detail.xml
++++ b/app/src/main/res/layout/fragment_video_detail.xml
+@@ -529,7 +529,13 @@
+                             android:textSize="@dimen/detail_control_text_size"
+                             android:visibility="gone"
+                             app:drawableTopCompat="@drawable/ic_subtitles"
+-                            tools:visibility="visible" />
++                            tools:visibility="visible"
++                            android:ellipsize="end"
++                            android:maxLines="1"
++                            app:autoSizeMaxTextSize="12sp"
++                            app:autoSizeMinTextSize="9sp"
++                            app:autoSizeTextType="uniform"
++                            />
+ 
+ </LinearLayout>
+ 
+-- 
+2.47.3
+

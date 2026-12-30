@@ -1,7 +1,7 @@
 From af45a08467eb681b1544b215665b6c173910baa0 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Mon, 26 Oct 2026 11:32:43 +0800
-Subject: [PATCH 52/81] 0052: Add in-app update checker for GitHub releases
+Subject: [PATCH 52/86] 0052: Add in-app update checker for GitHub releases
 
 Check the PipePipe-Bisub GitHub releases API from a new "Check for
 updates" preference in the bisub settings page. Compare the bisub

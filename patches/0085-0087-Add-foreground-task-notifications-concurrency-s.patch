@@ -1,0 +1,1365 @@
+From 567ff5867c10ef81a7985e8f5606a51b7142e30c Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 06:59:00 +0000
+Subject: [PATCH 85/86] 0087: Add foreground task notifications, concurrency
+ settings and failure copy
+
+---
+ app/src/main/AndroidManifest.xml              |   9 +
+ .../newpipe/bisub/BisubFailureFormatter.java  |  94 +++
+ .../schabi/newpipe/bisub/BisubLogDialog.java  |  86 +++
+ .../BisubNotificationPermissionGate.java      |  16 +
+ .../bisub/BisubTaskActionReceiver.java        |  35 +
+ .../newpipe/bisub/BisubTaskNotifications.java | 598 ++++++++++++++++++
+ .../newpipe/bisub/BisubTaskService.java       | 105 +++
+ .../settings/BisubSettingsFragment.java       |  37 +-
+ app/src/main/res/values-zh-rCN/strings.xml    | 103 ++-
+ app/src/main/res/values/strings.xml           | 105 ++-
+ app/src/main/res/xml/bisub_settings.xml       |  10 +
+ 11 files changed, 1159 insertions(+), 39 deletions(-)
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubFailureFormatter.java
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubLogDialog.java
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubNotificationPermissionGate.java
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubTaskActionReceiver.java
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java
+ create mode 100644 app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index e5483ee1f..b75538a5d 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -135,6 +135,15 @@
+         <service
+             android:name=".local.subscription.services.SubscriptionsExportService"
+             android:foregroundServiceType="dataSync" />
++        <service
++            android:name=".bisub.BisubTaskService"
++            android:exported="false"
++            android:foregroundServiceType="dataSync" />
++
++        <receiver
++            android:name=".bisub.BisubTaskActionReceiver"
++            android:exported="false" />
++
+         <service
+             android:name=".local.feed.service.FeedLoadService"
+             android:foregroundServiceType="specialUse">
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubFailureFormatter.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubFailureFormatter.java
+new file mode 100644
+index 000000000..a37867d39
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubFailureFormatter.java
+@@ -0,0 +1,94 @@
++package org.schabi.newpipe.bisub;
++
++import android.content.Context;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.annotation.StringRes;
++
++import org.schabi.newpipe.R;
++
++/**
++ * Maps a structured {@link BisubFailure} to concise, user-facing copy. Raw
++ * technical details stay in the debug log; Toast/notification text only says
++ * what happened and what to do next.
++ */
++public final class BisubFailureFormatter {
++
++    private BisubFailureFormatter() { }
++
++    @StringRes
++    private static int reasonRes(@NonNull final BisubFailure.Kind kind) {
++        switch (kind) {
++            case TIMEOUT:
++                return R.string.bisub_failure_timeout;
++            case RATE_LIMITED:
++                return R.string.bisub_failure_rate_limited;
++            case SERVER_ERROR:
++                return R.string.bisub_failure_server;
++            case CONFIG_REJECTED:
++                return R.string.bisub_failure_config;
++            case TRUNCATED:
++                return R.string.bisub_failure_truncated;
++            case EMPTY_RESPONSE:
++                return R.string.bisub_failure_empty;
++            case PARSE_ERROR:
++                return R.string.bisub_failure_parse;
++            case SRC_MISMATCH:
++                return R.string.bisub_failure_src;
++            case CACHE_IO:
++                return R.string.bisub_failure_cache_io;
++            case NETWORK_ERROR:
++                return R.string.bisub_failure_network;
++            case CANCELLED:
++                return R.string.bisub_failure_cancelled;
++            case UNKNOWN:
++            default:
++                return R.string.bisub_failure_unknown;
++        }
++    }
++
++    /** @return short user reason plus the suggested next step. */
++    @NonNull
++    public static String formatShort(@NonNull final Context context,
++                                     @Nullable final BisubFailure failure) {
++        if (failure == null) {
++            return context.getString(R.string.bisub_failure_unknown);
++        }
++        return context.getString(reasonRes(failure.kind));
++    }
++
++    /** @return "current translation kept (reviewed/unreviewed)". */
++    @NonNull
++    public static String formatKeptState(@NonNull final Context context,
++                                         final boolean reviewed) {
++        return context.getString(reviewed
++                ? R.string.bisub_toast_proofread_kept_reviewed
++                : R.string.bisub_toast_proofread_kept_unreviewed);
++    }
++
++    /** @return Toast text for a failed manual proofread. */
++    @NonNull
++    public static String formatProofreadFailureToast(@NonNull final Context context,
++                                                     @Nullable final BisubFailure failure,
++                                                     final boolean reviewed) {
++        return context.getString(R.string.bisub_toast_proofread_failed_reason,
++                formatShort(context, failure), formatKeptState(context, reviewed));
++    }
++
++    /** @return Toast text for a failed translation. */
++    @NonNull
++    public static String formatTranslationFailureToast(@NonNull final Context context,
++                                                       @Nullable final BisubFailure failure) {
++        return context.getString(R.string.bisub_toast_translate_failed_reason,
++                formatShort(context, failure));
++    }
++
++    /** @return Toast text for a failed automatic proofread. */
++    @NonNull
++    public static String formatAutoProofreadFailureToast(@NonNull final Context context,
++                                                         @Nullable final BisubFailure failure) {
++        return context.getString(R.string.bisub_toast_auto_proofread_failed_reason,
++                formatShort(context, failure));
++    }
++}
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubLogDialog.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubLogDialog.java
+new file mode 100644
+index 000000000..62cfb65a3
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubLogDialog.java
+@@ -0,0 +1,86 @@
++package org.schabi.newpipe.bisub;
++
++import android.content.ClipData;
++import android.content.ClipboardManager;
++import android.content.Context;
++import android.content.DialogInterface;
++import android.graphics.Typeface;
++import android.util.TypedValue;
++import android.widget.ScrollView;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.appcompat.app.AlertDialog;
++
++import org.schabi.newpipe.R;
++
++import java.util.List;
++
++/**
++ * Reusable read-only debug-log dialog showing the in-memory bisub log with
++ * copy/clear/close actions. Used by the settings page and by the failure item
++ * in the detail-page options menu; an optional upload callback preserves the
++ * settings page's cloud upload action.
++ */
++public final class BisubLogDialog {
++
++    private BisubLogDialog() { }
++
++    /**
++     * @param context      any context
++     * @param uploadAction optional cloud upload action; {@code null} hides it
++     */
++    public static void show(@NonNull final Context context,
++                            @Nullable final Runnable uploadAction) {
++        final List<BisubLog.Entry> entries = BisubLog.snapshot();
++        final String text = BisubLog.formatSnapshot(entries);
++        final TextView view = new TextView(context);
++        view.setTypeface(Typeface.MONOSPACE);
++        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
++        final int padding = Math.round(
++                16f * context.getResources().getDisplayMetrics().density);
++        view.setPadding(padding, padding / 2, padding, padding / 2);
++        view.setText(text.isEmpty() ? context.getString(R.string.bisub_debug_log_empty) : text);
++        view.setTextIsSelectable(true);
++        final ScrollView scroller = new ScrollView(context);
++        scroller.addView(view);
++        scroller.post(() -> scroller.fullScroll(ScrollView.FOCUS_DOWN));
++        final AlertDialog.Builder builder = new AlertDialog.Builder(context)
++                .setTitle(context.getString(R.string.bisub_debug_log_title)
++                        + " (" + entries.size() + ")")
++                .setView(scroller)
++                .setPositiveButton(R.string.bisub_debug_log_copy,
++                        (final DialogInterface dialog, final int which) ->
++                                copy(context))
++                .setNegativeButton(R.string.bisub_debug_log_clear,
++                        (final DialogInterface dialog, final int which) -> {
++                            BisubLog.clear();
++                            Toast.makeText(context, R.string.bisub_debug_log_cleared,
++                                    Toast.LENGTH_SHORT).show();
++                        });
++        if (uploadAction != null) {
++            builder.setNeutralButton(R.string.bisub_debug_log_upload,
++                    (final DialogInterface dialog, final int which) -> uploadAction.run());
++        }
++        builder.show();
++    }
++
++    /** Copies the current debug log or explains that it is empty. */
++    public static void copy(@NonNull final Context context) {
++        final String text = BisubLog.formatSnapshot(BisubLog.snapshot());
++        if (text.isEmpty()) {
++            Toast.makeText(context, R.string.bisub_debug_log_empty,
++                    Toast.LENGTH_SHORT).show();
++            return;
++        }
++        final ClipboardManager clipboard =
++                context.getSystemService(ClipboardManager.class);
++        if (clipboard != null) {
++            clipboard.setPrimaryClip(ClipData.newPlainText("bisub-log", text));
++            Toast.makeText(context, R.string.bisub_debug_log_copied,
++                    Toast.LENGTH_SHORT).show();
++        }
++    }
++}
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubNotificationPermissionGate.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubNotificationPermissionGate.java
+new file mode 100644
+index 000000000..67a5082ce
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubNotificationPermissionGate.java
+@@ -0,0 +1,16 @@
++package org.schabi.newpipe.bisub;
++
++import androidx.annotation.NonNull;
++
++/**
++ * Runs a user action after ensuring notification permission on Android 13+
++ * (or immediately when notifications are already allowed/not required). The
++ * action is always invoked, even if permission is denied, so tasks never
++ * depend on notifications being enabled.
++ */
++public interface BisubNotificationPermissionGate {
++    /**
++     * @param action action to execute now or after the permission answer
++     */
++    void runWithPermission(@NonNull Runnable action);
++}
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskActionReceiver.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskActionReceiver.java
+new file mode 100644
+index 000000000..ab0299b6e
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskActionReceiver.java
+@@ -0,0 +1,35 @@
++package org.schabi.newpipe.bisub;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++
++import androidx.annotation.NonNull;
++
++/**
++ * Handles notification actions: cancel a queued task or a running manual
++ * proofread, and refresh the summary when a notification is dismissed.
++ */
++public final class BisubTaskActionReceiver extends BroadcastReceiver {
++
++    @Override
++    public void onReceive(@NonNull final Context context,
++                          @NonNull final Intent intent) {
++        final String action = intent.getAction();
++        final String taskId = intent.getStringExtra(BisubTaskNotifications.EXTRA_TASK_ID);
++        if (taskId == null || taskId.isEmpty()) {
++            return;
++        }
++        try {
++            if (BisubTaskNotifications.ACTION_CANCEL.equals(action)) {
++                BisubManager.getInstance(context).cancelTask(taskId);
++                BisubTaskNotifications.updateSummary(context,
++                        BisubManager.getInstance(context).getTaskSnapshots());
++            } else if (BisubTaskNotifications.ACTION_DISMISS.equals(action)) {
++                BisubTaskNotifications.onDismissed(context, taskId);
++            }
++        } catch (final Exception e) {
++            BisubLog.w("Notification action failed: " + action, e);
++        }
++    }
++}
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java
+new file mode 100644
+index 000000000..05276ac53
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskNotifications.java
+@@ -0,0 +1,598 @@
++package org.schabi.newpipe.bisub;
++
++import android.app.Notification;
++import android.app.NotificationChannel;
++import android.app.NotificationManager;
++import android.app.PendingIntent;
++import android.content.Context;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.net.Uri;
++import android.os.Build;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.core.app.NotificationCompat;
++import androidx.core.app.NotificationManagerCompat;
++import androidx.preference.PreferenceManager;
++
++import org.schabi.newpipe.MainActivity;
++import org.schabi.newpipe.R;
++import org.schabi.newpipe.RouterActivity;
++
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Locale;
++import java.util.Set;
++
++/**
++ * Builds and updates the notification-bar task center: per-task progress/
++ * queued/result notifications, the group summary, cancel/delete actions,
++ * persisted notification IDs and orphan cleanup after a process restart.
++ */
++public final class BisubTaskNotifications {
++
++    public static final String CHANNEL_PROGRESS = "bisub_tasks_progress";
++    public static final String CHANNEL_RESULT = "bisub_tasks_result";
++    public static final String GROUP = "bisub_tasks";
++    public static final int SUMMARY_ID = 0x4200;
++    public static final String ACTION_CANCEL = "org.schabi.newpipe.bisub.action.CANCEL_TASK";
++    public static final String ACTION_DISMISS = "org.schabi.newpipe.bisub.action.DISMISS_TASK";
++    public static final String EXTRA_TASK_ID = "bisub_task_id";
++
++    private static final String PREFS_ACTIVE_IDS = "bisub_active_notification_ids";
++    private static final String PREFS_DISMISSED_IDS = "bisub_dismissed_notification_ids";
++    private static final String PREFS_ID_MAP_PREFIX = "bisub_notification_id_";
++    private static final String PREFS_NEXT_ID = "bisub_next_notification_id";
++    private static final int FIRST_TASK_ID = 0x4201;
++    private static final int LAST_TASK_ID = 0x7FF0;
++
++    private BisubTaskNotifications() { }
++
++    /** Creates the progress and result channels if needed. */
++    public static void ensureChannels(@NonNull final Context context) {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
++            return;
++        }
++        final NotificationManager manager = context.getSystemService(NotificationManager.class);
++        if (manager == null) {
++            return;
++        }
++        final NotificationChannel progress = new NotificationChannel(
++                CHANNEL_PROGRESS,
++                context.getString(R.string.bisub_task_channel_progress_name),
++                NotificationManager.IMPORTANCE_LOW);
++        progress.setDescription(context.getString(
++                R.string.bisub_task_channel_progress_desc));
++        progress.setShowBadge(false);
++        final NotificationChannel result = new NotificationChannel(
++                CHANNEL_RESULT,
++                context.getString(R.string.bisub_task_channel_result_name),
++                NotificationManager.IMPORTANCE_DEFAULT);
++        result.setDescription(context.getString(R.string.bisub_task_channel_result_desc));
++        manager.createNotificationChannel(progress);
++        manager.createNotificationChannel(result);
++    }
++
++    private static SharedPreferences prefs(@NonNull final Context context) {
++        return PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
++    }
++
++    private static Set<String> stringSet(@NonNull final SharedPreferences p,
++                                         @NonNull final String key) {
++        final Set<String> stored = p.getStringSet(key, null);
++        return stored == null ? new HashSet<>() : new HashSet<>(stored);
++    }
++
++    private static void saveSet(@NonNull final SharedPreferences p,
++                                @NonNull final String key,
++                                @NonNull final Set<String> values) {
++        p.edit().putStringSet(key, values).apply();
++    }
++
++    private static void addActive(@NonNull final Context context,
++                                  @NonNull final String taskId) {
++        final SharedPreferences p = prefs(context);
++        final Set<String> active = stringSet(p, PREFS_ACTIVE_IDS);
++        active.add(taskId);
++        saveSet(p, PREFS_ACTIVE_IDS, active);
++        final Set<String> dismissed = stringSet(p, PREFS_DISMISSED_IDS);
++        if (dismissed.remove(taskId)) {
++            saveSet(p, PREFS_DISMISSED_IDS, dismissed);
++        }
++    }
++
++    private static void removeActive(@NonNull final Context context,
++                                     @NonNull final String taskId) {
++        final SharedPreferences p = prefs(context);
++        final Set<String> active = stringSet(p, PREFS_ACTIVE_IDS);
++        if (active.remove(taskId)) {
++            saveSet(p, PREFS_ACTIVE_IDS, active);
++        }
++    }
++
++    /**
++     * Cancels notifications left in a queued/running state by a process that
++     * was killed; result notifications are never in the active set and are
++     * left untouched.
++     */
++    public static void cleanupOrphans(@NonNull final Context context) {
++        final SharedPreferences p = prefs(context);
++        final Set<String> active = stringSet(p, PREFS_ACTIVE_IDS);
++        if (active.isEmpty()) {
++            return;
++        }
++        final NotificationManagerCompat nm = NotificationManagerCompat.from(context);
++        for (final String taskId : active) {
++            try {
++                nm.cancel(notificationId(context, taskId));
++            } catch (final Exception e) {
++                BisubLog.w("Notification: could not cancel orphan " + taskId, e);
++            }
++        }
++        saveSet(p, PREFS_ACTIVE_IDS, new HashSet<>());
++        try {
++            nm.cancel(SUMMARY_ID);
++        } catch (final Exception e) {
++            BisubLog.w("Notification: could not cancel orphan summary", e);
++        }
++    }
++
++    /** Stable notification ID for a task; persisted so results keep their ID. */
++    public static int notificationId(@NonNull final Context context,
++                                     @NonNull final String taskId) {
++        final SharedPreferences p = prefs(context);
++        final String key = PREFS_ID_MAP_PREFIX + taskId;
++        int id = p.getInt(key, 0);
++        if (id >= FIRST_TASK_ID && id <= LAST_TASK_ID) {
++            return id;
++        }
++        int next = p.getInt(PREFS_NEXT_ID, FIRST_TASK_ID);
++        if (next < FIRST_TASK_ID || next > LAST_TASK_ID) {
++            next = FIRST_TASK_ID;
++        }
++        id = next;
++        next = next >= LAST_TASK_ID ? FIRST_TASK_ID : next + 1;
++        p.edit().putInt(key, id).putInt(PREFS_NEXT_ID, next).apply();
++        return id;
++    }
++
++    /** Posts/updates the progress, queued or result notification of one task. */
++    public static void updateTask(@NonNull final Context context,
++                                  @NonNull final BisubManager.TaskSnapshot snapshot) {
++        ensureChannels(context);
++        final boolean terminal = snapshot.stage == BisubManager.TaskStage.SUCCEEDED
++                || snapshot.stage == BisubManager.TaskStage.FAILED
++                || snapshot.stage == BisubManager.TaskStage.CANCELLED;
++        if (terminal) {
++            removeActive(context, snapshot.taskId);
++        } else {
++            addActive(context, snapshot.taskId);
++        }
++        if (!areNotificationsEnabled(context)) {
++            return;
++        }
++        final int id = notificationId(context, snapshot.taskId);
++        try {
++            final Notification notification = terminal
++                    ? buildResult(context, snapshot) : buildProgress(context, snapshot);
++            NotificationManagerCompat.from(context).notify(id, notification);
++        } catch (final Exception e) {
++            BisubLog.w("Notification: could not post task " + snapshot.taskId, e);
++        }
++    }
++
++    /** Rebuilds the group summary from the manager's retained snapshots. */
++    public static void updateSummary(@NonNull final Context context,
++                                     @NonNull final List<BisubManager.TaskSnapshot> snapshots) {
++        ensureChannels(context);
++        final Notification notification = summaryNotification(context, snapshots);
++        try {
++            if (notification == null) {
++                NotificationManagerCompat.from(context).cancel(SUMMARY_ID);
++            } else {
++                NotificationManagerCompat.from(context).notify(SUMMARY_ID, notification);
++            }
++        } catch (final Exception e) {
++            BisubLog.w("Notification: could not update summary", e);
++        }
++    }
++
++    /** Builds the ongoing foreground-service summary notification. */
++    @NonNull
++    public static Notification buildSummary(@NonNull final Context context) {
++        ensureChannels(context);
++        final List<BisubManager.TaskSnapshot> snapshots;
++        try {
++            snapshots = BisubManager.getInstance(context).getTaskSnapshots();
++        } catch (final Exception e) {
++            return fallbackSummary(context);
++        }
++        final Notification built = summaryNotification(context, snapshots);
++        return built != null ? built : fallbackSummary(context);
++    }
++
++    @NonNull
++    private static Notification fallbackSummary(@NonNull final Context context) {
++        return new NotificationCompat.Builder(context, CHANNEL_PROGRESS)
++                .setSmallIcon(R.drawable.ic_pipepipe)
++                .setContentTitle(context.getString(R.string.bisub_task_summary_title))
++                .setOngoing(true)
++                .setOnlyAlertOnce(true)
++                .setSilent(true)
++                .setGroup(GROUP)
++                .setGroupSummary(true)
++                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
++                .setContentIntent(appLaunchIntent(context, 0))
++                .build();
++    }
++
++    @Nullable
++    private static Notification summaryNotification(
++            @NonNull final Context context,
++            @NonNull final List<BisubManager.TaskSnapshot> snapshots) {
++        final SharedPreferences p = prefs(context);
++        final Set<String> dismissed = stringSet(p, PREFS_DISMISSED_IDS);
++        final List<BisubManager.TaskSnapshot> visible = new ArrayList<>();
++        for (final BisubManager.TaskSnapshot snapshot : snapshots) {
++            final boolean live = !isTerminal(snapshot);
++            if (live || !dismissed.contains(snapshot.taskId)) {
++                visible.add(snapshot);
++            }
++        }
++        if (visible.isEmpty()) {
++            return null;
++        }
++        visible.sort((a, b) -> {
++            final int pa = stagePriority(a);
++            final int pb = stagePriority(b);
++            if (pa != pb) {
++                return Integer.compare(pa, pb);
++            }
++            return Long.compare(b.updatedAt, a.updatedAt);
++        });
++        boolean anyLive = false;
++        final NotificationCompat.InboxStyle inbox = new NotificationCompat.InboxStyle();
++        final int limit = Math.min(5, visible.size());
++        for (int i = 0; i < limit; i++) {
++            final BisubManager.TaskSnapshot snapshot = visible.get(i);
++            if (!isTerminal(snapshot)) {
++                anyLive = true;
++            }
++            inbox.addLine(titleFor(context, snapshot) + " — "
++                    + textFor(context, snapshot).replace('\n', ' '));
++        }
++        if (visible.size() > limit) {
++            inbox.setSummaryText("+" + (visible.size() - limit));
++        }
++        final NotificationCompat.Builder builder = new NotificationCompat.Builder(
++                context, CHANNEL_PROGRESS)
++                .setSmallIcon(R.drawable.ic_pipepipe)
++                .setContentTitle(context.getString(R.string.bisub_task_summary_title))
++                .setStyle(inbox)
++                .setGroup(GROUP)
++                .setGroupSummary(true)
++                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
++                .setOnlyAlertOnce(true)
++                .setSilent(true)
++                .setOngoing(anyLive)
++                .setAutoCancel(!anyLive)
++                .setContentIntent(appLaunchIntent(context, 0))
++                .setDeleteIntent(dismissIntent(context, "summary", 0));
++        if (anyLive) {
++            builder.setCategory(NotificationCompat.CATEGORY_PROGRESS);
++        }
++        return builder.build();
++    }
++
++    /** Called when a task/result notification is dismissed by the user. */
++    public static void onDismissed(@NonNull final Context context,
++                                   @NonNull final String taskId) {
++        final SharedPreferences p = prefs(context);
++        final Set<String> dismissed = stringSet(p, PREFS_DISMISSED_IDS);
++        p.edit().remove(PREFS_ID_MAP_PREFIX + taskId).apply();
++        if ("summary".equals(taskId)) {
++            // Swiping the group summary clears it together with the terminal
++            // result lines; active tasks keep their own notifications/summary
++            // on the next state change.
++            final BisubManager manager = BisubManager.getInstance(context);
++            for (final BisubManager.TaskSnapshot snapshot : manager.getTaskSnapshots()) {
++                if (isTerminal(snapshot)) {
++                    dismissed.add(snapshot.taskId);
++                }
++            }
++            saveSet(p, PREFS_DISMISSED_IDS, dismissed);
++            NotificationManagerCompat.from(context).cancel(SUMMARY_ID);
++            return;
++        }
++        removeActive(context, taskId);
++        dismissed.add(taskId);
++        saveSet(p, PREFS_DISMISSED_IDS, dismissed);
++        final BisubManager manager = BisubManager.getInstance(context);
++        updateSummary(context, manager.getTaskSnapshots());
++    }
++
++    /** Cancels one task's notification (queued task cancelled before it ran). */
++    public static void cancelNotification(@NonNull final Context context,
++                                          @NonNull final String taskId) {
++        final int id = notificationId(context, taskId);
++        removeActive(context, taskId);
++        prefs(context).edit().remove(PREFS_ID_MAP_PREFIX + taskId).apply();
++        final Set<String> dismissed = stringSet(prefs(context), PREFS_DISMISSED_IDS);
++        dismissed.add(taskId);
++        saveSet(prefs(context), PREFS_DISMISSED_IDS, dismissed);
++        NotificationManagerCompat.from(context).cancel(id);
++    }
++
++    public static boolean areNotificationsEnabled(@NonNull final Context context) {
++        return NotificationManagerCompat.from(context).areNotificationsEnabled();
++    }
++
++    private static int stagePriority(@NonNull final BisubManager.TaskSnapshot snapshot) {
++        switch (snapshot.stage) {
++            case PROOFREADING:
++                return 0;
++            case TRANSLATING:
++                return 1;
++            case QUEUED:
++                return 2;
++            case FAILED:
++            case CANCELLED:
++            case SUCCEEDED:
++            default:
++                return 3;
++        }
++    }
++
++    private static boolean isTerminal(@NonNull final BisubManager.TaskSnapshot snapshot) {
++        return snapshot.stage == BisubManager.TaskStage.SUCCEEDED
++                || snapshot.stage == BisubManager.TaskStage.FAILED
++                || snapshot.stage == BisubManager.TaskStage.CANCELLED;
++    }
++
++    @NonNull
++    private static Notification buildProgress(@NonNull final Context context,
++                                              @NonNull final BisubManager.TaskSnapshot snapshot) {
++        final String title = titleFor(context, snapshot);
++        final String text = textFor(context, snapshot);
++        final NotificationCompat.Builder builder = new NotificationCompat.Builder(
++                context, CHANNEL_PROGRESS)
++                .setSmallIcon(R.drawable.ic_pipepipe)
++                .setContentTitle(title)
++                .setContentText(text)
++                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
++                .setOngoing(true)
++                .setOnlyAlertOnce(true)
++                .setSilent(true)
++                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
++                .setGroup(GROUP)
++                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
++                .setContentIntent(contentIntent(context, snapshot))
++                .setDeleteIntent(dismissIntent(context, snapshot.taskId,
++                        notificationId(context, snapshot.taskId)));
++        if (snapshot.stage == BisubManager.TaskStage.TRANSLATING
++                || snapshot.stage == BisubManager.TaskStage.PROOFREADING) {
++            if (snapshot.total > 0) {
++                builder.setProgress(snapshot.total, Math.max(0,
++                        Math.min(snapshot.done, snapshot.total)), false);
++            } else {
++                builder.setProgress(0, 0, true);
++            }
++        }
++        // Cancel is offered for queued tasks and running manual proofreads.
++        final boolean canCancel = !snapshot.cancelRequested
++                && (snapshot.stage == BisubManager.TaskStage.QUEUED
++                || (snapshot.stage == BisubManager.TaskStage.PROOFREADING
++                && snapshot.kind == BisubTaskQueue.Kind.PROOFREAD));
++        if (canCancel) {
++            builder.addAction(0, context.getString(R.string.bisub_action_cancel),
++                    cancelIntent(context, snapshot.taskId));
++        }
++        return builder.build();
++    }
++
++    @NonNull
++    private static Notification buildResult(@NonNull final Context context,
++                                            @NonNull final BisubManager.TaskSnapshot snapshot) {
++        final String title = titleFor(context, snapshot);
++        final String text = textFor(context, snapshot);
++        final boolean failure = snapshot.stage == BisubManager.TaskStage.FAILED
++                || (snapshot.stage == BisubManager.TaskStage.SUCCEEDED
++                && snapshot.reviewFailure != null);
++        final boolean cancelled = snapshot.stage == BisubManager.TaskStage.CANCELLED;
++        final NotificationCompat.Builder builder = new NotificationCompat.Builder(
++                context, CHANNEL_RESULT)
++                .setSmallIcon(R.drawable.ic_pipepipe)
++                .setContentTitle(title)
++                .setContentText(text)
++                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
++                .setOngoing(false)
++                .setAutoCancel(!failure)
++                .setOnlyAlertOnce(false)
++                .setSilent(!failure)
++                .setCategory(failure ? NotificationCompat.CATEGORY_ERROR
++                        : NotificationCompat.CATEGORY_STATUS)
++                .setGroup(GROUP)
++                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
++                .setContentIntent(contentIntent(context, snapshot))
++                .setDeleteIntent(dismissIntent(context, snapshot.taskId,
++                        notificationId(context, snapshot.taskId)));
++        if (failure) {
++            builder.setSubText(context.getString(R.string.bisub_task_failure_log_hint));
++        }
++        return builder.build();
++    }
++
++    @NonNull
++    private static String titleFor(@NonNull final Context context,
++                                   @NonNull final BisubManager.TaskSnapshot snapshot) {
++        final String title = shorten(snapshot.title);
++        switch (snapshot.stage) {
++            case QUEUED:
++                return context.getString(snapshot.kind == BisubTaskQueue.Kind.PROOFREAD
++                        ? R.string.bisub_task_queued_proofread_title
++                        : R.string.bisub_task_queued_translation_title, title);
++            case TRANSLATING:
++                return context.getString(R.string.bisub_task_translating_title, title);
++            case PROOFREADING:
++                return context.getString(R.string.bisub_task_proofreading_title, title);
++            case CANCELLED:
++                return context.getString(R.string.bisub_task_cancelled_title, title);
++            case FAILED:
++                return context.getString(snapshot.kind == BisubTaskQueue.Kind.PROOFREAD
++                        ? R.string.bisub_task_proofread_failed_title
++                        : R.string.bisub_task_translation_failed_title, title);
++            case SUCCEEDED:
++            default:
++                if (snapshot.kind == BisubTaskQueue.Kind.PROOFREAD) {
++                    return context.getString(R.string.bisub_task_proofread_done_title, title);
++                }
++                if (snapshot.reviewFailure != null) {
++                    return context.getString(R.string.bisub_task_auto_proofread_failed_title,
++                            title);
++                }
++                return context.getString(R.string.bisub_task_translation_done_title, title);
++        }
++    }
++
++    @NonNull
++    private static String textFor(@NonNull final Context context,
++                                  @NonNull final BisubManager.TaskSnapshot snapshot) {
++        switch (snapshot.stage) {
++            case QUEUED: {
++                if (snapshot.blockedByTitle != null && snapshot.queuePosition > 0) {
++                    return context.getString(R.string.bisub_task_queued_wait,
++                            shorten(snapshot.blockedByTitle), snapshot.queuePosition);
++                }
++                return context.getString(R.string.bisub_task_queued_wait_unknown);
++            }
++            case TRANSLATING:
++                return context.getString(R.string.bisub_task_progress_lines,
++                        snapshot.done, snapshot.total,
++                        BisubUiState.percent(snapshot.done, snapshot.total));
++            case PROOFREADING:
++                if (snapshot.cancelRequested) {
++                    return context.getString(R.string.bisub_task_cancelling_text);
++                }
++                if (snapshot.fallbackRetry) {
++                    return context.getString(R.string.bisub_task_progress_retrying,
++                            snapshot.done, snapshot.total,
++                            BisubUiState.percent(snapshot.done, snapshot.total));
++                }
++                return context.getString(R.string.bisub_task_progress_lines,
++                        snapshot.done, snapshot.total,
++                        BisubUiState.percent(snapshot.done, snapshot.total));
++            case CANCELLED: {
++                if (snapshot.kind == BisubTaskQueue.Kind.TRANSLATION) {
++                    return context.getString(R.string.bisub_failure_cancelled);
++                }
++                final String kept = keptLabel(context, snapshot.reviewed);
++                return context.getString(R.string.bisub_task_cancelled_text, kept);
++            }
++            case FAILED: {
++                final String reason = BisubFailureFormatter.formatShort(context,
++                        snapshot.failure);
++                if (snapshot.kind == BisubTaskQueue.Kind.PROOFREAD) {
++                    final String kept = keptLabel(context, snapshot.reviewed);
++                    return reason + "\n" + context.getString(
++                            R.string.bisub_task_proofread_failed_text, kept)
++                            + "\n" + context.getString(R.string.bisub_task_failure_log_hint);
++                }
++                return reason + "\n" + context.getString(R.string.bisub_task_failure_log_hint);
++            }
++            case SUCCEEDED:
++            default:
++                if (snapshot.kind == BisubTaskQueue.Kind.PROOFREAD) {
++                    return snapshot.changed > 0
++                            ? context.getString(R.string.bisub_task_proofread_done_text,
++                                    snapshot.changed)
++                            : context.getString(R.string.bisub_task_proofread_done_no_changes);
++                }
++                if (snapshot.reviewFailure != null) {
++                    return context.getString(R.string.bisub_task_auto_proofread_failed_text,
++                            BisubFailureFormatter.formatShort(context,
++                                    snapshot.reviewFailure))
++                            + "\n" + context.getString(R.string.bisub_task_failure_log_hint);
++                }
++                if (snapshot.reviewed) {
++                    return context.getString(R.string.bisub_task_translation_done_reviewed);
++                }
++                return context.getString(snapshot.proofreadSupported
++                        ? R.string.bisub_task_translation_done_unreviewed_llm
++                        : R.string.bisub_task_translation_done_unreviewed_free);
++        }
++    }
++
++    @NonNull
++    private static String keptLabel(@NonNull final Context context, final boolean reviewed) {
++        return context.getString(reviewed
++                ? R.string.bisub_task_proofread_failed_reviewed
++                : R.string.bisub_task_proofread_failed_unreviewed);
++    }
++
++    @NonNull
++    private static String shorten(@Nullable final String title) {
++        final String value = title == null || title.trim().isEmpty()
++                ? "—" : title.trim();
++        return value.length() <= 60 ? value : value.substring(0, 59) + "…";
++    }
++
++    @NonNull
++    private static PendingIntent contentIntent(@NonNull final Context context,
++                                               @NonNull final BisubManager.TaskSnapshot snapshot) {
++        final Intent intent;
++        if (snapshot.videoUrl != null && !snapshot.videoUrl.trim().isEmpty()) {
++            intent = new Intent(Intent.ACTION_VIEW, Uri.parse(snapshot.videoUrl))
++                    .setClass(context, RouterActivity.class);
++        } else {
++            intent = new Intent(context, MainActivity.class);
++            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
++        }
++        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++        return PendingIntent.getActivity(context,
++                notificationId(context, snapshot.taskId), intent,
++                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++    }
++
++    @NonNull
++    private static PendingIntent appLaunchIntent(@NonNull final Context context,
++                                                 final int requestCode) {
++        final Intent launch = context.getPackageManager()
++                .getLaunchIntentForPackage(context.getPackageName());
++        final Intent intent = launch != null ? launch
++                : new Intent(context, MainActivity.class);
++        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
++        return PendingIntent.getActivity(context, requestCode, intent,
++                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++    }
++
++    @NonNull
++    static PendingIntent cancelIntent(@NonNull final Context context,
++                                      @NonNull final String taskId) {
++        final Intent intent = new Intent(context, BisubTaskActionReceiver.class)
++                .setAction(ACTION_CANCEL)
++                .putExtra(EXTRA_TASK_ID, taskId);
++        return PendingIntent.getBroadcast(context,
++                (notificationId(context, taskId) * 31 + 1), intent,
++                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++    }
++
++    @NonNull
++    private static PendingIntent dismissIntent(@NonNull final Context context,
++                                               @NonNull final String taskId,
++                                               final int baseId) {
++        final Intent intent = new Intent(context, BisubTaskActionReceiver.class)
++                .setAction(ACTION_DISMISS)
++                .putExtra(EXTRA_TASK_ID, taskId);
++        return PendingIntent.getBroadcast(context,
++                (baseId * 31 + 2), intent,
++                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++    }
++
++    /** @return lower-case task id for logging/diagnostics. */
++    @NonNull
++    static String debugName(@NonNull final String taskId) {
++        return taskId.toLowerCase(Locale.ROOT);
++    }
++}
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java
+new file mode 100644
+index 000000000..420f8b8b1
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubTaskService.java
+@@ -0,0 +1,105 @@
++package org.schabi.newpipe.bisub;
++
++import android.app.Notification;
++import android.app.Service;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.ServiceInfo;
++import android.os.Build;
++import android.os.IBinder;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.core.app.ServiceCompat;
++import androidx.core.content.ContextCompat;
++
++/**
++ * Foreground service that keeps subtitle translation/proofread tasks alive
++ * while the app is in the background and hosts the ongoing summary
++ * notification. It never binds to UI; task state lives in {@link BisubManager}.
++ */
++public final class BisubTaskService extends Service {
++
++    private static final Object SERVICE_LOCK = new Object();
++    private static volatile boolean running;
++
++    /** Starts the service if it is not already running; failures are non-fatal. */
++    public static void ensureStarted(@NonNull final Context context) {
++        synchronized (SERVICE_LOCK) {
++            if (running) {
++                return;
++            }
++            try {
++                ContextCompat.startForegroundService(context.getApplicationContext(),
++                        new Intent(context.getApplicationContext(), BisubTaskService.class));
++            } catch (final Exception e) {
++                BisubLog.w("Task service: could not start foreground service", e);
++            }
++        }
++    }
++
++    /** Stops the service after the queue became empty; final notifications stay. */
++    public static void stop(@NonNull final Context context) {
++        synchronized (SERVICE_LOCK) {
++            running = false;
++            try {
++                context.getApplicationContext().stopService(
++                        new Intent(context.getApplicationContext(), BisubTaskService.class));
++            } catch (final Exception e) {
++                BisubLog.w("Task service: could not stop", e);
++            }
++        }
++    }
++
++    @Override
++    public void onCreate() {
++        super.onCreate();
++        synchronized (SERVICE_LOCK) {
++            running = true;
++        }
++        BisubTaskNotifications.ensureChannels(this);
++    }
++
++    @Override
++    public int onStartCommand(@Nullable final Intent intent,
++                              final int flags,
++                              final int startId) {
++        try {
++            final Notification summary = BisubTaskNotifications.buildSummary(this);
++            final int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
++                    ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0;
++            ServiceCompat.startForeground(this,
++                    BisubTaskNotifications.SUMMARY_ID, summary, type);
++        } catch (final Exception e) {
++            BisubLog.w("Task service: startForeground failed", e);
++            synchronized (SERVICE_LOCK) {
++                running = false;
++            }
++            stopSelf();
++            return START_NOT_STICKY;
++        }
++        if (!BisubManager.hasTasks()) {
++            stopSelf();
++        }
++        return START_NOT_STICKY;
++    }
++
++    @Override
++    public void onDestroy() {
++        synchronized (SERVICE_LOCK) {
++            running = false;
++        }
++        try {
++            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH);
++        } catch (final Exception e) {
++            BisubLog.w("Task service: stopForeground failed", e);
++        }
++        super.onDestroy();
++    }
++
++    @Nullable
++    @Override
++    public IBinder onBind(@Nullable final Intent intent) {
++        return null;
++    }
++}
+diff --git a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
+index 1f8a6b9ca..9665cb4b8 100644
+--- a/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/settings/BisubSettingsFragment.java
+@@ -33,6 +33,8 @@ import com.google.android.material.tabs.TabLayout;
+ 
+ import org.schabi.newpipe.R;
+ import org.schabi.newpipe.bisub.BisubLog;
++import org.schabi.newpipe.bisub.BisubLogDialog;
++import org.schabi.newpipe.bisub.BisubManager;
+ 
+ 
+ import org.schabi.newpipe.bisub.BisubPrefs;
+@@ -102,6 +104,9 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
+                         || getString(R.string.bisub_target_lang_key).equals(key)) {
+                     refreshEnableSummary();
+                 }
++                if (getString(R.string.bisub_task_concurrency_key).equals(key)) {
++                    BisubManager.getInstance(requireContext()).refreshTaskConcurrency();
++                }
+             };
+ 
+     @Override
+@@ -675,36 +680,8 @@ public class BisubSettingsFragment extends BasePreferenceFragment {
+      */
+     private void showDebugLogDialog() {
+         final Context context = requireContext();
+-        final List<BisubLog.Entry> entries = BisubLog.snapshot();
+-        final String text = BisubLog.formatSnapshot(entries);
+-        final TextView view = new TextView(context);
+-        view.setTypeface(Typeface.MONOSPACE);
+-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+-        final int padding = Math.round(
+-                16f * context.getResources().getDisplayMetrics().density);
+-        view.setPadding(padding, padding / 2, padding, padding / 2);
+-        view.setText(text.isEmpty() ? getString(R.string.bisub_debug_log_empty) : text);
+-        view.setTextIsSelectable(true);
+-        final ScrollView scroller = new ScrollView(context);
+-        scroller.addView(view);
+-        scroller.post(() -> scroller.fullScroll(ScrollView.FOCUS_DOWN));
+-        new AlertDialog.Builder(context)
+-                .setTitle(getString(R.string.bisub_debug_log_title)
+-                        + " (" + entries.size() + ")")
+-                .setView(scroller)
+-                .setPositiveButton(R.string.bisub_debug_log_copy,
+-                        (final DialogInterface dialog, final int which) ->
+-                                copyDebugLog(context))
+-                .setNeutralButton(R.string.bisub_debug_log_upload,
+-                        (final DialogInterface dialog, final int which) ->
+-                                uploadLogToCloud(context, text))
+-                .setNegativeButton(R.string.bisub_debug_log_clear,
+-                        (final DialogInterface dialog, final int which) -> {
+-                            BisubLog.clear();
+-                            Toast.makeText(context, R.string.bisub_debug_log_cleared,
+-                                    Toast.LENGTH_SHORT).show();
+-                        })
+-                .show();
++        BisubLogDialog.show(requireContext(), () -> uploadLogToCloud(requireContext(),
++                BisubLog.formatSnapshot(BisubLog.snapshot())));
+     }
+ 
+     private void copyDebugLog(@NonNull final Context context) {
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index a01f69c8f..39f2364f7 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1436,14 +1436,14 @@
+     <string name="bisub_option_proofread">全文校对</string>
+     <string name="bisub_option_proofread_done">全文校对（已校对）</string>
+     <string name="bisub_option_retranslate">重新翻译</string>
+-    <string name="bisub_option_current_format">✓ %1$s</string>
++    <string name="bisub_option_current_format">• %1$s</string>
+     <string name="bisub_button_bilingual">双语</string>
+     <string name="bisub_button_translation_only">译文</string>
+     <string name="bisub_button_proofreading">校对中 %1$d%%</string>
+     <string name="bisub_button_proofreading_starting">校对中…</string>
+     <string name="bisub_proofread_confirm_title">全文校对</string>
+-    <string name="bisub_proofread_confirm_message" formatted="false">将再次调用 LLM 对全文校对一遍。耗时/费用约增加 50%～100%，长视频可能需要数分钟；开始后不可取消（最长约 10 分钟）；失败会保留原译文。是否继续？</string>
+-    <string name="bisub_proofread_again_message" formatted="false">该字幕已校对过。再次校对会重新调用 LLM、增加耗时/费用；开始后不可取消（最长约 10 分钟）；失败会保留当前译文。是否继续？</string>
++    <string name="bisub_proofread_confirm_message" formatted="false">将再次调用 LLM 对全文校对一遍。耗时/费用约增加 50%～100%，长视频可能需要数分钟（最长约 10–30 分钟，视字幕长度）；运行中可取消（已完成的段不会保存）；失败会保留当前译文。是否继续？</string>
++    <string name="bisub_proofread_again_message" formatted="false">该字幕已校对过。再次校对会重新调用 LLM、增加耗时/费用（最长约 10–30 分钟，视字幕长度）；运行中可取消（已完成的段不会保存）；失败会保留当前译文。是否继续？</string>
+     <string name="bisub_proofread_confirm_ok">开始校对</string>
+     <string name="bisub_retranslate_proofread_note">已开启「翻译完成后全文校对」，翻译完成后会自动再校对一遍，额外增加耗时/费用。</string>
+     <string name="bisub_toast_proofread_done">全文校对完成。</string>
+@@ -1556,7 +1556,7 @@
+     <string name="bisub_cached_delete_failed">删除失败</string>
+     <string name="bisub_debug_category_title">调试</string>
+     <string name="bisub_debug_log_title">查看调试日志</string>
+-    <string name="bisub_debug_log_summary">记录每次翻译请求、HTTP 响应与错误详情；翻译失败时自动存档到 bisub/logs/last-failure.txt</string>
++    <string name="bisub_debug_log_summary">记录翻译与全文校对请求、HTTP 响应、解析失败与错误详情；任务失败时自动存档到 bisub/logs/last-failure.txt</string>
+     <string name="bisub_debug_log_empty">暂无日志。先触发一次翻译或连接测试。</string>
+     <string name="bisub_debug_log_copy">复制</string>
+     <string name="bisub_debug_log_clear">清空</string>
+@@ -1641,4 +1641,99 @@
+     <string name="bisub_cloud_backup_preset_title">预设服务</string>
+     <string name="bisub_cloud_backup_preset_none">无</string>
+     <string name="bisub_cloud_backup_preset_jianguoyun">坚果云</string>
++    <string name="bisub_task_concurrency_title">字幕任务并发</string>
++    <string name="bisub_task_concurrency_summary">1 = 串行，2/3 = 不同视频并行；同一视频（含自动校对）始终串行。修改对新任务和排队任务生效，不打断运行中任务；并行会增加请求压力。</string>
++    <string name="bisub_task_concurrency_serial">串行（一次一个任务）</string>
++    <string name="bisub_task_concurrency_parallel2">并行（最多 2 个任务）</string>
++    <string name="bisub_task_concurrency_parallel3">并行（最多 3 个任务）</string>
++    <string name="bisub_task_channel_progress_name">字幕任务进度</string>
++    <string name="bisub_task_channel_progress_desc">进行中的翻译与全文校对进度</string>
++    <string name="bisub_task_channel_result_name">字幕任务结果</string>
++    <string name="bisub_task_channel_result_desc">字幕任务完成或失败的结果</string>
++    <string name="bisub_task_notification_group">字幕任务</string>
++    <string name="bisub_task_summary_title">字幕任务</string>
++    <string name="bisub_action_cancel">取消</string>
++    <string name="bisub_task_failure_log_hint">详情见 设置→双语字幕→调试日志</string>
++    <string name="bisub_task_translating_title">翻译中 · %1$s</string>
++    <string name="bisub_task_proofreading_title">校对中 · %1$s</string>
++    <string name="bisub_task_queued_translation_title">排队中 · 翻译 · %1$s</string>
++    <string name="bisub_task_queued_proofread_title">排队中 · 校对 · %1$s</string>
++    <string name="bisub_task_queued_wait">等待「%1$s」完成 · 第 %2$d 位</string>
++    <string name="bisub_task_queued_wait_unknown">等待前一个字幕任务完成</string>
++    <string name="bisub_task_progress_lines">%1$d/%2$d 行 · %3$d%%</string>
++    <string name="bisub_task_progress_retrying">正在重试 1 个段…（%1$d/%2$d 行 · %3$d%%）</string>
++    <string name="bisub_task_cancelling_text">正在取消…</string>
++    <string name="bisub_task_translation_done_title">翻译完成 · %1$s</string>
++    <string name="bisub_task_translation_done_unreviewed_llm">未校对 · 可进入详情手动全文校对</string>
++    <string name="bisub_task_translation_done_unreviewed_free">未校对（当前服务不支持全文校对）</string>
++    <string name="bisub_task_translation_done_reviewed">已校对</string>
++    <string name="bisub_task_auto_proofread_failed_title">翻译完成 · 自动校对失败 · %1$s</string>
++    <string name="bisub_task_auto_proofread_failed_text">自动校对失败：%1$s；已保留译文，未校对</string>
++    <string name="bisub_task_translation_failed_title">翻译失败 · %1$s</string>
++    <string name="bisub_task_proofread_done_title">校对完成 · %1$s</string>
++    <string name="bisub_task_proofread_done_text">已校对 · 修改 %1$d 行</string>
++    <string name="bisub_task_proofread_done_no_changes">已校对 · 无改动</string>
++    <string name="bisub_task_proofread_failed_title">校对失败 · %1$s</string>
++    <string name="bisub_task_proofread_failed_text">本次已完成的段不会保存；当前译文%1$s；详情见调试日志</string>
++    <string name="bisub_task_proofread_failed_reviewed">仍为已校对</string>
++    <string name="bisub_task_proofread_failed_unreviewed">仍未校对</string>
++    <string name="bisub_task_cancelled_title">已取消 · %1$s</string>
++    <string name="bisub_task_cancelled_text">未保存本次校对；当前译文%1$s</string>
++    <string name="bisub_button_idle_action">翻译</string>
++    <string name="bisub_button_queued_translation">翻译排队…</string>
++    <string name="bisub_button_queued_proofread">校对排队…</string>
++    <string name="bisub_button_translating_starting">翻译中…</string>
++    <string name="bisub_button_translating_progress">翻译 %1$d%%</string>
++    <string name="bisub_button_proofreading_progress">校对 %1$d%%</string>
++    <string name="bisub_button_proofreading_retrying">校对重试…</string>
++    <string name="bisub_button_bilingual_unreviewed">双语·未校</string>
++    <string name="bisub_button_bilingual_reviewed">双语·已校</string>
++    <string name="bisub_button_translation_unreviewed">译文·未校</string>
++    <string name="bisub_button_translation_reviewed">译文·已校</string>
++    <string name="bisub_button_desc_translate">翻译字幕</string>
++    <string name="bisub_button_desc_bilingual_unreviewed">双语，未校对</string>
++    <string name="bisub_button_desc_bilingual_reviewed">双语，已校对</string>
++    <string name="bisub_button_desc_translation_unreviewed">只显示译文，未校对</string>
++    <string name="bisub_button_desc_translation_reviewed">只显示译文，已校对</string>
++    <string name="bisub_button_desc_queued">任务排队中，点击取消</string>
++    <string name="bisub_button_desc_translating">翻译中 %1$d%%</string>
++    <string name="bisub_button_desc_proofreading">校对中 %1$d%%，点击取消</string>
++    <string name="bisub_button_desc_retrying">正在重试失败段</string>
++    <string name="bisub_button_desc_failed">翻译失败，点击重试</string>
++    <string name="bisub_failure_timeout">请求超时，可稍后重试</string>
++    <string name="bisub_failure_rate_limited">服务繁忙/限流，请稍后重试</string>
++    <string name="bisub_failure_server">翻译服务暂时不可用，请稍后重试</string>
++    <string name="bisub_failure_config">翻译服务拒绝了请求，请检查 API Key、模型或额度</string>
++    <string name="bisub_failure_truncated">模型回复被截断，可重试</string>
++    <string name="bisub_failure_empty">模型返回空内容，可重试</string>
++    <string name="bisub_failure_parse">模型回复格式无法识别，可重试</string>
++    <string name="bisub_failure_src">模型回传的原文不匹配，可重试</string>
++    <string name="bisub_failure_cache_io">保存字幕文件失败，请检查存储空间</string>
++    <string name="bisub_failure_network">网络异常，请检查网络后重试</string>
++    <string name="bisub_failure_cancelled">已取消，未保存本次结果</string>
++    <string name="bisub_failure_unknown">任务失败，可重试</string>
++    <string name="bisub_toast_translate_failed_reason">翻译失败：%1$s</string>
++    <string name="bisub_toast_proofread_failed_reason">全文校对失败：%1$s；%2$s</string>
++    <string name="bisub_toast_proofread_kept_reviewed">已保留当前译文（已校）</string>
++    <string name="bisub_toast_proofread_kept_unreviewed">已保留当前译文（未校）</string>
++    <string name="bisub_toast_auto_proofread_failed_reason">自动校对失败：%1$s；已保留译文，未校</string>
++    <string name="bisub_toast_cancelled">已取消，未保存</string>
++    <string name="bisub_toast_notifications_disabled">通知权限未开启，任务仍会运行，可在对应视频详情页查看状态</string>
++    <string name="bisub_menu_last_translation_failed">上次翻译失败：%1$s</string>
++    <string name="bisub_menu_last_proofread_failed">上次校对失败：%1$s</string>
++    <string name="bisub_menu_view_debug_log">查看调试日志</string>
++    <string name="bisub_cancel_queued_title">取消排队任务</string>
++    <string name="bisub_cancel_queued_message">取消排队中的%1$s任务？</string>
++    <string name="bisub_cancel_proofread_title">取消全文校对</string>
++    <string name="bisub_cancel_proofread_message">取消本次校对？已完成的段不会保存；当前译文保留。</string>
++    <string name="bisub_cancel_confirm_ok">取消任务</string>
++    <string name="bisub_task_kind_translation">翻译</string>
++    <string name="bisub_task_kind_proofread">校对</string>
++    <string name="bisub_menu_last_failure">上次失败：%1$s</string>
++    <string name="bisub_button_desc_translating_starting">翻译中</string>
++    <string name="bisub_button_desc_proofreading_starting">校对中，点击取消</string>
++    <string name="bisub_button_desc_proofreading_auto">校对中 %1$d%%</string>
++    <string name="bisub_button_desc_proofreading_auto_starting">校对中</string>
++    <string name="bisub_toast_task_busy">已有字幕任务正在运行或排队，请稍后再试</string>
++    <string name="bisub_toast_delete_failed">删除旧译文失败，请稍后重试</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 6631a1e1b..c30347df3 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1446,14 +1446,14 @@ Only add repositories you trust.</string>
+     <string name="bisub_option_proofread">Full-text proofread</string>
+     <string name="bisub_option_proofread_done">Full-text proofread (reviewed)</string>
+     <string name="bisub_option_retranslate">Re-translate</string>
+-    <string name="bisub_option_current_format">✓ %1$s</string>
++    <string name="bisub_option_current_format">• %1$s</string>
+     <string name="bisub_button_bilingual">Bilingual</string>
+     <string name="bisub_button_translation_only">Translation</string>
+     <string name="bisub_button_proofreading">Proofreading %1$d%%</string>
+-    <string name="bisub_button_proofreading_starting">Proofreading…</string>
++    <string name="bisub_button_proofreading_starting">Proof…</string>
+     <string name="bisub_proofread_confirm_title">Full-text proofread</string>
+-    <string name="bisub_proofread_confirm_message" formatted="false">Run the LLM over the whole subtitle once more? This adds roughly 50–100% time and cost, can take minutes on long videos, cannot be cancelled once started (up to ~10 minutes), and keeps the current translation if it fails.</string>
+-    <string name="bisub_proofread_again_message" formatted="false">This subtitle was already proofread. Running it again calls the LLM again, adds time/cost, cannot be cancelled once started (up to ~10 minutes), and keeps the current translation if it fails.</string>
++    <string name="bisub_proofread_confirm_message" formatted="false">Run the LLM over the whole subtitle once more? This adds roughly 50–100% time and cost, can take minutes on long videos (up to ~10–30 minutes depending on subtitle length), can be cancelled while running (completed segments are discarded), and keeps the current translation if it fails.</string>
++    <string name="bisub_proofread_again_message" formatted="false">This subtitle was already proofread. Running it again calls the LLM again, adds time/cost (up to ~10–30 minutes depending on subtitle length), can be cancelled while running (completed segments are discarded), and keeps the current translation if it fails.</string>
+     <string name="bisub_proofread_confirm_ok">Start proofread</string>
+     <string name="bisub_retranslate_proofread_note">Full-text proofread is enabled and will run automatically after translation, adding more time/cost.</string>
+     <string name="bisub_toast_proofread_done">Full-text proofread complete.</string>
+@@ -1566,7 +1566,7 @@ Only add repositories you trust.</string>
+     <string name="bisub_cached_delete_failed">Could not delete the file</string>
+     <string name="bisub_debug_category_title">Debug</string>
+     <string name="bisub_debug_log_title">View debug log</string>
+-    <string name="bisub_debug_log_summary">Records every translation request, HTTP reply and error. A failed translation is also archived to bisub/logs/last-failure.txt</string>
++    <string name="bisub_debug_log_summary">Records translation and full-text proofread requests, HTTP replies, parse failures and errors. A failed task is also archived to bisub/logs/last-failure.txt</string>
+     <string name="bisub_debug_log_empty">No log entries yet. Trigger a translation or a connection test first.</string>
+     <string name="bisub_debug_log_copy">Copy</string>
+     <string name="bisub_debug_log_clear">Clear</string>
+@@ -1651,4 +1651,99 @@ Only add repositories you trust.</string>
+     <string name="bisub_cloud_backup_preset_title">Preset service</string>
+     <string name="bisub_cloud_backup_preset_none">None</string>
+     <string name="bisub_cloud_backup_preset_jianguoyun">坚果云 (jianguoyun)</string>
++    <string name="bisub_task_concurrency_title">Subtitle task concurrency</string>
++    <string name="bisub_task_concurrency_summary">1 = serial, 2/3 = parallel across different videos. Tasks for the same video (including automatic proofread) always run serially. Changes apply to new and queued tasks without interrupting running ones; parallel increases request pressure.</string>
++    <string name="bisub_task_concurrency_serial">Serial (one task at a time)</string>
++    <string name="bisub_task_concurrency_parallel2">Parallel (up to 2 tasks)</string>
++    <string name="bisub_task_concurrency_parallel3">Parallel (up to 3 tasks)</string>
++    <string name="bisub_task_channel_progress_name">Subtitle task progress</string>
++    <string name="bisub_task_channel_progress_desc">Ongoing translation and full-text proofread progress</string>
++    <string name="bisub_task_channel_result_name">Subtitle task results</string>
++    <string name="bisub_task_channel_result_desc">Completed or failed subtitle task results</string>
++    <string name="bisub_task_notification_group">Subtitle tasks</string>
++    <string name="bisub_task_summary_title">Subtitle tasks</string>
++    <string name="bisub_action_cancel">Cancel</string>
++    <string name="bisub_task_failure_log_hint">Details: Settings → Bilingual subtitles → Debug log</string>
++    <string name="bisub_task_translating_title">Translating · %1$s</string>
++    <string name="bisub_task_proofreading_title">Proofreading · %1$s</string>
++    <string name="bisub_task_queued_translation_title">Queued · Translation · %1$s</string>
++    <string name="bisub_task_queued_proofread_title">Queued · Proofread · %1$s</string>
++    <string name="bisub_task_queued_wait">Waiting for “%1$s” · #%2$d</string>
++    <string name="bisub_task_queued_wait_unknown">Waiting for the previous subtitle task</string>
++    <string name="bisub_task_progress_lines">%1$d/%2$d lines · %3$d%%</string>
++    <string name="bisub_task_progress_retrying">Retrying 1 segment… (%1$d/%2$d lines · %3$d%%)</string>
++    <string name="bisub_task_cancelling_text">Cancelling…</string>
++    <string name="bisub_task_translation_done_title">Translation complete · %1$s</string>
++    <string name="bisub_task_translation_done_unreviewed_llm">Unreviewed · open details to proofread</string>
++    <string name="bisub_task_translation_done_unreviewed_free">Unreviewed (not supported by this engine)</string>
++    <string name="bisub_task_translation_done_reviewed">Reviewed</string>
++    <string name="bisub_task_auto_proofread_failed_title">Translation complete · Auto-proofread failed · %1$s</string>
++    <string name="bisub_task_auto_proofread_failed_text">Auto-proofread failed: %1$s; translation kept, unreviewed</string>
++    <string name="bisub_task_translation_failed_title">Translation failed · %1$s</string>
++    <string name="bisub_task_proofread_done_title">Proofread complete · %1$s</string>
++    <string name="bisub_task_proofread_done_text">Reviewed · %1$d lines changed</string>
++    <string name="bisub_task_proofread_done_no_changes">Reviewed · no changes</string>
++    <string name="bisub_task_proofread_failed_title">Proofread failed · %1$s</string>
++    <string name="bisub_task_proofread_failed_text">Completed segments were discarded; translation is %1$s; see debug log</string>
++    <string name="bisub_task_proofread_failed_reviewed">still reviewed</string>
++    <string name="bisub_task_proofread_failed_unreviewed">still unreviewed</string>
++    <string name="bisub_task_cancelled_title">Cancelled · %1$s</string>
++    <string name="bisub_task_cancelled_text">Proofread cancelled; translation is %1$s</string>
++    <string name="bisub_button_idle_action">Translate</string>
++    <string name="bisub_button_queued_translation">Trans. wait</string>
++    <string name="bisub_button_queued_proofread">Proof wait</string>
++    <string name="bisub_button_translating_starting">Trans. …</string>
++    <string name="bisub_button_translating_progress">Trans. %1$d%%</string>
++    <string name="bisub_button_proofreading_progress">Proof %1$d%%</string>
++    <string name="bisub_button_proofreading_retrying">Retrying…</string>
++    <string name="bisub_button_bilingual_unreviewed">Bilingual</string>
++    <string name="bisub_button_bilingual_reviewed">Bilingual ✓</string>
++    <string name="bisub_button_translation_unreviewed">Trans.</string>
++    <string name="bisub_button_translation_reviewed">Trans. ✓</string>
++    <string name="bisub_button_desc_translate">Translate subtitles</string>
++    <string name="bisub_button_desc_bilingual_unreviewed">Bilingual, not proofread</string>
++    <string name="bisub_button_desc_bilingual_reviewed">Bilingual, proofread</string>
++    <string name="bisub_button_desc_translation_unreviewed">Translation only, not proofread</string>
++    <string name="bisub_button_desc_translation_reviewed">Translation only, proofread</string>
++    <string name="bisub_button_desc_queued">Task queued; tap to cancel</string>
++    <string name="bisub_button_desc_translating">Translating %1$d%%</string>
++    <string name="bisub_button_desc_proofreading">Proofreading %1$d%%; tap to cancel</string>
++    <string name="bisub_button_desc_retrying">Retrying failed segments</string>
++    <string name="bisub_button_desc_failed">Translation failed; tap to retry</string>
++    <string name="bisub_failure_timeout">Request timed out; retry later</string>
++    <string name="bisub_failure_rate_limited">Service busy or rate-limited; retry later</string>
++    <string name="bisub_failure_server">Translation service unavailable; retry later</string>
++    <string name="bisub_failure_config">Service rejected the request; check API key, model and quota</string>
++    <string name="bisub_failure_truncated">Model reply was truncated; retry</string>
++    <string name="bisub_failure_empty">Model returned an empty reply; retry</string>
++    <string name="bisub_failure_parse">Model reply format not recognized; retry</string>
++    <string name="bisub_failure_src">Model echoed the wrong source; retry</string>
++    <string name="bisub_failure_cache_io">Could not save the subtitle file; check storage</string>
++    <string name="bisub_failure_network">Network error; check connection and retry</string>
++    <string name="bisub_failure_cancelled">Cancelled; nothing was saved</string>
++    <string name="bisub_failure_unknown">Task failed; retry</string>
++    <string name="bisub_toast_translate_failed_reason">Translation failed: %1$s</string>
++    <string name="bisub_toast_proofread_failed_reason">Proofread failed: %1$s; %2$s</string>
++    <string name="bisub_toast_proofread_kept_reviewed">current translation kept (reviewed)</string>
++    <string name="bisub_toast_proofread_kept_unreviewed">current translation kept (unreviewed)</string>
++    <string name="bisub_toast_auto_proofread_failed_reason">Auto-proofread failed: %1$s; translation kept, unreviewed</string>
++    <string name="bisub_toast_cancelled">Cancelled; nothing was saved</string>
++    <string name="bisub_toast_notifications_disabled">Notifications are off; tasks will still run; check status on the video page</string>
++    <string name="bisub_menu_last_translation_failed">Last translation failed: %1$s</string>
++    <string name="bisub_menu_last_proofread_failed">Last proofread failed: %1$s</string>
++    <string name="bisub_menu_view_debug_log">View debug log</string>
++    <string name="bisub_cancel_queued_title">Cancel queued task</string>
++    <string name="bisub_cancel_queued_message">Cancel the queued %1$s task?</string>
++    <string name="bisub_cancel_proofread_title">Cancel full-text proofread</string>
++    <string name="bisub_cancel_proofread_message">Cancel this proofread? Completed segments will not be saved; the current translation is kept.</string>
++    <string name="bisub_cancel_confirm_ok">Cancel task</string>
++    <string name="bisub_task_kind_translation">translation</string>
++    <string name="bisub_task_kind_proofread">proofread</string>
++    <string name="bisub_menu_last_failure">Last attempt failed: %1$s</string>
++    <string name="bisub_button_desc_translating_starting">Translating</string>
++    <string name="bisub_button_desc_proofreading_starting">Proofreading; tap to cancel</string>
++    <string name="bisub_button_desc_proofreading_auto">Proofreading %1$d%%</string>
++    <string name="bisub_button_desc_proofreading_auto_starting">Proofreading</string>
++    <string name="bisub_toast_task_busy">Another subtitle task is running or queued; try again later</string>
++    <string name="bisub_toast_delete_failed">Could not delete the previous translation; try again</string>
+ </resources>
+diff --git a/app/src/main/res/xml/bisub_settings.xml b/app/src/main/res/xml/bisub_settings.xml
+index 402ad08a1..85d814de4 100644
+--- a/app/src/main/res/xml/bisub_settings.xml
++++ b/app/src/main/res/xml/bisub_settings.xml
+@@ -108,6 +108,16 @@
+         app:iconSpaceReserved="false"
+         app:singleLineTitle="false" />
+ 
++    <ListPreference
++        android:defaultValue="1"
++        android:entries="@array/bisub_task_concurrency_entries"
++        android:entryValues="@array/bisub_task_concurrency_values"
++        android:key="@string/bisub_task_concurrency_key"
++        android:summary="@string/bisub_task_concurrency_summary"
++        android:title="@string/bisub_task_concurrency_title"
++        app:iconSpaceReserved="false"
++        app:singleLineTitle="false" />
++
+     <ListPreference
+         android:defaultValue="bilingual"
+         android:entries="@array/bisub_display_mode_entries"
+-- 
+2.47.3
+

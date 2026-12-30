@@ -1,7 +1,7 @@
 From 3a03f110aa124aaee0b3cee8db376c848f1f65ac Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 22:10:47 +0800
-Subject: [PATCH 24/81] Rebrand the app as BiPipe
+Subject: [PATCH 24/86] Rebrand the app as BiPipe
 
 - Replace launcher icons with the new BiPipe artwork in all densities,
   scaling the adaptive foreground into the 66% safe zone so the

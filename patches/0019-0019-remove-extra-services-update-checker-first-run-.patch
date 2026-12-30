@@ -1,7 +1,7 @@
 From 944587895d3e9587218f1962b4d2d19bc1a6c0d5 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Tue, 20 Oct 2026 20:41:44 +0800
-Subject: [PATCH 19/81] 0019: remove extra services, update checker, first-run
+Subject: [PATCH 19/86] 0019: remove extra services, update checker, first-run
  announcements; classic danmaku default
 
 - Compile-time removal of SoundCloud, media.ccc.de, PeerTube (incl.

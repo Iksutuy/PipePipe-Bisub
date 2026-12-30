@@ -1,7 +1,7 @@
 From 3c1ad36dae18f3f9e7023fba13071d21b7b79d7a Mon Sep 17 00:00:00 2001
 From: Iksutuy <Iksutuy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 11:39:04 +0000
-Subject: [PATCH 78/81] 0080: Add Android-free proofread logic and tests
+Subject: [PATCH 78/86] 0080: Add Android-free proofread logic and tests
 
 ---
  .../newpipe/bisub/BisubProofreadLogic.java    | 453 ++++++++++++++++++

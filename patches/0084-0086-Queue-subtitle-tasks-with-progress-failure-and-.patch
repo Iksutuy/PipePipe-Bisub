@@ -1,0 +1,2584 @@
+From 10f7b28905d7ac50626dd32c81d67bc4ccd96398 Mon Sep 17 00:00:00 2001
+From: Iksutuy <Iksutuy@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 06:59:00 +0000
+Subject: [PATCH 84/86] 0086: Queue subtitle tasks with progress, failure and
+ review state
+
+---
+ .../schabi/newpipe/bisub/BisubManager.java    | 1985 +++++++++++++----
+ .../org/schabi/newpipe/bisub/BisubPrefs.java  |   17 +
+ .../newpipe/bisub/BisubProofreadLogic.java    |   18 +
+ app/src/main/res/values/settings_keys.xml     |   11 +
+ .../bisub/BisubProofreadLogicTest.java        |   12 +
+ 5 files changed, 1611 insertions(+), 432 deletions(-)
+
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
+index 061f6ac1e..68880ccd5 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubManager.java
+@@ -30,6 +30,8 @@ import org.schabi.newpipe.extractor.stream.SubtitlesStream;
+ 
+ import java.io.File;
+ import java.io.IOException;
++import java.io.InterruptedIOException;
++import java.net.SocketTimeoutException;
+ import java.nio.charset.StandardCharsets;
+ import java.nio.file.Files;
+ import java.nio.file.StandardCopyOption;
+@@ -45,9 +47,11 @@ import java.util.Locale;
+ import java.util.Map;
+ import java.util.Set;
+ import java.util.concurrent.Callable;
++import java.util.concurrent.CompletionService;
+ import java.util.concurrent.ConcurrentHashMap;
+ import java.util.concurrent.CopyOnWriteArrayList;
+ import java.util.concurrent.ExecutionException;
++import java.util.concurrent.ExecutorCompletionService;
+ import java.util.concurrent.ExecutorService;
+ import java.util.concurrent.Executors;
+ import java.util.concurrent.Future;
+@@ -180,55 +184,44 @@ public final class BisubManager {
+     }
+ 
+     /**
+-     * Coordinates generation jobs (download, parse, dispatch, merge, write).
+-     * Two slots are enough for the current video plus one preloaded
+-     * neighbour; further videos simply queue.
++     * Coordinates one task per slot (up to {@link BisubTaskQueue#MAX_CONCURRENT}
++     * different videos). Each translation/proofread task builds its own inner
++     * batch/window pool.
+      */
+-    private static final ExecutorService WORKER = Executors.newFixedThreadPool(2, runnable -> {
+-        final Thread thread = new Thread(runnable, "bisub-coordinator");
+-        thread.setDaemon(true);
+-        return thread;
+-    });
++    private static final ExecutorService WORKER = Executors.newFixedThreadPool(
++            BisubTaskQueue.MAX_CONCURRENT, runnable -> {
++                final Thread thread = new Thread(runnable, "bisub-coordinator");
++                thread.setDaemon(true);
++                return thread;
++            });
+ 
+-    /**
+-
+-     * Maps a cache key to the generation task currently producing it, so
+-     * that repeated button taps and preloading never translate the same
+-     * video twice.
+-     */
+-    private static final ConcurrentHashMap<String, Future<?>> IN_FLIGHT =
+-            new ConcurrentHashMap<>();
+-
+-    /**
+-     * Button listeners registered per cache key; invoked on the main thread.
+-     */
++    /** Button listeners registered per task/cache key; invoked on the main thread. */
+     private static final ConcurrentHashMap<String, CopyOnWriteArrayList<ButtonListener>>
+             LISTENERS = new ConcurrentHashMap<>();
+ 
+-    /**
+-     * Last known progress per cache key, so a listener attaching to an
+-     * in-flight translation immediately sees the current counters.
+-     */
+-    private static final ConcurrentHashMap<String, int[]> LAST_PROGRESS =
++    /** Task records by taskId (active, queued and recent terminal results). */
++    private static final ConcurrentHashMap<String, TaskRecord> TASKS =
+             new ConcurrentHashMap<>();
+ 
+-    /**
+-     * Cache keys with a proofread running (manual or the automatic pass after
+-     * translation). Guards cache deletion/re-translation and lets attach
+-     * replay proofread progress instead of translation progress.
+-     */
+-    private static final ConcurrentHashMap<String, Boolean> REVIEW_IN_FLIGHT =
+-            new ConcurrentHashMap<>();
++    /** FIFO scheduler state (serial/parallel across videos, serial per cacheKey). */
++    private static final BisubTaskQueue QUEUE = new BisubTaskQueue();
+ 
+-    /** Last proofread progress per cache key, for late/attached listeners. */
+-    private static final ConcurrentHashMap<String, int[]> LAST_REVIEW_PROGRESS =
++    /** Recent terminal records kept for notifications/menu failure replay. */
++    private static final int RESULT_LIMIT = 20;
++
++    /** Last posted queue position/blocker signature per task for stale-notification refresh. */
++    private static final ConcurrentHashMap<String, String> LAST_QUEUE_INFO =
+             new ConcurrentHashMap<>();
+ 
++    /** Maximum concurrent proofread windows inside one task. */
++    private static final int PROOFREAD_MAX_CONCURRENCY = 3;
++    /** Fallback pass splits failed windows into chunks of at most this size. */
++    private static final int FALLBACK_MAX_LINES = 15;
++
+     /**
+-     * Serializes listener registration with progress/terminal callbacks. This
+-     * closes the window where a listener attaches just as a proofread finishes
+-     * (it would otherwise miss the terminal callback or receive a replay after
+-     * onProofreadFinished and stay stuck in PROOFREADING).
++     * Serializes listener registration with progress/terminal task state and
++     * notification snapshots so a late listener can never miss a terminal
++     * callback or receive a stale replay after it.
+      */
+     private static final Object LISTENER_LOCK = new Object();
+ 
+@@ -242,6 +235,12 @@ public final class BisubManager {
+ 
+     private BisubManager(@NonNull final Context context) {
+         this.appContext = context.getApplicationContext();
++        BisubTaskNotifications.cleanupOrphans(this.appContext);
++    }
++
++    /** @return whether any task is active or queued (used by the FGS). */
++    public static boolean hasTasks() {
++        return QUEUE.hasActiveOrQueued();
+     }
+ 
+     /**
+@@ -289,6 +288,14 @@ public final class BisubManager {
+          */
+         default void onStarting() { }
+ 
++        /**
++         * A task is waiting in the queue.
++         *
++         * @param proofread true for a queued proofread, false for a queued
++         *                  translation
++         */
++        default void onQueued(boolean proofread) { }
++
+         /**
+          * A translation is in progress.
+          *
+@@ -304,26 +311,67 @@ public final class BisubManager {
+          *
+          * @param success whether the complete bilingual file was written
+          */
+-        void onFinished(boolean success);
++        default void onFinished(boolean success) { }
++
++        /**
++         * Translation terminal event with a structured failure. The default
++         * delegates to {@link #onFinished(boolean)} for older listeners;
++         * live failures pass a non-null failure, attach replays pass null.
++         */
++        default void onFinished(final boolean success,
++                                @Nullable final BisubFailure failure) {
++            onFinished(success);
++        }
+ 
+         /** A proofread was requested or attached to. */
+         default void onProofreadStarting() { }
+ 
+         /**
+-         * Proofread window progress.
++         * Proofread progress.
+          *
+-         * @param done  windows finished so far
+-         * @param total total top-level windows
++         * @param done  successfully reviewed lines so far
++         * @param total total source lines of the proofread
+          */
+         default void onProofreadProgress(int done, int total) { }
+ 
+         /**
+-         * The proofread ended. On failure the previous translation and its
+-         * reviewed state are untouched.
++         * A manual proofread entered the failed-window retry sub-state.
++         *
++         * @param retrying true while the fallback retry pass runs
++         */
++        default void onProofreadRetrying(boolean retrying) { }
++
++        /**
++         * The manual proofread ended. On failure the previous translation and
++         * its reviewed state are untouched.
+          *
+          * @param success whether the proofread completed and was committed
+          */
+         default void onProofreadFinished(boolean success) { }
++
++        /**
++         * Manual proofread terminal event with structured failure; live
++         * failures pass non-null failure, attach replays pass null.
++         */
++        default void onProofreadFinished(final boolean success,
++                                         @Nullable final BisubFailure failure) {
++            onProofreadFinished(success);
++        }
++
++        /**
++         * Automatic proofread terminal event inside a translation task. Does
++         * not unsubscribe the listener; the translation still finishes with
++         * {@link #onFinished(boolean, BisubFailure)}.
++         */
++        default void onAutoProofreadFinished(final boolean success,
++                                             @Nullable final BisubFailure failure) { }
++
++        /**
++         * A queued task or a running manual proofread was cancelled.
++         *
++         * @param proofread true when a proofread was cancelled
++         */
++        default void onCancelled(boolean proofread) { }
+     }
+ 
+     /**
+@@ -340,13 +388,15 @@ public final class BisubManager {
+         /** Display title of the video, recorded in the metadata sidecar. */
+         @Nullable final String videoTitle;
+         @NonNull final String videoId;
++        @NonNull final String videoUrl;
+ 
+         @SuppressWarnings("checkstyle:ParameterNumber")
+         CacheTarget(@NonNull final String cacheKey, @NonNull final File cacheFile,
+                     @NonNull final File doneFile, @NonNull final File reviewedFile,
+                     @NonNull final SubtitlesStream source,
+                     @NonNull final BisubPrefs.Config cfg,
+-                    @Nullable final String videoTitle, @NonNull final String videoId) {
++                    @Nullable final String videoTitle, @NonNull final String videoId,
++                    @NonNull final String videoUrl) {
+             this.cacheKey = cacheKey;
+             this.cacheFile = cacheFile;
+             this.doneFile = doneFile;
+@@ -355,6 +405,125 @@ public final class BisubManager {
+             this.cfg = cfg;
+             this.videoTitle = videoTitle;
+             this.videoId = videoId;
++            this.videoUrl = videoUrl;
++        }
++    }
++
++    /** Lifecycle stage of one queued/running/finished subtitle task. */
++    enum TaskStage {
++        QUEUED,
++        TRANSLATING,
++        PROOFREADING,
++        SUCCEEDED,
++        FAILED,
++        CANCELLED
++    }
++
++    /** Mutable live state of one task; all user-visible snapshots copy it. */
++    static final class TaskRecord {
++        @NonNull final BisubTaskQueue.Request request;
++        @Nullable final CacheTarget target;
++        @NonNull volatile TaskStage stage = TaskStage.QUEUED;
++        volatile int done;
++        volatile int total;
++        volatile int windowsDone;
++        volatile int windowsTotal;
++        volatile boolean reviewed;
++        volatile boolean autoProofread;
++        volatile boolean fallbackRetry;
++        volatile boolean cancelRequested;
++        volatile int changed;
++        final boolean proofreadSupported;
++        @Nullable volatile BisubFailure failure;
++        @Nullable volatile BisubFailure reviewFailure;
++        volatile long updatedAt;
++
++        TaskRecord(@NonNull final BisubTaskQueue.Request request,
++                   @Nullable final CacheTarget target) {
++            this.request = request;
++            this.target = target;
++            this.proofreadSupported = target != null
++                    && !SubtitleTranslator.isTraditionalEngine(target.cfg.provider);
++            this.updatedAt = System.currentTimeMillis();
++        }
++
++        @NonNull
++        String taskId() {
++            return request.taskId;
++        }
++
++        @NonNull
++        String cacheKey() {
++            return request.cacheKey;
++        }
++
++        @NonNull
++        BisubTaskQueue.Kind kind() {
++            return request.kind;
++        }
++    }
++
++    /** Immutable snapshot of a task for notifications/menus/UI. */
++    static final class TaskSnapshot {
++        @NonNull final String taskId;
++        @NonNull final String cacheKey;
++        @NonNull final String videoId;
++        @NonNull final String videoUrl;
++        @NonNull final String title;
++        @NonNull final BisubTaskQueue.Kind kind;
++        @NonNull final TaskStage stage;
++        final int done;
++        final int total;
++        final int windowsDone;
++        final int windowsTotal;
++        final boolean reviewed;
++        final boolean autoProofread;
++        final boolean fallbackRetry;
++        final boolean cancelRequested;
++        final int changed;
++        final boolean proofreadSupported;
++        @Nullable final BisubFailure failure;
++        @Nullable final BisubFailure reviewFailure;
++        final int queuePosition;
++        @Nullable final String blockedByTitle;
++        final long updatedAt;
++
++        @SuppressWarnings("checkstyle:ParameterNumber")
++        TaskSnapshot(@NonNull final TaskRecord record, final int queuePosition,
++                     @Nullable final String blockedByTitle) {
++            this.taskId = record.request.taskId;
++            this.cacheKey = record.request.cacheKey;
++            this.videoId = record.request.videoId;
++            this.videoUrl = record.request.videoUrl;
++            this.title = record.request.title;
++            this.kind = record.request.kind;
++            this.stage = record.stage;
++            this.done = record.done;
++            this.total = record.total;
++            this.windowsDone = record.windowsDone;
++            this.windowsTotal = record.windowsTotal;
++            this.reviewed = record.reviewed;
++            this.autoProofread = record.autoProofread;
++            this.fallbackRetry = record.fallbackRetry;
++            this.cancelRequested = record.cancelRequested;
++            this.changed = record.changed;
++            this.proofreadSupported = record.proofreadSupported;
++            this.failure = record.failure;
++            this.reviewFailure = record.reviewFailure;
++            this.queuePosition = queuePosition;
++            this.blockedByTitle = blockedByTitle;
++            this.updatedAt = record.updatedAt;
++        }
++    }
++
++    /** Cheap cache-state read combining one isDone check with the marker. */
++    static final class CacheState {
++        final boolean hasTranslation;
++        final boolean reviewed;
++
++        CacheState(final boolean hasTranslation, final boolean reviewed) {
++            this.hasTranslation = hasTranslation;
++            this.reviewed = reviewed;
+         }
+     }
+ 
+@@ -431,7 +600,18 @@ public final class BisubManager {
+         final File reviewedFile = new File(cacheFile.getParentFile(),
+                 fileName + REVIEWED_SUFFIX);
+         return new CacheTarget(cacheKey, cacheFile, doneFile, reviewedFile, source, cfg,
+-                info.getName(), info.getId());
++                info.getName(), info.getId(), info.getUrl() == null ? "" : info.getUrl());
++    }
++
++    /** @return true while a proofread (queued/active/auto) may commit for this target. */
++    private static boolean isProofreadingTarget(@NonNull final CacheTarget target) {
++        for (final TaskRecord record : TASKS.values()) {
++            if (record.cacheKey().equals(target.cacheKey)
++                    && record.stage == TaskStage.PROOFREADING) {
++                return true;
++            }
++        }
++        return QUEUE.hasActiveOrQueuedForCacheKey(target.cacheKey);
+     }
+ 
+     /**
+@@ -444,7 +624,7 @@ public final class BisubManager {
+             // An orphan .reviewed can remain if the process died between the
+             // reviewed write and .done; clean it, but never while a proofread
+             // is committing (.reviewed is written just before .done).
+-            if (!REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++            if (!isProofreadingTarget(target)) {
+                 target.reviewedFile.delete();
+             }
+             return false;
+@@ -497,12 +677,9 @@ public final class BisubManager {
+ 
+     /**
+      * Reports the current state of a video to a button listener without
+-     * starting anything: unavailable, already done (immediate
+-     * {@link ButtonListener#onFinished(boolean)}), running (the listener is
+-     * attached and receives progress), or idle.
+-     *
+-     * @param info     the stream info of the video being viewed
+-     * @param listener the listener to report to
++     * starting anything: unavailable, queued/running (listener replays the
++     * current stage), already done, last failed (retry state, no Toast), or
++     * idle.
+      */
+     public void attachButton(@NonNull final StreamInfo info,
+                              @NonNull final ButtonListener listener) {
+@@ -512,32 +689,33 @@ public final class BisubManager {
+             listener.onUnavailable();
+             return;
+         }
+-        if (isDone(target)) {
+-            if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
+-                BisubLog.i("Button: video " + target.videoId
+-                        + " is already translated; proofread in progress");
+-                registerListener(target, listener);
++        synchronized (LISTENER_LOCK) {
++            if (findActiveOrQueued(target.cacheKey) != null) {
++                registerListener(target, listener, true);
++                return;
++            }
++            if (isDone(target)) {
++                BisubLog.i("Button: video " + target.videoId + " is already translated");
++                listener.onFinished(true, null);
++                return;
++            }
++            final TaskRecord last = latestTranslationRecord(target.cacheKey);
++            if (last != null && last.stage == TaskStage.FAILED
++                    && last.failure != null
++                    && last.failure.kind != BisubFailure.Kind.CANCELLED) {
++                // Replay the retry state without a Toast or player refresh.
++                listener.onFinished(false, null);
+                 return;
+             }
+-            BisubLog.i("Button: video " + target.videoId + " is already translated");
+-            listener.onFinished(true);
+-            return;
+-        }
+-        if (!IN_FLIGHT.containsKey(target.cacheKey)) {
+             BisubLog.i("Button: video " + target.videoId + " is idle, waiting for a tap");
+             listener.onIdle();
+-            return;
+         }
+-        registerListener(target, listener);
+     }
+ 
+     /**
+-     * Starts (or joins) the background translation of a video's subtitles
+-     * and attaches a button listener to it. Idempotent: joining an
+-     * in-flight or already finished translation never starts a second one.
+-     *
+-     * @param info     the stream info of the video to translate
+-     * @param listener the listener receiving progress and the final result
++     * Starts (or joins/queues) the background translation of a video's
++     * subtitles. A different video may run in parallel up to the configured
++     * limit; a task for the same cache key never runs concurrently.
+      */
+     public void startTranslation(@NonNull final StreamInfo info,
+                                  @NonNull final ButtonListener listener) {
+@@ -547,61 +725,57 @@ public final class BisubManager {
+             listener.onUnavailable();
+             return;
+         }
+-        if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
+-            // A proofread is running; keep the current button state and do
+-            // not start or join a translation.
+-            BisubLog.w("Translation: ignoring start request for video "
+-                    + target.videoId + " while proofreading");
+-            return;
+-        }
+-        if (isDone(target)) {
+-            listener.onFinished(true);
+-            return;
+-        }
+-        final boolean alreadyRunning = IN_FLIGHT.containsKey(target.cacheKey);
+-        registerListener(target, listener);
+-        if (isDone(target)) {
+-            // The translation finished between the initial check and listener
+-            // registration; registerListener already posted onFinished(true),
+-            // so do not post onStarting or start a second translation.
+-            return;
++        final String key = target.cacheKey;
++        final String taskId = BisubTaskQueue.Request.taskIdFor(
++                key, BisubTaskQueue.Kind.TRANSLATION);
++        TaskRecord record = null;
++        boolean startNow = false;
++        synchronized (LISTENER_LOCK) {
++            if (hasProofreadingWork(key)) {
++                BisubLog.w("Translation: ignoring start request for video "
++                        + target.videoId + " while proofreading");
++                return;
++            }
++            if (findActiveOrQueued(key, BisubTaskQueue.Kind.TRANSLATION) != null) {
++                registerListener(target, listener, true);
++                return;
++            }
++            if (isDone(target)) {
++                listener.onFinished(true, null);
++                return;
++            }
++            final BisubTaskQueue.Request request = new BisubTaskQueue.Request(
++                    taskId, key, target.videoId, target.videoUrl,
++                    target.videoTitle == null ? "" : target.videoTitle,
++                    BisubTaskQueue.Kind.TRANSLATION);
++            record = new TaskRecord(request, target);
++            TASKS.put(taskId, record);
++            final BisubTaskQueue.EnqueueResult enq =
++                    QUEUE.enqueue(request, maxConcurrent());
++            if (enq.duplicate) {
++                final TaskRecord existing = TASKS.get(taskId);
++                if (existing != null) {
++                    registerListener(target, listener, true);
++                    return;
++                }
++            }
++            startNow = enq.startedNow;
++            registerListener(target, listener, !enq.startedNow);
+         }
+-        if (!alreadyRunning) {
+-            MAIN.post(listener::onStarting);
++        if (startNow) {
++            startTask(record);
+             BisubLog.i("Translation: starting video " + target.videoId
+                     + " with engine '" + target.cfg.provider + "', concurrency "
+                     + target.cfg.concurrency + ", batch size " + target.cfg.batchSize);
++        } else {
++            BisubLog.i("Translation: queued video " + target.videoId);
++            notifyTaskChanged(record);
+         }
+-        IN_FLIGHT.computeIfAbsent(target.cacheKey, key -> WORKER.submit(() -> {
+-            try {
+-                generateAndCache(target);
+-            } catch (final Throwable t) {
+-                Log.w(TAG, "Bilingual subtitle generation failed", t);
+-                BisubLog.e("Translation: video " + target.videoId + " failed", t);
+-                final File dump = BisubLog.persistLastFailure(appContext);
+-                if (dump != null) {
+-                    BisubLog.i("Translation: failure log dumped to " + dump.getName());
+-                }
+-                notifyFinished(key, false);
+-                if (t instanceof Error) {
+-                    throw (Error) t;
+-                }
+-            } finally {
+-                IN_FLIGHT.remove(key);
+-            }
+-        }));
+     }
+ 
+     /**
+      * Checks whether a video already has a completed bilingual subtitle
+      * that the given profile would produce, without starting anything.
+-     * Only touches in-memory data and file existence checks, so it is safe
+-     * on the main thread.
+-     *
+-     * @param info    the stream info of the video
+-     * @param profile the profile whose cache to check, or {@code null}
+-     *                for the empty (never usable) configuration
+-     * @return whether the completed file for that profile is on disk
+      */
+     public boolean isTranslationCached(@NonNull final StreamInfo info,
+                                        @Nullable final BisubPrefs.ProviderProfile profile) {
+@@ -612,12 +786,8 @@ public final class BisubManager {
+ 
+     /**
+      * Deletes the completed bilingual subtitle that the given profile
+-     * produced for a video (subtitle file, done marker and metadata
+-     * sidecar), so the video can be translated again.
+-     *
+-     * @param info    the stream info of the video
+-     * @param profile the profile whose cache to delete
+-     * @return whether the subtitle file is gone
++     * produced for a video, unless a task for that cache key is active or
++     * queued.
+      */
+     public boolean deleteTranslationCache(@NonNull final StreamInfo info,
+                                           @Nullable final BisubPrefs.ProviderProfile profile) {
+@@ -626,9 +796,9 @@ public final class BisubManager {
+         if (target == null) {
+             return false;
+         }
+-        if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
++        if (QUEUE.hasActiveOrQueuedForCacheKey(target.cacheKey)) {
+             BisubLog.w("Cache: refusing to delete " + target.cacheFile.getName()
+-                    + " while proofreading");
++                    + " while a task is active or queued");
+             return false;
+         }
+         BisubLog.i("Cache: deleting the bilingual subtitle of video "
+@@ -658,13 +828,27 @@ public final class BisubManager {
+         return target != null && isDone(target) && target.reviewedFile.exists();
+     }
+ 
++    /**
++     * Reads both cache flags with one completeness check, so the controller
++     * does not parse the whole VTT twice on attach/terminal callbacks.
++     */
++    @Nullable
++    public CacheState readCacheState(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        if (target == null) {
++            return null;
++        }
++        final boolean done = isDone(target);
++        return new CacheState(done, done && target.reviewedFile.exists());
++    }
++
+     /**
+      * @param info the stream info of the video
+-     * @return whether a proofread (manual or automatic) is running for it
++     * @return whether a proofread (manual, queued or automatic) is running
+      */
+     public boolean isProofreading(@NonNull final StreamInfo info) {
+         final CacheTarget target = resolveCacheTarget(info);
+-        return target != null && REVIEW_IN_FLIGHT.containsKey(target.cacheKey);
++        return target != null && hasProofreadingWork(target.cacheKey);
+     }
+ 
+     /**
+@@ -678,15 +862,116 @@ public final class BisubManager {
+     }
+ 
+     /**
+-     * Starts (or joins) a full-text proofread of the already completed cache
+-     * of the active profile. The cache is modified only when every window
+-     * succeeds and the reviewed result is committed atomically; any failure
+-     * keeps the previous cache and its reviewed marker untouched.
+-     *
+-     * @param info     the stream info of the video
+-     * @param listener listener receiving proofread progress/completion
+-     * @return false when the video has no completed cache, the active profile
+-     *         is not an LLM, or a translation is still in flight
++     * @param info the stream info of the video
++     * @return the latest non-cancelled failure for the active profile's cache
++     *         (translation failure, manual proofread failure or automatic
++     *         proofread failure), or {@code null}
++     */
++    @Nullable
++    public BisubFailure getLastFailure(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        if (target == null) {
++            return null;
++        }
++        BisubFailure best = null;
++        long bestAt = -1L;
++        long latestSuccess = -1L;
++        for (final TaskRecord record : TASKS.values()) {
++            if (!record.cacheKey().equals(target.cacheKey)) {
++                continue;
++            }
++            if (record.stage == TaskStage.SUCCEEDED
++                    && record.reviewFailure == null) {
++                latestSuccess = Math.max(latestSuccess, record.updatedAt);
++                continue;
++            }
++            BisubFailure candidate = null;
++            if (record.failure != null
++                    && record.failure.kind != BisubFailure.Kind.CANCELLED) {
++                candidate = record.failure;
++            } else if (record.reviewFailure != null
++                    && record.reviewFailure.kind != BisubFailure.Kind.CANCELLED) {
++                candidate = record.reviewFailure;
++            }
++            if (candidate != null && record.updatedAt >= bestAt) {
++                best = candidate;
++                bestAt = record.updatedAt;
++            }
++        }
++        if (best != null && latestSuccess >= bestAt) {
++            return null;
++        }
++        return best;
++    }
++
++    /**
++     * @param info the stream info of the video
++     * @return whether the last failure came from a proofread (manual or
++     *         automatic), or {@code null} when there is no current failure
++     */
++    @Nullable
++    public BisubTaskQueue.Kind getLastFailureKind(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        if (target == null) {
++            return null;
++        }
++        TaskRecord bestRecord = null;
++        long bestAt = -1L;
++        long latestSuccess = -1L;
++        for (final TaskRecord record : TASKS.values()) {
++            if (!record.cacheKey().equals(target.cacheKey)) {
++                continue;
++            }
++            if (record.stage == TaskStage.SUCCEEDED && record.reviewFailure == null) {
++                latestSuccess = Math.max(latestSuccess, record.updatedAt);
++                continue;
++            }
++            final boolean hasFailure = (record.failure != null
++                    && record.failure.kind != BisubFailure.Kind.CANCELLED)
++                    || (record.reviewFailure != null
++                    && record.reviewFailure.kind != BisubFailure.Kind.CANCELLED);
++            if (hasFailure && record.updatedAt >= bestAt) {
++                bestRecord = record;
++                bestAt = record.updatedAt;
++            }
++        }
++        if (bestRecord == null || latestSuccess >= bestAt) {
++            return null;
++        }
++        if (bestRecord.reviewFailure != null
++                || bestRecord.kind() == BisubTaskQueue.Kind.PROOFREAD) {
++            return BisubTaskQueue.Kind.PROOFREAD;
++        }
++        return BisubTaskQueue.Kind.TRANSLATION;
++    }
++
++    /**
++     * @param info the stream info of the video
++     * @return whether the current task is a queued task or a running manual
++     *         proofread that can be cancelled
++     */
++    public boolean canCancelTask(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        if (target == null) {
++            return false;
++        }
++        final TaskRecord record = findActiveOrQueued(target.cacheKey);
++        if (record == null) {
++            return false;
++        }
++        if (record.stage == TaskStage.QUEUED) {
++            return true;
++        }
++        return record.kind() == BisubTaskQueue.Kind.PROOFREAD
++                && record.stage == TaskStage.PROOFREADING
++                && !record.cancelRequested;
++    }
++
++    /**
++     * Starts (or joins/queues) a full-text proofread of the completed cache.
++     * The cache is modified only when every window succeeds and the reviewed
++     * result is committed atomically; failure/cancel keeps the old cache and
++     * reviewed marker.
+      */
+     public boolean startProofread(@NonNull final StreamInfo info,
+                                   @NonNull final ButtonListener listener) {
+@@ -697,42 +982,450 @@ public final class BisubManager {
+             return false;
+         }
+         final String key = target.cacheKey;
+-        if (REVIEW_IN_FLIGHT.putIfAbsent(key, Boolean.TRUE) != null) {
+-            registerListener(target, listener);
+-            return true;
+-        }
+-        registerListener(target, listener);
+-        WORKER.submit(() -> {
+-            boolean ok = false;
+-            Throwable fatal = null;
+-            try {
+-                ok = proofreadTarget(target);
+-            } catch (final Throwable t) {
+-                fatal = t;
+-                Log.w(TAG, "Full-text proofread failed", t);
+-                BisubLog.e("Proofread: video " + target.videoId + " failed", t);
+-                ok = false;
+-            } finally {
+-                // Removes REVIEW_IN_FLIGHT/progress, removes listeners and
+-                // posts the terminal callback atomically under LISTENER_LOCK
+-                // (write disk -> remove in-flight -> notify).
+-                notifyProofreadFinished(key, ok);
+-            }
+-            if (fatal instanceof Error) {
+-                throw (Error) fatal;
++        final String taskId = BisubTaskQueue.Request.taskIdFor(
++                key, BisubTaskQueue.Kind.PROOFREAD);
++        TaskRecord record = null;
++        boolean startNow = false;
++        synchronized (LISTENER_LOCK) {
++            if (hasProofreadingWork(key)) {
++                registerListener(target, listener, true);
++                return true;
+             }
+-        });
+-        BisubLog.i("Proofread: starting video " + target.videoId + " with engine '"
+-                + target.cfg.provider + "'");
++            if (findActiveOrQueued(key, BisubTaskQueue.Kind.TRANSLATION) != null) {
++                BisubLog.w("Proofread: refusing to start while translation is active");
++                return false;
++            }
++            final BisubTaskQueue.Request request = new BisubTaskQueue.Request(
++                    taskId, key, target.videoId, target.videoUrl,
++                    target.videoTitle == null ? "" : target.videoTitle,
++                    BisubTaskQueue.Kind.PROOFREAD);
++            record = new TaskRecord(request, target);
++            TASKS.put(taskId, record);
++            final BisubTaskQueue.EnqueueResult enq =
++                    QUEUE.enqueue(request, maxConcurrent());
++            if (enq.duplicate) {
++                final TaskRecord existing = TASKS.get(taskId);
++                if (existing != null) {
++                    registerListener(target, listener, true);
++                    return true;
++                }
++            }
++            startNow = enq.startedNow;
++            registerListener(target, listener, !enq.startedNow);
++        }
++        if (startNow) {
++            startTask(record);
++            BisubLog.i("Proofread: starting video " + target.videoId
++                    + " with engine '" + target.cfg.provider + "'");
++        } else {
++            BisubLog.i("Proofread: queued video " + target.videoId);
++            notifyTaskChanged(record);
++        }
+         return true;
+     }
+ 
++    /** @return true when a proofread (manual queued/active or auto) is in flight. */
++    private static boolean hasProofreadingWork(@NonNull final String cacheKey) {
++        for (final TaskRecord record : TASKS.values()) {
++            if (!record.cacheKey().equals(cacheKey)) {
++                continue;
++            }
++            if (record.stage == TaskStage.PROOFREADING) {
++                return true;
++            }
++            if (record.kind() == BisubTaskQueue.Kind.PROOFREAD
++                    && record.stage == TaskStage.QUEUED) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    @Nullable
++    private static TaskRecord findActiveOrQueued(@NonNull final String cacheKey,
++                                                 @NonNull final BisubTaskQueue.Kind kind) {
++        for (final TaskRecord record : TASKS.values()) {
++            if (record.cacheKey().equals(cacheKey) && record.kind() == kind
++                    && isLiveStage(record.stage)) {
++                return record;
++            }
++        }
++        return null;
++    }
++
++    @Nullable
++    private static TaskRecord findActiveOrQueued(@NonNull final String cacheKey) {
++        for (final TaskRecord record : TASKS.values()) {
++            if (record.cacheKey().equals(cacheKey) && isLiveStage(record.stage)) {
++                return record;
++            }
++        }
++        return null;
++    }
++
++    private static boolean isLiveStage(@NonNull final TaskStage stage) {
++        return stage == TaskStage.QUEUED || stage == TaskStage.TRANSLATING
++                || stage == TaskStage.PROOFREADING;
++    }
++
++    @Nullable
++    private static TaskRecord latestTranslationRecord(@NonNull final String cacheKey) {
++        return TASKS.get(BisubTaskQueue.Request.taskIdFor(
++                cacheKey, BisubTaskQueue.Kind.TRANSLATION));
++    }
++
++    private int maxConcurrent() {
++        return BisubPrefs.getTaskConcurrency(appContext);
++    }
++
++    /**
++     * Refreshes the scheduler limit after the setting changes and starts any
++     * queued tasks that now fit (running tasks are not interrupted).
++     */
++    public void refreshTaskConcurrency() {
++        final List<BisubTaskQueue.Request> started;
++        synchronized (LISTENER_LOCK) {
++            started = new ArrayList<>(QUEUE.setMaxConcurrent(maxConcurrent()));
++        }
++        for (final BisubTaskQueue.Request request : started) {
++            final TaskRecord record = TASKS.get(request.taskId);
++            if (record != null) {
++                startTask(record);
++            }
++        }
++        notifyTaskChanged(null);
++    }
++
++    /** Starts a queued/selected record: marks it active, notifies and submits. */
++    private void startTask(@NonNull final TaskRecord record) {
++        final List<ButtonListener> audience;
++        synchronized (LISTENER_LOCK) {
++            if (record.stage != TaskStage.QUEUED) {
++                return;
++            }
++            record.stage = record.kind() == BisubTaskQueue.Kind.PROOFREAD
++                    ? TaskStage.PROOFREADING : TaskStage.TRANSLATING;
++            record.updatedAt = System.currentTimeMillis();
++            audience = listenersOf(record.cacheKey());
++            if (audience != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : audience) {
++                        if (record.kind() == BisubTaskQueue.Kind.PROOFREAD) {
++                            listener.onProofreadStarting();
++                        } else {
++                            listener.onStarting();
++                        }
++                    }
++                });
++            }
++            notifyTaskChangedLocked(record);
++        }
++        WORKER.submit(() -> runTask(record));
++    }
++
++    /** Worker entry point for a translation or manual proofread task. */
++    private void runTask(@NonNull final TaskRecord record) {
++        final CacheTarget target = record.target;
++        if (target == null) {
++            final BisubFailure failure = BisubFailure.unknown("task target missing");
++            record.failure = failure;
++            record.stage = TaskStage.FAILED;
++            finishTask(record, false, failure, false, null);
++            return;
++        }
++        boolean success = false;
++        boolean cancelled = false;
++        BisubFailure failure = null;
++        Throwable fatal = null;
++        try {
++            if (record.kind() == BisubTaskQueue.Kind.TRANSLATION) {
++                generateAndCache(target, record);
++                success = true;
++            } else {
++                final ProofreadOutcome outcome = proofreadTarget(target, record);
++                if (outcome.cancelled) {
++                    cancelled = true;
++                    failure = BisubFailure.cancelled();
++                    record.failure = failure;
++                    record.stage = TaskStage.CANCELLED;
++                } else if (outcome.complete) {
++                    success = true;
++                    record.reviewed = true;
++                    record.stage = TaskStage.SUCCEEDED;
++                } else {
++                    failure = outcome.failure != null
++                            ? outcome.failure
++                            : BisubFailure.unknown("proofread failed");
++                    record.failure = failure;
++                    record.stage = TaskStage.FAILED;
++                    BisubLog.e("Proofread: failed for video " + target.videoId
++                            + ": " + failureLogDetail(failure));
++                    BisubLog.persistLastFailure(appContext);
++                }
++            }
++        } catch (final Throwable t) {
++            fatal = t;
++            failure = classifyThrowable(t);
++            record.failure = failure;
++            record.stage = TaskStage.FAILED;
++            Log.w(TAG, "Subtitle task failed: " + record.request.title, t);
++            BisubLog.e("Task: " + record.request.kind + " failed for video "
++                    + target.videoId + ": " + failureLogDetail(failure), t);
++            final File dump = BisubLog.persistLastFailure(appContext);
++            if (dump != null) {
++                BisubLog.i("Task: failure log dumped to " + dump.getName());
++            }
++        }
++        finishTask(record, success, failure, cancelled, fatal);
++    }
++
++    /**
++     * Terminal state: commits the terminal record, removes the active slot and
++     * listeners, posts the terminal callback, updates notifications and then
++     * starts queued tasks outside the lock.
++     */
++    private void finishTask(@NonNull final TaskRecord record,
++                            final boolean success,
++                            @Nullable final BisubFailure failure,
++                            final boolean cancelled,
++                            @Nullable final Throwable fatal) {
++        final List<BisubTaskQueue.Request> next;
++        final List<ButtonListener> audience;
++        synchronized (LISTENER_LOCK) {
++            record.updatedAt = System.currentTimeMillis();
++            if (record.kind() == BisubTaskQueue.Kind.TRANSLATION) {
++                if (cancelled) {
++                    record.stage = TaskStage.CANCELLED;
++                } else {
++                    record.stage = success ? TaskStage.SUCCEEDED : TaskStage.FAILED;
++                }
++                if (success && record.target != null) {
++                    record.reviewed = record.reviewFailure == null
++                            && record.target.reviewedFile.exists();
++                }
++            } else {
++                if (cancelled) {
++                    record.stage = TaskStage.CANCELLED;
++                } else if (success) {
++                    record.stage = TaskStage.SUCCEEDED;
++                    record.reviewed = true;
++                } else {
++                    record.stage = TaskStage.FAILED;
++                }
++                if (!success && record.target != null) {
++                    record.reviewed = record.target.reviewedFile.exists();
++                }
++            }
++            next = new ArrayList<>(QUEUE.onFinished(record.request, maxConcurrent()));
++            audience = LISTENERS.remove(record.cacheKey());
++            if (audience != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : audience) {
++                        if (cancelled) {
++                            listener.onCancelled(record.kind()
++                                    == BisubTaskQueue.Kind.PROOFREAD);
++                        } else if (record.kind() == BisubTaskQueue.Kind.PROOFREAD) {
++                            listener.onProofreadFinished(success, failure);
++                        } else {
++                            listener.onFinished(success, failure);
++                        }
++                    }
++                });
++            }
++            pruneResultsLocked();
++            notifyTaskChangedLocked(record);
++        }
++        for (final BisubTaskQueue.Request request : next) {
++            final TaskRecord recordNext = TASKS.get(request.taskId);
++            if (recordNext != null) {
++                startTask(recordNext);
++            }
++        }
++        if (fatal instanceof Error) {
++            throw (Error) fatal;
++        }
++    }
++
++    /**
++     * Cancels a queued task or requests cooperative cancellation of a running
++     * manual proofread. Running translations/auto-proofreads cannot be
++     * cancelled and return false.
++     */
++    public boolean cancelTask(@NonNull final String taskId) {
++        final List<BisubTaskQueue.Request> next = new ArrayList<>();
++        boolean accepted = false;
++        synchronized (LISTENER_LOCK) {
++            final TaskRecord record = TASKS.get(taskId);
++            if (record == null) {
++                return false;
++            }
++            if (record.stage == TaskStage.QUEUED) {
++                final BisubTaskQueue.Request removed = QUEUE.cancelQueued(taskId);
++                if (removed == null) {
++                    return false;
++                }
++                record.stage = TaskStage.CANCELLED;
++                if (record.kind() == BisubTaskQueue.Kind.PROOFREAD
++                        && record.target != null) {
++                    record.reviewed = record.target.reviewedFile.exists();
++                }
++                record.updatedAt = System.currentTimeMillis();
++                final List<ButtonListener> audience = LISTENERS.remove(record.cacheKey());
++                if (audience != null) {
++                    MAIN.post(() -> {
++                        for (final ButtonListener listener : audience) {
++                            listener.onCancelled(record.kind()
++                                    == BisubTaskQueue.Kind.PROOFREAD);
++                        }
++                    });
++                }
++                next.addAll(QUEUE.pump(maxConcurrent()));
++                pruneResultsLocked();
++                BisubTaskNotifications.cancelNotification(appContext, taskId);
++                notifyTaskChangedLocked(null);
++                accepted = true;
++            } else if (record.kind() == BisubTaskQueue.Kind.PROOFREAD
++                    && record.stage == TaskStage.PROOFREADING
++                    && !record.cancelRequested) {
++                record.cancelRequested = true;
++                record.updatedAt = System.currentTimeMillis();
++                notifyTaskChangedLocked(record);
++                accepted = true;
++            }
++        }
++        if (accepted) {
++            for (final BisubTaskQueue.Request request : next) {
++                final TaskRecord recordNext = TASKS.get(request.taskId);
++                if (recordNext != null) {
++                    startTask(recordNext);
++                }
++            }
++        }
++        return accepted;
++    }
++
++    /** @return snapshot of the current/recent task for the active profile. */
++    @Nullable
++    public TaskSnapshot getTaskSnapshot(@NonNull final StreamInfo info) {
++        final CacheTarget target = resolveCacheTarget(info);
++        if (target == null) {
++            return null;
++        }
++        synchronized (LISTENER_LOCK) {
++            TaskRecord record = findActiveOrQueued(target.cacheKey);
++            if (record == null) {
++                final TaskRecord t = TASKS.get(BisubTaskQueue.Request.taskIdFor(
++                        target.cacheKey, BisubTaskQueue.Kind.TRANSLATION));
++                final TaskRecord p = TASKS.get(BisubTaskQueue.Request.taskIdFor(
++                        target.cacheKey, BisubTaskQueue.Kind.PROOFREAD));
++                if (t != null && p != null) {
++                    record = t.updatedAt >= p.updatedAt ? t : p;
++                } else {
++                    record = t != null ? t : p;
++                }
++            }
++            return record == null ? null : snapshotOfLocked(record);
++        }
++    }
++
++    /** @return snapshots of all retained tasks (for notification summary). */
++    @NonNull
++    public List<TaskSnapshot> getTaskSnapshots() {
++        synchronized (LISTENER_LOCK) {
++            final List<TaskSnapshot> out = new ArrayList<>();
++            for (final TaskRecord record : TASKS.values()) {
++                out.add(snapshotOfLocked(record));
++            }
++            out.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
++            return out;
++        }
++    }
++
++    @NonNull
++    private TaskSnapshot snapshotOfLocked(@NonNull final TaskRecord record) {
++        final int position = QUEUE.queuedPosition(record.taskId());
++        final String blockedBy = position > 0
++                ? QUEUE.blockedByTitle(record.taskId()) : null;
++        return new TaskSnapshot(record, position, blockedBy);
++    }
++
++    private static List<ButtonListener> listenersOf(@NonNull final String cacheKey) {
++        final CopyOnWriteArrayList<ButtonListener> list = LISTENERS.get(cacheKey);
++        return list == null ? null : new ArrayList<>(list);
++    }
++
++    private static void pruneResultsLocked() {
++        final List<TaskRecord> terminal = new ArrayList<>();
++        for (final TaskRecord record : TASKS.values()) {
++            if (!isLiveStage(record.stage)) {
++                terminal.add(record);
++            }
++        }
++        if (terminal.size() <= RESULT_LIMIT) {
++            return;
++        }
++        terminal.sort((a, b) -> Long.compare(a.updatedAt, b.updatedAt));
++        final int remove = terminal.size() - RESULT_LIMIT;
++        for (int i = 0; i < remove; i++) {
++            TASKS.remove(terminal.get(i).taskId());
++        }
++    }
++
++    /**
++     * Notification/service hook called with the updated record under
++     * LISTENER_LOCK (or {@code null} for a summary-only refresh).
++     */
++    private void notifyTaskChangedLocked(@Nullable final TaskRecord record) {
++        if (sInstance == null || appContext == null) {
++            return;
++        }
++        try {
++            final TaskSnapshot current = record == null ? null : snapshotOfLocked(record);
++            if (current != null) {
++                BisubTaskNotifications.updateTask(appContext, current);
++            }
++            final List<TaskSnapshot> snapshots = new ArrayList<>();
++            for (final TaskRecord item : TASKS.values()) {
++                final TaskSnapshot snapshot = snapshotOfLocked(item);
++                snapshots.add(snapshot);
++                if (isLiveStage(item.stage)) {
++                    final String sig = snapshot.stage + "|" + snapshot.queuePosition
++                            + "|" + snapshot.blockedByTitle;
++                    final String oldSig = LAST_QUEUE_INFO.put(snapshot.taskId, sig);
++                    if ((current == null || !snapshot.taskId.equals(current.taskId))
++                            && !sig.equals(oldSig)) {
++                        BisubTaskNotifications.updateTask(appContext, snapshot);
++                    }
++                } else {
++                    LAST_QUEUE_INFO.remove(snapshot.taskId);
++                }
++            }
++            BisubTaskNotifications.updateSummary(appContext, snapshots);
++            if (QUEUE.hasActiveOrQueued()) {
++                BisubTaskService.ensureStarted(appContext);
++            } else {
++                BisubTaskService.stop(appContext);
++            }
++        } catch (final Exception e) {
++            BisubLog.w("Notification hook failed", e);
++        }
++    }
++
++    private void notifyTaskChanged(@Nullable final TaskRecord record) {
++        synchronized (LISTENER_LOCK) {
++            notifyTaskChangedLocked(record);
++        }
++    }
++
+     /**
+      * Loads the completed cache, proofreads it on a copy and commits the
+      * reviewed cache + {@code .reviewed} marker only when every window
+-     * succeeded. Runs on a coordinator thread.
++     * succeeded. Failure/cancel never writes any file.
+      */
+-    private boolean proofreadTarget(@NonNull final CacheTarget target) throws IOException {
++    @NonNull
++    private ProofreadOutcome proofreadTarget(@NonNull final CacheTarget target,
++                                             @NonNull final TaskRecord record)
++            throws IOException {
+         final String content = new String(Files.readAllBytes(target.cacheFile.toPath()),
+                 StandardCharsets.UTF_8);
+         final BisubProofreadLogic.ReviewSnapshot snapshot =
+@@ -740,13 +1433,18 @@ public final class BisubManager {
+         if (snapshot == null) {
+             throw new IOException("Cached bilingual subtitle is incomplete or unreadable");
+         }
+-        final long deadline = System.currentTimeMillis() + PROOFREAD_BUDGET_MS;
++        final long deadline = System.currentTimeMillis()
++                + BisubProofreadLogic.proofreadBudgetMs(snapshot.sources.size());
+         final ProofreadOutcome outcome = runProofread(target, snapshot.sources,
+-                snapshot.translations, target.videoTitle, deadline);
+-        if (!outcome.complete) {
+-            BisubLog.w("Proofread: video " + target.videoId
+-                    + " incomplete; cache and reviewed marker kept unchanged");
+-            return false;
++                snapshot.translations, target.videoTitle, deadline, record);
++        if (outcome.cancelled || !outcome.complete) {
++            if (!outcome.cancelled) {
++                BisubLog.w("Proofread: video " + target.videoId
++                        + " incomplete; cache and reviewed marker kept unchanged"
++                        + (outcome.failure == null ? ""
++                        : " (" + outcome.failure.kind + ")"));
++            }
++            return outcome;
+         }
+         if (outcome.changed > 0) {
+             atomicWriteCache(target.cacheFile,
+@@ -766,260 +1464,644 @@ public final class BisubManager {
+         }
+         BisubLog.i("Proofread: video " + target.videoId + " done - "
+                 + outcome.changed + " line(s) changed");
+-        return true;
++        record.reviewed = true;
++        record.changed = outcome.changed;
++        return outcome;
+     }
+ 
+     /**
+-     * Runs the proofread on a copy of the base translations and returns an
+-     * outcome; the base map is never modified.
++     * Runs the proofread on a copy of the base translations. Progress advances
++     * in completion order by successfully reviewed lines; failed top-level
++     * windows get one bounded fallback pass (chunks of at most 15 lines) when
++     * eligible. The base map is never modified; only complete outcomes are
++     * committed by the caller.
+      */
+     @NonNull
+     private ProofreadOutcome runProofread(@NonNull final CacheTarget target,
+                                           @NonNull final List<String> sources,
+                                           @NonNull final Map<String, String> base,
+                                           @Nullable final String title,
+-                                          final long deadline) {
++                                          final long deadline,
++                                          @NonNull final TaskRecord record) {
+         final LinkedHashMap<String, String> candidate = new LinkedHashMap<>(base);
+         final List<BisubProofreadLogic.ReviewWindow> windows =
+                 BisubProofreadLogic.buildReviewWindows(sources, candidate, title);
++        final int totalLines = sources.size();
++        synchronized (LISTENER_LOCK) {
++            record.total = totalLines;
++            record.windowsTotal = windows.size();
++            record.updatedAt = System.currentTimeMillis();
++            notifyTaskChangedLocked(record);
++        }
+         if (windows.isEmpty()) {
+-            return new ProofreadOutcome(true, 0, candidate);
++            return new ProofreadOutcome(true, false, 0, candidate, null, 0, totalLines);
+         }
+-        final int concurrency = Math.max(1,
+-                Math.min(target.cfg.concurrency, windows.size()));
++        final int concurrency = Math.max(1, Math.min(PROOFREAD_MAX_CONCURRENCY,
++                Math.min(target.cfg.concurrency, windows.size())));
+         final ExecutorService pool = Executors.newFixedThreadPool(concurrency, runnable -> {
+             final Thread thread = new Thread(runnable, "bisub-proofread");
+             thread.setDaemon(true);
+             return thread;
+         });
+-        final AtomicBoolean reviewAborted = new AtomicBoolean(false);
+-        final List<Future<ReviewJobResult>> futures = new ArrayList<>(windows.size());
+-        boolean complete = true;
+-        int changed = 0;
+-        int done = 0;
++        final AtomicBoolean aborted = new AtomicBoolean(false);
++        final Map<Integer, WindowOutcome> outcomes = new HashMap<>();
++        final List<Integer> failed = new ArrayList<>();
++        int completedWindows = 0;
++        int successLines = 0;
++        boolean interrupted = false;
++        Throwable executionFailure = null;
+         try {
+-            for (final BisubProofreadLogic.ReviewWindow window : windows) {
+-                futures.add(pool.submit(new ReviewJob(window, target.cfg, deadline,
+-                        reviewAborted)));
++            final CompletionService<WindowOutcome> completion =
++                    new ExecutorCompletionService<>(pool);
++            for (int i = 0; i < windows.size(); i++) {
++                completion.submit(new WindowTask(i, new ReviewJob(windows.get(i),
++                        target.cfg, deadline, aborted, record, i, false),
++                        windows.get(i).sources.size()));
+             }
+-            pool.shutdown();
+-            for (int index = 0; index < futures.size(); index++) {
+-                ReviewJobResult result = null;
++            while (completedWindows < windows.size() && !record.cancelRequested) {
++                final WindowOutcome outcome;
+                 try {
+-                    result = futures.get(index).get();
++                    outcome = completion.take().get();
+                 } catch (final InterruptedException e) {
+                     Thread.currentThread().interrupt();
+-                    complete = false;
++                    interrupted = true;
+                     break;
+                 } catch (final ExecutionException e) {
+-                    Log.w(TAG, "Proofread window execution failed", e.getCause());
+-                    complete = false;
++                    executionFailure = e.getCause() == null ? e : e.getCause();
++                    Log.w(TAG, "Proofread window execution failed", executionFailure);
++                    break;
+                 }
+-                done++;
+-                if (result == null || !result.success) {
+-                    complete = false;
++                outcomes.put(outcome.index, outcome);
++                completedWindows++;
++                if (outcome.result.success) {
++                    successLines += outcome.lines;
+                 } else {
+-                    changed += BisubProofreadLogic.applyReviewChanges(candidate,
+-                            windows.get(index).sources, result.changes);
++                    failed.add(outcome.index);
++                }
++                updateProofreadProgress(record, successLines, totalLines,
++                        completedWindows, windows.size(), false);
++            }
++            // Fallback pass: only failed windows eligible for smaller chunks.
++            if (!interrupted && !record.cancelRequested && !aborted.get()
++                    && !failed.isEmpty() && System.currentTimeMillis() < deadline) {
++                final List<Integer> eligible = new ArrayList<>();
++                for (final Integer index : failed) {
++                    final WindowOutcome outcome = outcomes.get(index);
++                    if (outcome != null && outcome.result.failure != null
++                            && BisubFailure.shouldFallback(
++                            outcome.result.failure.kind)) {
++                        eligible.add(index);
++                    }
++                }
++                if (!eligible.isEmpty()) {
++                    notifyProofreadRetrying(record, true);
++                    final CompletionService<WindowOutcome> fallback =
++                            new ExecutorCompletionService<>(pool);
++                    for (final Integer index : eligible) {
++                        final BisubProofreadLogic.ReviewWindow window = windows.get(index);
++                        fallback.submit(new WindowTask(index, new ReviewJob(window,
++                                target.cfg, deadline, aborted, record, index, true),
++                                window.sources.size()));
++                    }
++                    int remaining = eligible.size();
++                    while (remaining > 0 && !record.cancelRequested) {
++                        final WindowOutcome outcome;
++                        try {
++                            outcome = fallback.take().get();
++                        } catch (final InterruptedException e) {
++                            Thread.currentThread().interrupt();
++                            interrupted = true;
++                            break;
++                        } catch (final ExecutionException e) {
++                            executionFailure = e.getCause() == null ? e : e.getCause();
++                            Log.w(TAG, "Proofread fallback window failed",
++                                    executionFailure);
++                            break;
++                        }
++                        remaining--;
++                        outcomes.put(outcome.index, outcome);
++                        if (outcome.result.success) {
++                            successLines += outcome.lines;
++                            failed.remove(Integer.valueOf(outcome.index));
++                        }
++                        updateProofreadProgress(record, successLines, totalLines,
++                                completedWindows, windows.size(), remaining > 0);
++                    }
++                    notifyProofreadRetrying(record, false);
+                 }
+-                notifyProofreadProgress(target.cacheKey, done, futures.size());
+             }
+         } finally {
+             pool.shutdownNow();
+         }
+-        if (reviewAborted.get() || done < windows.size()) {
+-            complete = false;
++        final boolean cancelled = record.cancelRequested;
++        final boolean complete = !cancelled && !interrupted
++                && executionFailure == null && !aborted.get() && failed.isEmpty()
++                && completedWindows == windows.size();
++        int changed = 0;
++        if (!cancelled) {
++            for (int i = 0; i < windows.size(); i++) {
++                final WindowOutcome outcome = outcomes.get(i);
++                if (outcome != null && outcome.result.success) {
++                    changed += BisubProofreadLogic.applyReviewChanges(candidate,
++                            windows.get(i).sources, outcome.result.changes);
++                }
++            }
++        }
++        BisubFailure failure = null;
++        if (!complete) {
++            failed.sort(Integer::compareTo);
++            Integer failureIndex = null;
++            for (final Integer index : failed) {
++                final WindowOutcome outcome = outcomes.get(index);
++                if (outcome != null && outcome.result.failure != null
++                        && outcome.result.failure.kind
++                        == BisubFailure.Kind.CONFIG_REJECTED) {
++                    failureIndex = index;
++                    break;
++                }
++            }
++            if (failureIndex == null) {
++                for (final Integer index : failed) {
++                    final WindowOutcome outcome = outcomes.get(index);
++                    if (outcome != null && outcome.result.failure != null) {
++                        failureIndex = index;
++                        break;
++                    }
++                }
++            }
++            if (failureIndex != null) {
++                final WindowOutcome outcome = outcomes.get(failureIndex);
++                failure = withWindow(outcome.result.failure, failureIndex + 1,
++                        windows.size(), failed.size());
++            }
++            if (failure == null) {
++                if (cancelled) {
++                    failure = BisubFailure.cancelled();
++                } else if (executionFailure != null) {
++                    failure = classifyThrowable(executionFailure);
++                } else if (System.currentTimeMillis() >= deadline) {
++                    failure = new BisubFailure(BisubFailure.Kind.TIMEOUT,
++                            "budget exhausted", 0, windows.size(), failed.size(),
++                            PROOFREAD_MAX_ATTEMPTS, 0, null);
++                } else {
++                    failure = new BisubFailure(BisubFailure.Kind.UNKNOWN,
++                            "proofread incomplete", 0, windows.size(), failed.size(),
++                            PROOFREAD_MAX_ATTEMPTS, 0, null);
++                }
++            }
++        }
++        return new ProofreadOutcome(complete, cancelled, changed, candidate, failure,
++                failed.size(), totalLines);
++    }
++
++    @NonNull
++    private static BisubFailure withWindow(@NonNull final BisubFailure failure,
++                                           final int windowIndex,
++                                           final int windowCount,
++                                           final int failedWindows) {
++        return new BisubFailure(failure.kind, failure.detail, windowIndex,
++                windowCount, Math.max(1, failedWindows), failure.attempt,
++                failure.httpCode, failure.rawExcerpt);
++    }
++
++    /**
++     * Formats the full structured failure for the debug log / last-failure
++     * dump: kind + detail plus window/attempt/HTTP and a bounded raw excerpt.
++     */
++    @NonNull
++    private static String failureLogDetail(@NonNull final BisubFailure failure) {
++        final StringBuilder sb = new StringBuilder();
++        sb.append(failure.kind).append(" - ").append(failure.detail);
++        if (failure.windowIndex > 0 || failure.windowCount > 0) {
++            sb.append(" | window=").append(failure.windowIndex)
++                    .append('/').append(failure.windowCount);
++        }
++        if (failure.failedWindows > 0) {
++            sb.append(" | failedWindows=").append(failure.failedWindows);
++        }
++        if (failure.attempt > 0) {
++            sb.append(" | attempt=").append(failure.attempt);
++        }
++        if (failure.httpCode > 0) {
++            sb.append(" | http=").append(failure.httpCode);
++        }
++        if (failure.rawExcerpt != null && !failure.rawExcerpt.isEmpty()) {
++            sb.append(" | raw=").append(failure.rawExcerpt);
++        }
++        return sb.toString();
++    }
++
++    /** Completion-service payload for one top-level window. */
++    private static final class WindowTask implements Callable<WindowOutcome> {
++        final int index;
++        @NonNull final ReviewJob job;
++        final int lines;
++
++        WindowTask(final int index, @NonNull final ReviewJob job, final int lines) {
++            this.index = index;
++            this.job = job;
++            this.lines = lines;
++        }
++
++        @Override
++        public WindowOutcome call() {
++            return new WindowOutcome(index, job.call(), lines);
++        }
++    }
++
++    private static final class WindowOutcome {
++        final int index;
++        @NonNull final ReviewJobResult result;
++        final int lines;
++
++        WindowOutcome(final int index, @NonNull final ReviewJobResult result,
++                      final int lines) {
++            this.index = index;
++            this.result = result;
++            this.lines = lines;
+         }
+-        return new ProofreadOutcome(complete, changed, candidate);
+     }
+ 
+-    /** Result of one proofread window (local 1-based indices). */
++    /** Result of one proofread window/sub-window (local 1-based indices). */
+     private static final class ReviewJobResult {
+         final boolean success;
+         @NonNull final Map<Integer, String> changes;
++        final int lines;
++        @Nullable final BisubFailure failure;
+ 
+         private ReviewJobResult(final boolean success,
+-                                @NonNull final Map<Integer, String> changes) {
++                                @NonNull final Map<Integer, String> changes,
++                                final int lines,
++                                @Nullable final BisubFailure failure) {
+             this.success = success;
+             this.changes = changes;
++            this.lines = lines;
++            this.failure = failure;
+         }
+ 
+         @NonNull
+-        static ReviewJobResult success(@NonNull final Map<Integer, String> changes) {
+-            return new ReviewJobResult(true, changes);
++        static ReviewJobResult success(@NonNull final Map<Integer, String> changes,
++                                       final int lines) {
++            return new ReviewJobResult(true, changes, lines, null);
+         }
+ 
+         @NonNull
+-        static ReviewJobResult fail() {
+-            return new ReviewJobResult(false, Collections.emptyMap());
++        static ReviewJobResult fail(@Nullable final BisubFailure failure) {
++            return new ReviewJobResult(false, Collections.emptyMap(), 0, failure);
+         }
+     }
+ 
+-    /** Outcome of a proofread run; candidate is only used when complete. */
++    /** Outcome of a proofread run; candidate is committed only when complete. */
+     private static final class ProofreadOutcome {
+         final boolean complete;
++        final boolean cancelled;
+         final int changed;
+         @NonNull final Map<String, String> candidate;
++        @Nullable final BisubFailure failure;
++        final int failedWindows;
++        final int totalLines;
+ 
+-        ProofreadOutcome(final boolean complete, final int changed,
+-                         @NonNull final Map<String, String> candidate) {
++        @SuppressWarnings("checkstyle:ParameterNumber")
++        ProofreadOutcome(final boolean complete, final boolean cancelled,
++                         final int changed, @NonNull final Map<String, String> candidate,
++                         @Nullable final BisubFailure failure,
++                         final int failedWindows, final int totalLines) {
+             this.complete = complete;
++            this.cancelled = cancelled;
+             this.changed = changed;
+             this.candidate = candidate;
++            this.failure = failure;
++            this.failedWindows = failedWindows;
++            this.totalLines = totalLines;
+         }
+     }
+ 
+     /**
+-     * One proofread window job with bounded retries and recursive splitting
+-     * on truncation/context-limit errors. Mirrors {@link BatchJob}.
++     * One proofread window job with HTTP-aware retries, repair prompts,
++     * truncation/timeout bisection, bounded fallback splitting and
++     * cooperative cancellation. Never throws checked errors to the pool.
+      */
+     private static final class ReviewJob implements Callable<ReviewJobResult> {
+         @NonNull private final BisubProofreadLogic.ReviewWindow window;
+         @NonNull private final BisubPrefs.Config cfg;
+         private final long deadline;
+         @NonNull private final AtomicBoolean aborted;
++        @NonNull private final TaskRecord record;
++        private final int topIndex;
++        private final boolean fallback;
+ 
+         ReviewJob(@NonNull final BisubProofreadLogic.ReviewWindow window,
+-                  @NonNull final BisubPrefs.Config cfg, final long deadline,
+-                  @NonNull final AtomicBoolean aborted) {
++                  @NonNull final BisubPrefs.Config cfg,
++                  final long deadline,
++                  @NonNull final AtomicBoolean aborted,
++                  @NonNull final TaskRecord record,
++                  final int topIndex,
++                  final boolean fallback) {
+             this.window = window;
+             this.cfg = cfg;
+             this.deadline = deadline;
+             this.aborted = aborted;
++            this.record = record;
++            this.topIndex = topIndex;
++            this.fallback = fallback;
+         }
+ 
+         @Override
+         public ReviewJobResult call() {
+-            if (aborted.get() || System.currentTimeMillis() >= deadline) {
+-                return ReviewJobResult.fail();
++            if (isStopped()) {
++                return ReviewJobResult.fail(stoppedFailure());
+             }
+-            return runWindow(new ArrayList<>(window.sources), new ArrayList<>(window.drafts),
+-                    window.beforeSources, window.beforeDrafts,
+-                    window.afterSources, window.afterDrafts, window.title, 0);
++            if (fallback && window.sources.size() > FALLBACK_MAX_LINES) {
++                final List<BisubProofreadLogic.SplitWindow> children =
++                        BisubProofreadLogic.splitWindow(window, FALLBACK_MAX_LINES);
++                return runChildren(children, 0);
++            }
++            return runWindow(window, 0);
++        }
++
++        private boolean isStopped() {
++            return record.cancelRequested || aborted.get()
++                    || System.currentTimeMillis() >= deadline;
++        }
++
++        @Nullable
++        private BisubFailure stoppedFailure() {
++            if (record.cancelRequested) {
++                return BisubFailure.cancelled();
++            }
++            if (aborted.get()) {
++                return new BisubFailure(BisubFailure.Kind.CONFIG_REJECTED,
++                        "another window was rejected by the provider", 0, 0, 0,
++                        PROOFREAD_MAX_ATTEMPTS, 0, null);
++            }
++            if (System.currentTimeMillis() >= deadline) {
++                return new BisubFailure(BisubFailure.Kind.TIMEOUT,
++                        "budget exhausted", 0, 0, 0,
++                        PROOFREAD_MAX_ATTEMPTS, 0, null);
++            }
++            return BisubFailure.unknown("window stopped");
++        }
++
++        private boolean canSplit(@NonNull final BisubProofreadLogic.ReviewWindow current,
++                                 final int depth) {
++            return current.sources.size() > 1 && depth < PROOFREAD_MAX_SPLIT_DEPTH;
+         }
+ 
+         @NonNull
+-        private ReviewJobResult runWindow(@NonNull final List<String> sources,
+-                                          @NonNull final List<String> drafts,
+-                                          @NonNull final List<String> beforeSources,
+-                                          @NonNull final List<String> beforeDrafts,
+-                                          @NonNull final List<String> afterSources,
+-                                          @NonNull final List<String> afterDrafts,
+-                                          @Nullable final String title,
+-                                          final int depth) {
++        private ReviewJobResult splitHalves(
++                @NonNull final BisubProofreadLogic.ReviewWindow current,
++                final int depth) {
++            final int half = (current.sources.size() + 1) / 2;
++            final List<BisubProofreadLogic.SplitWindow> children =
++                    BisubProofreadLogic.splitWindow(current, half);
++            if (children.size() <= 1) {
++                return ReviewJobResult.fail(BisubFailure.unknown("cannot split window"));
++            }
++            return runChildren(children, depth + 1);
++        }
++
++        @NonNull
++        private ReviewJobResult runChildren(
++                @NonNull final List<BisubProofreadLogic.SplitWindow> children,
++                final int depth) {
++            final Map<Integer, String> merged = new LinkedHashMap<>();
++            int lines = 0;
++            for (final BisubProofreadLogic.SplitWindow child : children) {
++                final ReviewJobResult result = runWindow(child.window, depth);
++                if (!result.success) {
++                    return result;
++                }
++                for (final Map.Entry<Integer, String> entry : result.changes.entrySet()) {
++                    merged.put(entry.getKey() + child.lineOffset, entry.getValue());
++                }
++                lines += child.window.sources.size();
++            }
++            return ReviewJobResult.success(merged, lines);
++        }
++
++        @NonNull
++        private ReviewJobResult runWindow(
++                @NonNull final BisubProofreadLogic.ReviewWindow current,
++                final int depth) {
+             long waitMs = BATCH_RETRY_DELAY_MS;
++            String repairHint = null;
++            BisubFailure lastFailure = null;
+             for (int attempt = 1; attempt <= PROOFREAD_MAX_ATTEMPTS; attempt++) {
+-                if (aborted.get() || System.currentTimeMillis() >= deadline) {
+-                    return ReviewJobResult.fail();
++                if (isStopped()) {
++                    return ReviewJobResult.fail(lastFailure != null ? lastFailure
++                            : stoppedFailure());
+                 }
+                 if (attempt > 1) {
+-                    final long sleepMs = waitMs;
+-                    waitMs = BATCH_RETRY_DELAY_MS;
+-                    try {
+-                        Thread.sleep(sleepMs);
+-                    } catch (final InterruptedException e) {
+-                        Thread.currentThread().interrupt();
+-                        return ReviewJobResult.fail();
+-                    }
+-                    if (aborted.get() || System.currentTimeMillis() >= deadline) {
+-                        return ReviewJobResult.fail();
++                    if (waitMs > 0) {
++                        try {
++                            Thread.sleep(waitMs);
++                        } catch (final InterruptedException e) {
++                            Thread.currentThread().interrupt();
++                            return ReviewJobResult.fail(BisubFailure.unknown("interrupted"));
++                        }
++                        if (isStopped()) {
++                            return ReviewJobResult.fail(lastFailure != null ? lastFailure
++                                    : stoppedFailure());
++                        }
+                     }
++                    waitMs = BATCH_RETRY_DELAY_MS;
+                 }
+                 try {
+-                    final BisubProofreadLogic.ReviewWindow current =
+-                            new BisubProofreadLogic.ReviewWindow(sources, drafts,
+-                                    beforeSources, beforeDrafts, afterSources,
+-                                    afterDrafts, title);
+-                    return ReviewJobResult.success(
+-                            SubtitleTranslator.proofreadBatch(current, cfg));
++                    final Map<Integer, String> changes =
++                            SubtitleTranslator.proofreadBatch(current, cfg, repairHint);
++                    return ReviewJobResult.success(changes, current.sources.size());
++                } catch (final SubtitleTranslator.ProofreadParseException e) {
++                    lastFailure = new BisubFailure(e.failureKind, e.detail,
++                            0, 0, 0, attempt, 0, e.rawExcerpt);
++                    BisubLog.w("Proofread: window " + topIndex + " attempt " + attempt
++                            + " parse failed: " + e.failureKind + " - " + e.detail);
++                    if (attempt < PROOFREAD_MAX_ATTEMPTS) {
++                        repairHint = e.detail;
++                        waitMs = 0;
++                        continue;
++                    }
++                    if (canSplit(current, depth)) {
++                        return splitHalves(current, depth);
++                    }
++                    return ReviewJobResult.fail(lastFailure);
++                } catch (final SubtitleTranslator.TranslationTruncatedException e) {
++                    lastFailure = new BisubFailure(BisubFailure.Kind.TRUNCATED,
++                            safeMessage(e), 0, 0, 0, attempt,
++                            parseHttpCode(e.getMessage()), null);
++                    BisubLog.w("Proofread: window " + topIndex + " truncated ("
++                            + safeMessage(e) + ")");
++                    if (canSplit(current, depth)) {
++                        return splitHalves(current, depth);
++                    }
++                    return ReviewJobResult.fail(lastFailure);
+                 } catch (final SubtitleTranslator.TranslationConfigException e) {
+                     aborted.set(true);
+-                    Log.e(TAG, "Proofread provider rejected the request: " + e.getMessage());
+-                    BisubLog.e("Proofread: provider rejected the request: " + e.getMessage());
+-                    return ReviewJobResult.fail();
++                    final int http = parseHttpCode(e.getMessage());
++                    lastFailure = new BisubFailure(BisubFailure.Kind.CONFIG_REJECTED,
++                            safeMessage(e), 0, 0, 0, attempt, http, null);
++                    BisubLog.e("Proofread: provider rejected request: " + safeMessage(e));
++                    return ReviewJobResult.fail(lastFailure);
+                 } catch (final SubtitleTranslator.TranslationBusyException e) {
+-                    waitMs = Math.max(BATCH_RETRY_DELAY_MS,
+-                            Math.min(30000L, Math.max(0L, e.pauseMs)));
+-                    Log.w(TAG, "Proofread provider busy (attempt " + attempt + "), waiting "
+-                            + waitMs + " ms: " + e.getMessage());
+-                } catch (final SubtitleTranslator.TranslationTruncatedException e) {
+-                    if (sources.size() > 1 && depth < PROOFREAD_MAX_SPLIT_DEPTH) {
+-                        final int mid = sources.size() / 2;
+-                        // Context for the two children combines the parent's
+-                        // outer context with the sibling lines, keeping at
+-                        // most CONTEXT_LINES on each side.
+-                        final int localAfterCount = Math.min(sources.size() - mid,
+-                                BisubProofreadLogic.CONTEXT_LINES);
+-                        final List<String> leftAfterSources = new ArrayList<>(
+-                                sources.subList(mid, mid + localAfterCount));
+-                        final List<String> leftAfterDrafts = new ArrayList<>(
+-                                drafts.subList(mid, mid + localAfterCount));
+-                        final int extraAfter = BisubProofreadLogic.CONTEXT_LINES
+-                                - localAfterCount;
+-                        if (extraAfter > 0 && !afterSources.isEmpty()) {
+-                            final int take = Math.min(extraAfter, afterSources.size());
+-                            leftAfterSources.addAll(afterSources.subList(0, take));
+-                            leftAfterDrafts.addAll(afterDrafts.subList(0, take));
+-                        }
+-                        final ReviewJobResult left = runWindow(
+-                                new ArrayList<>(sources.subList(0, mid)),
+-                                new ArrayList<>(drafts.subList(0, mid)),
+-                                beforeSources, beforeDrafts,
+-                                leftAfterSources, leftAfterDrafts,
+-                                title, depth + 1);
+-                        if (!left.success) {
+-                            return ReviewJobResult.fail();
+-                        }
+-                        final int localBeforeCount = Math.min(mid,
+-                                BisubProofreadLogic.CONTEXT_LINES);
+-                        final List<String> rightBeforeSources = new ArrayList<>(
+-                                sources.subList(mid - localBeforeCount, mid));
+-                        final List<String> rightBeforeDrafts = new ArrayList<>(
+-                                drafts.subList(mid - localBeforeCount, mid));
+-                        final int extraBefore = BisubProofreadLogic.CONTEXT_LINES
+-                                - localBeforeCount;
+-                        if (extraBefore > 0 && !beforeSources.isEmpty()) {
+-                            final int take = Math.min(extraBefore, beforeSources.size());
+-                            rightBeforeSources.addAll(0, beforeSources.subList(
+-                                    beforeSources.size() - take, beforeSources.size()));
+-                            rightBeforeDrafts.addAll(0, beforeDrafts.subList(
+-                                    beforeDrafts.size() - take, beforeDrafts.size()));
+-                        }
+-                        final ReviewJobResult right = runWindow(
+-                                new ArrayList<>(sources.subList(mid, sources.size())),
+-                                new ArrayList<>(drafts.subList(mid, drafts.size())),
+-                                rightBeforeSources, rightBeforeDrafts,
+-                                afterSources, afterDrafts, title, depth + 1);
+-                        if (!right.success) {
+-                            return ReviewJobResult.fail();
+-                        }
+-                        final Map<Integer, String> merged = new LinkedHashMap<>();
+-                        for (final Map.Entry<Integer, String> entry : left.changes.entrySet()) {
+-                            merged.put(entry.getKey(), entry.getValue());
+-                        }
+-                        for (final Map.Entry<Integer, String> entry : right.changes.entrySet()) {
+-                            merged.put(entry.getKey() + mid, entry.getValue());
+-                        }
+-                        return ReviewJobResult.success(merged);
++                    final int http = parseHttpCode(e.getMessage());
++                    final BisubFailure.Kind kind = http == 408
++                            ? BisubFailure.Kind.TIMEOUT
++                            : http >= 500 ? BisubFailure.Kind.SERVER_ERROR
++                            : BisubFailure.Kind.RATE_LIMITED;
++                    lastFailure = new BisubFailure(kind, safeMessage(e), 0, 0, 0,
++                            attempt, http, null);
++                    BisubLog.w("Proofread: window " + topIndex + " busy (HTTP " + http
++                            + ", attempt " + attempt + ")");
++                    if (attempt < PROOFREAD_MAX_ATTEMPTS) {
++                        waitMs = Math.max(BATCH_RETRY_DELAY_MS,
++                                Math.min(30_000L, Math.max(0L, e.pauseMs)));
++                        continue;
++                    }
++                    return ReviewJobResult.fail(lastFailure);
++                } catch (final IOException e) {
++                    final BisubFailure.Kind kind = isTimeout(e)
++                            ? BisubFailure.Kind.TIMEOUT : BisubFailure.Kind.NETWORK_ERROR;
++                    lastFailure = new BisubFailure(kind, safeMessage(e), 0, 0, 0,
++                            attempt, 0, null);
++                    BisubLog.w("Proofread: window " + topIndex + " attempt " + attempt
++                            + " " + kind + ": " + safeMessage(e));
++                    if (attempt < PROOFREAD_MAX_ATTEMPTS) {
++                        waitMs = BATCH_RETRY_DELAY_MS;
++                        continue;
+                     }
+-                    Log.w(TAG, "Proofread reply truncated for " + sources.size()
+-                            + " line(s) at depth " + depth);
+-                    return ReviewJobResult.fail();
+-                } catch (final IOException | JSONException e) {
+-                    Log.w(TAG, "Proofread window attempt " + attempt + " failed: "
+-                            + e.getMessage());
+-                    BisubLog.w("Proofread: window attempt " + attempt + " failed: "
+-                            + e.getMessage());
++                    if (canSplit(current, depth)) {
++                        return splitHalves(current, depth);
++                    }
++                    return ReviewJobResult.fail(lastFailure);
++                } catch (final JSONException e) {
++                    lastFailure = new BisubFailure(BisubFailure.Kind.PARSE_ERROR,
++                            safeMessage(e), 0, 0, 0, attempt, 0, null);
++                    if (attempt < PROOFREAD_MAX_ATTEMPTS) {
++                        repairHint = safeMessage(e);
++                        waitMs = 0;
++                        continue;
++                    }
++                    if (canSplit(current, depth)) {
++                        return splitHalves(current, depth);
++                    }
++                    return ReviewJobResult.fail(lastFailure);
++                } catch (final Throwable t) {
++                    Log.w(TAG, "Proofread window failed unexpectedly", t);
++                    return ReviewJobResult.fail(classifyThrowable(t));
+                 }
+             }
+-            return ReviewJobResult.fail();
++            return ReviewJobResult.fail(lastFailure != null ? lastFailure
++                    : BisubFailure.unknown("proofread attempts exhausted"));
++        }
++    }
++
++    @NonNull
++    private static BisubFailure classifyThrowable(@Nullable final Throwable t) {
++        if (t == null) {
++            return BisubFailure.unknown("null failure");
++        }
++        if (t instanceof SubtitleTranslator.ProofreadParseException) {
++            final SubtitleTranslator.ProofreadParseException pe =
++                    (SubtitleTranslator.ProofreadParseException) t;
++            return new BisubFailure(pe.failureKind, pe.detail, 0, 0, 0, 0, 0,
++                    pe.rawExcerpt);
++        }
++        final String message = safeMessage(t);
++        final int http = parseHttpCode(message);
++        if (t instanceof SubtitleTranslator.TranslationConfigException) {
++            return new BisubFailure(BisubFailure.Kind.CONFIG_REJECTED, message,
++                    0, 0, 0, 0, http, null);
++        }
++        if (t instanceof SubtitleTranslator.TranslationBusyException) {
++            final BisubFailure.Kind kind = http == 408
++                    ? BisubFailure.Kind.TIMEOUT
++                    : http >= 500 ? BisubFailure.Kind.SERVER_ERROR
++                    : BisubFailure.Kind.RATE_LIMITED;
++            return new BisubFailure(kind, message, 0, 0, 0, 0, http, null);
++        }
++        if (t instanceof SubtitleTranslator.TranslationTruncatedException) {
++            return new BisubFailure(BisubFailure.Kind.TRUNCATED, message,
++                    0, 0, 0, 0, http, null);
++        }
++        if (isTimeout(t)) {
++            return new BisubFailure(BisubFailure.Kind.TIMEOUT, message,
++                    0, 0, 0, 0, 0, null);
++        }
++        if (t instanceof JSONException) {
++            return new BisubFailure(BisubFailure.Kind.PARSE_ERROR, message,
++                    0, 0, 0, 0, 0, null);
++        }
++        if (t instanceof IOException) {
++            final String lower = message.toLowerCase(Locale.ROOT);
++            if (lower.contains("parsed") || lower.contains("parse")) {
++                return new BisubFailure(BisubFailure.Kind.PARSE_ERROR, message,
++                        0, 0, 0, 0, 0, null);
++            }
++            if (lower.contains("cached bilingual") || lower.contains("cache file")
++                    || lower.contains("subtitle file") || lower.contains("write")
++                    || lower.contains("read")) {
++                return new BisubFailure(BisubFailure.Kind.CACHE_IO, message,
++                        0, 0, 0, 0, 0, null);
++            }
++            return new BisubFailure(BisubFailure.Kind.NETWORK_ERROR, message,
++                    0, 0, 0, 0, 0, null);
+         }
++        return new BisubFailure(BisubFailure.Kind.UNKNOWN, message,
++                0, 0, 0, 0, 0, null);
+     }
+ 
+-    /** Shows the automatic-proofread failure toast; the draft stays usable. */
+-    private void notifyAutoProofreadFailed() {
+-        MAIN.post(() -> Toast.makeText(appContext,
+-                R.string.bisub_toast_proofread_auto_failed, Toast.LENGTH_LONG).show());
++    private static boolean isTimeout(@NonNull final Throwable t) {
++        Throwable cur = t;
++        int guard = 0;
++        while (cur != null && guard++ < 8) {
++            if (cur instanceof SocketTimeoutException
++                    || cur instanceof InterruptedIOException) {
++                return true;
++            }
++            final String message = cur.getMessage();
++            if (message != null) {
++                final String lower = message.toLowerCase(Locale.ROOT);
++                if (lower.contains("timeout") || lower.contains("timed out")) {
++                    return true;
++                }
++            }
++            cur = cur.getCause();
++        }
++        return false;
++    }
++
++    private static int parseHttpCode(@Nullable final String message) {
++        if (message == null) {
++            return 0;
++        }
++        final int at = message.indexOf("HTTP ");
++        if (at < 0 || at + 8 > message.length()) {
++            return 0;
++        }
++        int pos = at + 5;
++        int code = 0;
++        int digits = 0;
++        while (pos < message.length() && digits < 3) {
++            final char c = message.charAt(pos);
++            if (c < '0' || c > '9') {
++                break;
++            }
++            code = code * 10 + (c - '0');
++            digits++;
++            pos++;
++        }
++        return digits == 3 ? code : 0;
++    }
++
++    @NonNull
++    private static String safeMessage(@Nullable final Throwable t) {
++        if (t == null) {
++            return "";
++        }
++        final String raw = t.getMessage();
++        final String text = raw == null || raw.trim().isEmpty()
++                ? t.getClass().getSimpleName() : raw.trim();
++        final String oneLine = text.replace('\n', ' ').replace('\r', ' ');
++        return oneLine.length() <= 200 ? oneLine : oneLine.substring(0, 200) + "…";
+     }
+ 
+     /**
+@@ -1042,7 +2124,7 @@ public final class BisubManager {
+         }
+         final CacheTarget chosen =
+                 resolveCacheTarget(info, BisubPrefs.configOf(appContext, profile));
+-        if (chosen != null && REVIEW_IN_FLIGHT.containsKey(chosen.cacheKey)) {
++        if (chosen != null && hasProofreadingWork(chosen.cacheKey)) {
+             BisubLog.w("Translation: refusing profile switch; its cache is proofreading");
+             return false;
+         }
+@@ -1349,9 +2431,9 @@ public final class BisubManager {
+      * @return whether the subtitle file is gone
+      */
+     public boolean deleteCachedSubtitle(@NonNull final CachedSubtitle entry) {
+-        if (REVIEW_IN_FLIGHT.containsKey(cacheKeyOfVttFile(entry.file))) {
++        if (QUEUE.hasActiveOrQueuedForCacheKey(cacheKeyOfVttFile(entry.file))) {
+             BisubLog.w("Cache: refusing to delete " + entry.file.getName()
+-                    + " while proofreading");
++                    + " while a task is active or queued");
+             return false;
+         }
+         sibling(entry.file, ".done").delete();
+@@ -1492,7 +2574,8 @@ public final class BisubManager {
+      * @param listener the listener to register
+      */
+     private static void registerListener(@NonNull final CacheTarget target,
+-                                         @NonNull final ButtonListener listener) {
++                                         @NonNull final ButtonListener listener,
++                                         final boolean replayQueued) {
+         synchronized (LISTENER_LOCK) {
+             final CopyOnWriteArrayList<ButtonListener> list = LISTENERS.computeIfAbsent(
+                     target.cacheKey, key -> new CopyOnWriteArrayList<>());
+@@ -1500,27 +2583,50 @@ public final class BisubManager {
+             // otherwise it would receive every callback twice.
+             list.remove(listener);
+             list.add(listener);
+-            if (REVIEW_IN_FLIGHT.containsKey(target.cacheKey)) {
+-                final int[] reviewProgress = LAST_REVIEW_PROGRESS.get(target.cacheKey);
+-                if (reviewProgress != null) {
+-                    MAIN.post(() -> listener.onProofreadProgress(
+-                            reviewProgress[0], reviewProgress[1]));
+-                } else {
+-                    MAIN.post(listener::onProofreadStarting);
++            final TaskRecord record = findActiveOrQueued(target.cacheKey);
++            if (record != null) {
++                switch (record.stage) {
++                    case QUEUED:
++                        if (replayQueued) {
++                            final boolean proofread = record.kind()
++                                    == BisubTaskQueue.Kind.PROOFREAD;
++                            MAIN.post(() -> listener.onQueued(proofread));
++                        }
++                        return;
++                    case TRANSLATING:
++                        if (record.done > 0 && record.total > 0) {
++                            final int done = record.done;
++                            final int total = record.total;
++                            MAIN.post(() -> listener.onProgress(done, total));
++                        } else {
++                            MAIN.post(listener::onStarting);
++                        }
++                        return;
++                    case PROOFREADING:
++                        if (record.total > 0 && record.done > 0) {
++                            final int done = record.done;
++                            final int total = record.total;
++                            MAIN.post(() -> listener.onProofreadProgress(done, total));
++                        } else {
++                            MAIN.post(listener::onProofreadStarting);
++                        }
++                        if (record.fallbackRetry) {
++                            MAIN.post(() -> listener.onProofreadRetrying(true));
++                        }
++                        return;
++                    default:
++                        break;
+                 }
+-                return;
+             }
+             if (isDone(target)) {
+-                // The proofread/translation finished between the caller's
+-                // check and this registration: it already removed its
+-                // previous listeners, so give the new listener the terminal
+-                // replay directly (never a late progress replay).
+-                MAIN.post(() -> listener.onFinished(true));
++                MAIN.post(() -> listener.onFinished(true, null));
+                 return;
+             }
+-            final int[] progress = LAST_PROGRESS.get(target.cacheKey);
+-            if (progress != null) {
+-                MAIN.post(() -> listener.onProgress(progress[0], progress[1]));
++            final TaskRecord last = latestTranslationRecord(target.cacheKey);
++            if (last != null && last.stage == TaskStage.FAILED
++                    && last.failure != null
++                    && last.failure.kind != BisubFailure.Kind.CANCELLED) {
++                MAIN.post(() -> listener.onFinished(false, null));
+             }
+         }
+     }
+@@ -1534,7 +2640,8 @@ public final class BisubManager {
+      * @param target the cache target to produce
+      * @throws IOException when downloading or writing fails
+      */
+-    private void generateAndCache(@NonNull final CacheTarget target) throws IOException {
++    private void generateAndCache(@NonNull final CacheTarget target,
++                                  @NonNull final TaskRecord record) throws IOException {
+         final long deadline = System.currentTimeMillis() + TOTAL_BUDGET_MS;
+         // A regeneration invalidates any earlier reviewed state; the marker is
+         // only rewritten below after the new translation (and optional
+@@ -1556,8 +2663,7 @@ public final class BisubManager {
+                     + target.source.isAutoGenerated() + ", downloaded "
+                     + original.length() + " chars)");
+             BisubLog.persistLastFailure(appContext);
+-            notifyFinished(target.cacheKey, false);
+-            return;
++            throw new IOException("Subtitle track could not be parsed into any cues");
+         }
+         // Auto-generated tracks use rolling windows: adjacent cues overlap in
+         // time and often repeat the same text, which a subtitle renderer draws
+@@ -1643,7 +2749,7 @@ public final class BisubManager {
+                 + " target lines (" + toTranslate.size() + " to request) split into "
+                 + futures.size() + " batch(es)");
+         if (translatedCount > 0) {
+-            notifyProgress(target.cacheKey, translatedCount, totalTarget);
++            updateTranslationProgress(record, translatedCount, totalTarget);
+         }
+ 
+         // Results are merged strictly in submission order, even though the
+@@ -1671,7 +2777,7 @@ public final class BisubManager {
+             translationMap.putAll(part);
+             atomicWriteCache(target.cacheFile, VttParser.composeBilingual(cues, translationMap));
+             translatedCount = totalTarget - missingTexts(targetTexts, translationMap).size();
+-            notifyProgress(target.cacheKey, translatedCount, totalTarget);
++            updateTranslationProgress(record, translatedCount, totalTarget);
+             Log.i(TAG, "Bilingual subtitle progress: " + translatedCount + "/"
+                     + totalTarget + " unique lines translated");
+             BisubLog.i("Translation: video " + target.videoId + " progress "
+@@ -1705,7 +2811,7 @@ public final class BisubManager {
+                                 VttParser.composeBilingual(cues, translationMap));
+                         translatedCount = totalTarget
+                                 - missingTexts(targetTexts, translationMap).size();
+-                        notifyProgress(target.cacheKey, translatedCount, totalTarget);
++                        updateTranslationProgress(record, translatedCount, totalTarget);
+                     }
+                 }
+                 missing = missingTexts(targetTexts, translationMap);
+@@ -1745,7 +2851,9 @@ public final class BisubManager {
+         boolean reviewed = false;
+         if (target.cfg.autoProofread
+                 && !SubtitleTranslator.isTraditionalEngine(target.cfg.provider)) {
+-            reviewed = runAutoProofread(target, targetTexts, translationMap, cues);
++            final BisubFailure reviewFailure = runAutoProofread(target, targetTexts,
++                    translationMap, cues, record);
++            reviewed = reviewFailure == null;
+         }
+         writeMetaQuietly(target, translatedCount, cues.size());
+         if (reviewed) {
+@@ -1760,7 +2868,6 @@ public final class BisubManager {
+             }
+         }
+         atomicWriteCache(target.doneFile, "");
+-        notifyFinished(target.cacheKey, true);
+         Log.i(TAG, "Bilingual subtitles generated: " + translatedCount + "/"
+                 + totalTarget + " lines translated (" + target.cacheFile.getName() + ")");
+         BisubLog.i("Translation: video " + target.videoId + " done - " + translatedCount
+@@ -1771,25 +2878,42 @@ public final class BisubManager {
+ 
+     /**
+      * Runs the opt-in proofread over a freshly completed translation while it
+-     * is still held in memory. Returns true only when every window succeeded;
+-     * on failure the draft map is left untouched and the user gets a toast.
+-     * The reviewed marker is written by the caller after the metadata sidecar.
+-     */
+-    private boolean runAutoProofread(@NonNull final CacheTarget target,
+-                                     @NonNull final List<String> targetTexts,
+-                                     @NonNull final Map<String, String> translationMap,
+-                                     @NonNull final List<VttParser.Cue> cues) {
+-        final String key = target.cacheKey;
+-        if (REVIEW_IN_FLIGHT.putIfAbsent(key, Boolean.TRUE) != null) {
+-            BisubLog.w("Proofread: automatic pass skipped; another proofread is running");
+-            return false;
++     * is still held in memory. Returns null on success or the failure on
++     * failure/cancel; the draft map is only replaced when every window
++     * succeeded. The reviewed marker is written by the caller after .meta.
++     */
++    @Nullable
++    private BisubFailure runAutoProofread(@NonNull final CacheTarget target,
++                                          @NonNull final List<String> targetTexts,
++                                          @NonNull final Map<String, String> translationMap,
++                                          @NonNull final List<VttParser.Cue> cues,
++                                          @NonNull final TaskRecord record) {
++        synchronized (LISTENER_LOCK) {
++            record.stage = TaskStage.PROOFREADING;
++            record.autoProofread = true;
++            record.done = 0;
++            record.total = targetTexts.size();
++            record.windowsDone = 0;
++            record.windowsTotal = 0;
++            record.fallbackRetry = false;
++            record.updatedAt = System.currentTimeMillis();
++            final List<ButtonListener> audience = listenersOf(record.cacheKey());
++            if (audience != null) {
++                MAIN.post(() -> {
++                    for (final ButtonListener listener : audience) {
++                        listener.onProofreadStarting();
++                    }
++                });
++            }
++            notifyTaskChangedLocked(record);
+         }
++        BisubLog.i("Proofread: automatic pass for video " + target.videoId
++                + " (" + targetTexts.size() + " lines)");
++        final long deadline = System.currentTimeMillis()
++                + BisubProofreadLogic.proofreadBudgetMs(targetTexts.size());
+         try {
+-            BisubLog.i("Proofread: automatic pass for video " + target.videoId
+-                    + " (" + targetTexts.size() + " lines)");
+             final ProofreadOutcome outcome = runProofread(target, targetTexts,
+-                    translationMap, target.videoTitle,
+-                    System.currentTimeMillis() + PROOFREAD_BUDGET_MS);
++                    translationMap, target.videoTitle, deadline, record);
+             if (outcome.complete) {
+                 translationMap.clear();
+                 translationMap.putAll(outcome.candidate);
+@@ -1797,28 +2921,37 @@ public final class BisubManager {
+                     atomicWriteCache(target.cacheFile,
+                             VttParser.composeBilingual(cues, translationMap));
+                 }
++                record.reviewed = true;
++                record.changed = outcome.changed;
++                record.reviewFailure = null;
+                 BisubLog.i("Proofread: automatic pass for video " + target.videoId
+                         + " done - " + outcome.changed + " line(s) changed");
+-                return true;
++                notifyAutoProofreadFinished(record, true, null);
++                return null;
+             }
+-            BisubLog.w("Proofread: automatic pass for video " + target.videoId
+-                    + " incomplete; draft kept");
+-            notifyAutoProofreadFailed();
+-            return false;
++            final BisubFailure failure = outcome.failure != null
++                    ? outcome.failure : BisubFailure.unknown("auto proofread failed");
++            record.reviewFailure = failure;
++            record.reviewed = false;
++            BisubLog.e("Proofread: automatic pass for video " + target.videoId
++                    + " incomplete; draft kept (" + failureLogDetail(failure) + ")");
++            BisubLog.persistLastFailure(appContext);
++            notifyAutoProofreadFinished(record, false, failure);
++            return failure;
+         } catch (final Throwable t) {
++            final BisubFailure failure = classifyThrowable(t);
++            record.reviewFailure = failure;
++            record.reviewed = false;
+             Log.w(TAG, "Automatic proofread failed", t);
+             BisubLog.e("Proofread: automatic pass for video " + target.videoId
+-                    + " failed", t);
+-            notifyAutoProofreadFailed();
++                    + " failed: " + failureLogDetail(failure), t);
++            BisubLog.persistLastFailure(appContext);
++            notifyAutoProofreadFinished(record, false, failure);
+             if (t instanceof Error) {
+                 throw (Error) t;
+             }
+-            return false;
++            return failure;
+         }
+-        // REVIEW_IN_FLIGHT/LAST_REVIEW_PROGRESS stay set until the translation
+-        // worker commits .meta/.reviewed/.done and notifyFinished removes them
+-        // atomically, so a late attach/delete can never slip into the commit
+-        // gap (it would see isProofreading=false while .done is still absent).
+     }
+ 
+     @NonNull
+@@ -1873,19 +3006,15 @@ public final class BisubManager {
+         }
+     }
+ 
+-    /**
+-     * Forwards a progress update to every attached listener of a cache key,
+-     * on the main thread, and remembers it for listeners attaching later.
+-     *
+-     * @param cacheKey   the cache key the progress belongs to
+-     * @param translated unique lines translated so far
+-     * @param total      unique lines submitted overall
+-     */
+-    private static void notifyProgress(@NonNull final String cacheKey, final int translated,
+-                                       final int total) {
++    /** Updates translation progress and forwards it on the main thread. */
++    private void updateTranslationProgress(@NonNull final TaskRecord record,
++                                                  final int translated,
++                                                  final int total) {
+         synchronized (LISTENER_LOCK) {
+-            LAST_PROGRESS.put(cacheKey, new int[]{translated, total});
+-            final List<ButtonListener> list = LISTENERS.get(cacheKey);
++            record.done = translated;
++            record.total = total;
++            record.updatedAt = System.currentTimeMillis();
++            final List<ButtonListener> list = listenersOf(record.cacheKey());
+             if (list != null) {
+                 MAIN.post(() -> {
+                     for (final ButtonListener listener : list) {
+@@ -1893,77 +3022,69 @@ public final class BisubManager {
+                     }
+                 });
+             }
++            notifyTaskChangedLocked(record);
+         }
+     }
+ 
+-    /**
+-     * Ends the translation session of a cache key: forgets its progress and
+-     * delivers the final result to every attached listener, on the main
+-     * thread.
+-     *
+-     * @param cacheKey the cache key that finished
+-     * @param success  whether the complete bilingual file was written
+-     */
+-    private static void notifyFinished(@NonNull final String cacheKey, final boolean success) {
++    /** Updates proofread progress (successful lines in completion order). */
++    private void updateProofreadProgress(@NonNull final TaskRecord record,
++                                                final int reviewedLines,
++                                                final int totalLines,
++                                                final int windowsDone,
++                                                final int windowsTotal,
++                                                final boolean retrying) {
+         synchronized (LISTENER_LOCK) {
+-            // Translation completion also ends an automatic proofread that ran
+-            // inside generateAndCache; clear its state under the same lock that
+-            // gates listener registration/replay.
+-            REVIEW_IN_FLIGHT.remove(cacheKey);
+-            LAST_REVIEW_PROGRESS.remove(cacheKey);
+-            LAST_PROGRESS.remove(cacheKey);
+-            final List<ButtonListener> list = LISTENERS.remove(cacheKey);
++            record.done = reviewedLines;
++            record.total = totalLines;
++            record.windowsDone = windowsDone;
++            record.windowsTotal = windowsTotal;
++            record.fallbackRetry = retrying;
++            record.updatedAt = System.currentTimeMillis();
++            final List<ButtonListener> list = listenersOf(record.cacheKey());
+             if (list != null) {
+                 MAIN.post(() -> {
+                     for (final ButtonListener listener : list) {
+-                        listener.onFinished(success);
++                        listener.onProofreadProgress(reviewedLines, totalLines);
+                     }
+                 });
+             }
++            notifyTaskChangedLocked(record);
+         }
+     }
+ 
+-    /**
+-     * Records proofread progress and forwards it to attached listeners on the
+-     * main thread. Only top-level windows are counted.
+-     */
+-    private static void notifyProofreadProgress(@NonNull final String cacheKey,
+-                                               final int done, final int total) {
++    /** Toggles the retrying sub-state and forwards it to listeners. */
++    private void notifyProofreadRetrying(@NonNull final TaskRecord record,
++                                                final boolean retrying) {
+         synchronized (LISTENER_LOCK) {
+-            LAST_REVIEW_PROGRESS.put(cacheKey, new int[] {done, total});
+-            final List<ButtonListener> list = LISTENERS.get(cacheKey);
++            record.fallbackRetry = retrying;
++            record.updatedAt = System.currentTimeMillis();
++            final List<ButtonListener> list = listenersOf(record.cacheKey());
+             if (list != null) {
+                 MAIN.post(() -> {
+                     for (final ButtonListener listener : list) {
+-                        listener.onProofreadProgress(done, total);
++                        listener.onProofreadRetrying(retrying);
+                     }
+                 });
+             }
++            notifyTaskChangedLocked(record);
+         }
+     }
+ 
+-    /**
+-     * Ends a proofread session: forgets progress and removes listeners before
+-     * posting the terminal callback, so a stale listener cannot receive late
+-     * progress after completion.
+-     */
+-    private static void notifyProofreadFinished(@NonNull final String cacheKey,
+-                                                final boolean success) {
++    /** Broadcasts an automatic-proofread terminal event without unsubscribing. */
++    private void notifyAutoProofreadFinished(@NonNull final TaskRecord record,
++                                                    final boolean success,
++                                                    @Nullable final BisubFailure failure) {
+         synchronized (LISTENER_LOCK) {
+-            // write disk -> remove in-flight -> remove listeners -> post, all
+-            // under the registration lock so a listener attaching concurrently
+-            // either receives this callback or a clean onFinished(true) replay
+-            // from registerListener, never both and never a stale progress.
+-            REVIEW_IN_FLIGHT.remove(cacheKey);
+-            LAST_REVIEW_PROGRESS.remove(cacheKey);
+-            final List<ButtonListener> list = LISTENERS.remove(cacheKey);
++            record.updatedAt = System.currentTimeMillis();
++            final List<ButtonListener> list = listenersOf(record.cacheKey());
+             if (list != null) {
+                 MAIN.post(() -> {
+                     for (final ButtonListener listener : list) {
+-                        listener.onProofreadFinished(success);
++                        listener.onAutoProofreadFinished(success, failure);
+                     }
+                 });
+             }
++            notifyTaskChangedLocked(record);
+         }
+     }
+ 
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
+index 4f3b3c5f1..36388abc1 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubPrefs.java
+@@ -482,6 +482,23 @@ public final class BisubPrefs {
+                 prefs.getBoolean(context.getString(R.string.bisub_auto_proofread_key), false));
+     }
+ 
++    /**
++     * @param context any context
++     * @return maximum concurrent subtitle tasks across different videos (1..3;
++     *         default 1 = serial)
++     */
++    public static int getTaskConcurrency(@NonNull final Context context) {
++        final SharedPreferences prefs =
++                PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
++        final String value = prefs.getString(
++                context.getString(R.string.bisub_task_concurrency_key), "1");
++        try {
++            return BisubTaskQueue.clampConcurrent(Integer.parseInt(value));
++        } catch (final NumberFormatException e) {
++            return BisubTaskQueue.DEFAULT_CONCURRENT;
++        }
++    }
++
+     /**
+      * @param context any context
+      * @return the persisted global subtitle display mode (never {@code null})
+diff --git a/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
+index d8587347b..3f8c8773e 100644
+--- a/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
++++ b/app/src/main/java/org/schabi/newpipe/bisub/BisubProofreadLogic.java
+@@ -41,6 +41,10 @@ public final class BisubProofreadLogic {
+     public static final int MAX_CJK_NOTE_CHARS = 24;
+     /** Maximum translator's notes per subtitle line. */
+     public static final int MAX_NOTES_PER_LINE = 1;
++    /** Minimum proofread wall-clock budget (10 minutes). */
++    public static final long PROOFREAD_BUDGET_MIN_MS = 10L * 60_000L;
++    /** Maximum proofread wall-clock budget (30 minutes). */
++    public static final long PROOFREAD_BUDGET_MAX_MS = 30L * 60_000L;
+ 
+     private static final String NOTE_ZH = "(译注:";
+     private static final String NOTE_EN = "(tn:";
+@@ -334,6 +338,20 @@ public final class BisubProofreadLogic {
+         return applied;
+     }
+ 
++    /**
++     * Dynamic proofread wall-clock budget: 10 minutes minimum plus one minute
++     * per 100 lines, capped at 30 minutes.
++     *
++     * @param totalLines total source lines being proofread
++     * @return budget in milliseconds
++     */
++    public static long proofreadBudgetMs(final int totalLines) {
++        final long extraMinutes = Math.max(0, totalLines) / 100L;
++        final long budget = PROOFREAD_BUDGET_MIN_MS + extraMinutes * 60_000L;
++        return Math.min(PROOFREAD_BUDGET_MAX_MS,
++                Math.max(PROOFREAD_BUDGET_MIN_MS, budget));
++    }
++
+     /**
+      * @param targetLanguage the target language label/code
+      * @return the opening marker used for a translator's note
+diff --git a/app/src/main/res/values/settings_keys.xml b/app/src/main/res/values/settings_keys.xml
+index 12eefebb7..9058e2468 100644
+--- a/app/src/main/res/values/settings_keys.xml
++++ b/app/src/main/res/values/settings_keys.xml
+@@ -1922,6 +1922,7 @@
+     <string name="bisub_batch_size_key">bisub_batch_size</string>
+     <string name="bisub_auto_proofread_key">bisub_auto_proofread</string>
+     <string name="bisub_display_mode_key">bisub_display_mode</string>
++    <string name="bisub_task_concurrency_key">bisub_task_concurrency</string>
+     <string name="bisub_test_connection_key">bisub_test_connection</string>
+     <string name="bisub_caption_style_key">bisub_caption_style</string>
+     <string name="bisub_cached_list_key">bisub_cached_list</string>
+@@ -2029,6 +2030,16 @@
+         <item>20</item>
+     </string-array>
+ 
++    <string-array name="bisub_task_concurrency_entries">
++        <item>@string/bisub_task_concurrency_serial</item>
++        <item>@string/bisub_task_concurrency_parallel2</item>
++        <item>@string/bisub_task_concurrency_parallel3</item>
++    </string-array>
++    <string-array name="bisub_task_concurrency_values">
++        <item>1</item>
++        <item>2</item>
++        <item>3</item>
++    </string-array>
+     <string-array name="bisub_display_mode_entries">
+         <item>@string/bisub_display_mode_bilingual</item>
+         <item>@string/bisub_display_mode_translation_only</item>
+diff --git a/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java b/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
+index 414ebcef3..622e52ddd 100644
+--- a/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
++++ b/app/src/test/java/org/schabi/newpipe/bisub/BisubProofreadLogicTest.java
+@@ -183,6 +183,18 @@ public class BisubProofreadLogicTest {
+         assertEquals("revised p16", candidate.get(sources.get(15 + 1)));
+     }
+ 
++    @Test
++    public void proofreadBudgetScalesWithLinesAndClamps() {
++        assertEquals(600_000L, BisubProofreadLogic.proofreadBudgetMs(0));
++        assertEquals(600_000L, BisubProofreadLogic.proofreadBudgetMs(-10));
++        assertEquals(600_000L, BisubProofreadLogic.proofreadBudgetMs(99));
++        assertEquals(780_000L, BisubProofreadLogic.proofreadBudgetMs(300));
++        assertEquals(960_000L, BisubProofreadLogic.proofreadBudgetMs(600));
++        assertEquals(1_320_000L, BisubProofreadLogic.proofreadBudgetMs(1200));
++        assertEquals(1_800_000L, BisubProofreadLogic.proofreadBudgetMs(2000));
++        assertEquals(1_800_000L, BisubProofreadLogic.proofreadBudgetMs(100_000));
++    }
++
+     @Test
+     public void splitWindowSingleAndEmpty() {
+         final BisubProofreadLogic.ReviewWindow empty = new BisubProofreadLogic.ReviewWindow(
+-- 
+2.47.3
+

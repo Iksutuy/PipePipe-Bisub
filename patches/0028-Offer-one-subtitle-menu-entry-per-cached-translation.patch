@@ -1,7 +1,7 @@
 From f894d0a706fab0f5cbf7dcd2360b20dc7c86a6e8 Mon Sep 17 00:00:00 2001
 From: Destrudos6 <3411622425@qq.com>
 Date: Wed, 21 Oct 2026 08:53:32 +0800
-Subject: [PATCH 28/81] Offer one subtitle menu entry per cached translation
+Subject: [PATCH 28/86] Offer one subtitle menu entry per cached translation
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
